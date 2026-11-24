@@ -1,0 +1,4 @@
+#!/bin/sh
+# 在任何目录运行 novel-harness：nh <命令> ...
+DIR="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+exec "$DIR/node_modules/.bin/tsx" "$DIR/src/cli.ts" "$@"

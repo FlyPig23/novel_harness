@@ -1,0 +1,17 @@
+{
+  "model": "qwen3.8-novel",
+  "rounds": 8,
+  "sceneChars": 800,
+  "arms": [
+    "baseline",
+    "harness"
+  ],
+  "seedChars": 387,
+  "startedAt": "2026-11-23T18:18:48.479Z",
+  "harnessImport": {
+    "calls": 1,
+    "inputTokens": 628,
+    "outputTokens": 541,
+    "ms": 34308
+  }
+}

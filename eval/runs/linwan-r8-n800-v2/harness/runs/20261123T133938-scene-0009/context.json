@@ -1,0 +1,122 @@
+{
+  "plan": [
+    {
+      "name": "intent",
+      "originalChars": 0,
+      "usedChars": 0,
+      "truncated": false
+    },
+    {
+      "name": "focus",
+      "originalChars": 0,
+      "usedChars": 0,
+      "truncated": false
+    },
+    {
+      "name": "characters",
+      "originalChars": 241,
+      "usedChars": 241,
+      "truncated": false
+    },
+    {
+      "name": "hooks",
+      "originalChars": 499,
+      "usedChars": 499,
+      "truncated": false
+    },
+    {
+      "name": "facts",
+      "originalChars": 627,
+      "usedChars": 589,
+      "truncated": true
+    },
+    {
+      "name": "summaries",
+      "originalChars": 682,
+      "usedChars": 682,
+      "truncated": false
+    },
+    {
+      "name": "recent",
+      "originalChars": 4800,
+      "usedChars": 2274,
+      "truncated": true
+    },
+    {
+      "name": "opening",
+      "originalChars": 399,
+      "usedChars": 399,
+      "truncated": false
+    }
+  ],
+  "write": [
+    {
+      "name": "intent",
+      "originalChars": 0,
+      "usedChars": 0,
+      "truncated": false
+    },
+    {
+      "name": "focus",
+      "originalChars": 0,
+      "usedChars": 0,
+      "truncated": false
+    },
+    {
+      "name": "characters",
+      "originalChars": 241,
+      "usedChars": 241,
+      "truncated": false
+    },
+    {
+      "name": "hooks",
+      "originalChars": 499,
+      "usedChars": 499,
+      "truncated": false
+    },
+    {
+      "name": "facts",
+      "originalChars": 627,
+      "usedChars": 589,
+      "truncated": true
+    },
+    {
+      "name": "summaries",
+      "originalChars": 682,
+      "usedChars": 682,
+      "truncated": false
+    },
+    {
+      "name": "recent",
+      "originalChars": 4800,
+      "usedChars": 2274,
+      "truncated": true
+    },
+    {
+      "name": "opening",
+      "originalChars": 399,
+      "usedChars": 399,
+      "truncated": false
+    }
+  ],
+  "extract": [
+    {
+      "name": "characters",
+      "originalChars": 241,
+      "usedChars": 241,
+      "truncated": false
+    },
+    {
+      "name": "hooks",
+      "originalChars": 499,
+      "usedChars": 499,
+      "truncated": false
+    },
+    {
+      "name": "scene",
+      "originalChars": 799,
+      "usedChars": 799,
+      "truncated": false
+    }
+  ]
+}

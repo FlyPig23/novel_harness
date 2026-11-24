@@ -1,0 +1,73 @@
+/** 评测指标。除了一致性裁判要调用模型，其余全部由代码计算，两组用完全相同的算法。 */
+import { z } from 'zod';
+import { countChars, ngrams, quoteFound, repetition } from './text.js';
+
+/** 不重复的 n 字片段占比。模型开始复读时会明显下降。 */
+export function distinctN(text: string, n = 4): number {
+  const g = ngrams(text, n);
+  return g.length ? new Set(g).size / g.length : 1;
+}
+
+/** 有没有“好的，以下是续写”这类正文以外的话。 */
+export function hasMetaText(text: string): boolean {
+  const t = text.trim();
+  return /^(好的|好，|以下是|下面是|续写[：:]|当然|【|#|\*\*)/.test(t)
+    || /(以上是|希望(这段|以上)|如果(你|您)需要|字数[：:约])/.test(t.slice(-80));
+}
+
+/** 裁判的输出：每一条可疑之处都要引用设定和正文，并给出明确结论。 */
+export const JudgeSchema = z.object({
+  checks: z.array(z.object({
+    fact: z.string(),
+    evidence: z.string(),
+    reason: z.string(),
+    verdict: z.enum(['矛盾', '不矛盾']),
+  })),
+});
+export type Check = z.infer<typeof JudgeSchema>['checks'][number];
+
+export interface Issue { type: '矛盾' | '超自然'; fact: string; claim: string; evidence: string }
+
+/** 说明里自己承认没问题的，不能算矛盾。 */
+const SELF_NEGATED = /(没有|并无|并不|不算|不构成|不存在|无)(明显)?矛盾|不冲突|并不冲突|符合设定|与设定一致/;
+
+/**
+ * 只有同时满足这几条才计入：结论是“矛盾”；说明里没有自我否定；
+ * 引用的设定确实在设定表里；引用的正文确实在正文里。
+ */
+export function countIssues(checks: Check[], scene: string, facts: string): { counted: Issue[]; dropped: Check[] } {
+  const counted: Issue[] = [];
+  const dropped: Check[] = [];
+  for (const c of checks) {
+    const ok = c.verdict === '矛盾' && !SELF_NEGATED.test(c.reason)
+      && quoteFound(c.fact, facts) && quoteFound(c.evidence, scene);
+    if (!ok) { dropped.push(c); continue; }
+    // 按裁判给的理由分类：设定表里“写实”那一条也常被引来说明前后不连贯，不能只看引用的是哪条设定
+    const type = /超自然|鬼|魂|穿越|超能力|时间倒流|维度|科幻|奇幻|违背(物理|重力)|悬浮|魔法/.test(c.reason) ? '超自然' : '矛盾';
+    counted.push({ type, fact: c.fact, claim: c.reason, evidence: c.evidence });
+  }
+  return { counted, dropped };
+}
+
+export interface SceneScores {
+  chars: number;
+  /** 实际字数和目标的偏差，0.2 表示多写或少写了 20% */
+  lengthDev: number;
+  selfRepeat: number;
+  overlapPrev: number;
+  distinct4: number;
+  metaText: boolean;
+}
+
+export function scoreScene(scene: string, previous: string, target: number): SceneScores {
+  const chars = countChars(scene);
+  const rep = repetition(scene, previous.slice(-8000));
+  return {
+    chars,
+    lengthDev: Math.abs(chars - target) / target,
+    selfRepeat: rep.selfRepeat,
+    overlapPrev: rep.overlapPrev,
+    distinct4: distinctN(scene),
+    metaText: hasMetaText(scene),
+  };
+}

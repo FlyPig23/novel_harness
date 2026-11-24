@@ -1,0 +1,495 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>novel-harness</title>
+<style>
+:root {
+  --bg: #f6f5f1; --surface: #fcfcfb; --sunken: #efeee8; --line: #e1e0d9; --line-strong: #c3c2b7;
+  --text: #1b1b19; --secondary: #52514e; --muted: #898781;
+  --accent: #2a78d6; --accent-soft: #e3eefb; --good: #2f7d4f; --good-soft: #e2f1e7;
+  --warn: #9a5b00; --warn-soft: #fbefd9; --bad: #b3261e; --bad-soft: #fbe4e2;
+  --prose: "Songti SC", "Noto Serif SC", "Source Han Serif SC", serif;
+  --ui: -apple-system, "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #141413; --surface: #1c1c1b; --sunken: #232321; --line: #2f2f2c; --line-strong: #45453f;
+    --text: #f0efec; --secondary: #c3c2b7; --muted: #898781;
+    --accent: #5b9cf0; --accent-soft: #1c2b3f; --good: #6cc28f; --good-soft: #1a2e22;
+    --warn: #e0a94a; --warn-soft: #34291a; --bad: #f08a80; --bad-soft: #3a1f1d;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--text); font: 14px/1.6 var(--ui); display: flex; flex-direction: column; }
+button, textarea, input { font: inherit; color: inherit; }
+button { cursor: pointer; border: 1px solid var(--line-strong); background: var(--surface); border-radius: 8px; padding: 6px 12px; }
+button:hover:not(:disabled) { border-color: var(--secondary); }
+button:disabled { opacity: .5; cursor: default; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.ghost { border-color: transparent; background: transparent; color: var(--secondary); padding: 4px 8px; }
+button.ghost:hover:not(:disabled) { background: var(--sunken); border-color: transparent; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+header { display: flex; align-items: center; gap: 16px; padding: 12px 20px; border-bottom: 1px solid var(--line); background: var(--surface); }
+header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+header .meta { color: var(--muted); font-size: 13px; }
+header .status { margin-left: auto; display: flex; align-items: center; gap: 8px; color: var(--secondary); font-size: 13px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--good); }
+.dot.busy { background: var(--warn); animation: pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .35; } }
+
+main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 400px; }
+.chat { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); }
+#log { flex: 1; overflow-y: auto; padding: 24px 0; }
+.msg { max-width: 760px; margin: 0 auto 20px; padding: 0 24px; }
+.msg.user { display: flex; justify-content: flex-end; }
+.msg.user .bubble { background: var(--accent-soft); border-radius: 14px 14px 4px 14px; padding: 8px 14px; max-width: 80%; white-space: pre-wrap; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+.card .label { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+.steps { list-style: none; margin: 0 0 8px; padding: 0; font-size: 13px; color: var(--secondary); }
+.steps li { padding: 1px 0; }
+.steps li::before { content: "·"; color: var(--muted); margin-right: 6px; }
+.steps li.bad { color: var(--bad); }
+.steps li.good { color: var(--good); }
+.steps li.sub { padding-left: 14px; color: var(--muted); }
+.steps li.sub::before { content: ""; margin: 0; }
+.draft { border-top: 1px dashed var(--line); padding-top: 10px; margin-top: 10px; }
+.draft-head { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+.prose { font-family: var(--prose); font-size: 16px; line-height: 1.9; white-space: pre-wrap; }
+.draft.discarded .prose { max-height: 5.7em; overflow: hidden; opacity: .55; -webkit-mask-image: linear-gradient(#000 40%, transparent); mask-image: linear-gradient(#000 40%, transparent); }
+.draft.discarded.open .prose { max-height: none; -webkit-mask-image: none; mask-image: none; }
+.tag { display: inline-block; font-size: 12px; line-height: 18px; padding: 0 7px; border-radius: 9px; background: var(--sunken); color: var(--secondary); white-space: nowrap; }
+.tag.good { background: var(--good-soft); color: var(--good); }
+.tag.warn { background: var(--warn-soft); color: var(--warn); }
+.tag.bad { background: var(--bad-soft); color: var(--bad); }
+.result { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 13px; color: var(--secondary); }
+.result .actions { margin-left: auto; display: flex; gap: 6px; }
+.issues { margin: 8px 0 0; padding-left: 18px; font-size: 13px; color: var(--warn); }
+.info { white-space: pre-wrap; font-size: 13px; color: var(--secondary); }
+.answer { white-space: pre-wrap; }
+.error { color: var(--bad); white-space: pre-wrap; }
+
+.composer { border-top: 1px solid var(--line); background: var(--surface); padding: 12px 24px 14px; }
+.composer form { max-width: 760px; margin: 0 auto; display: flex; gap: 8px; align-items: flex-end; }
+.composer textarea { flex: 1; resize: none; overflow-y: hidden; min-height: 42px; max-height: 160px; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--bg); line-height: 1.5; }
+.composer textarea:focus { outline: none; border-color: var(--accent); }
+.quick { max-width: 760px; margin: 8px auto 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.quick button { font-size: 12px; padding: 3px 10px; border-radius: 14px; color: var(--secondary); }
+
+aside { display: flex; flex-direction: column; min-height: 0; background: var(--surface); }
+.tabs { display: flex; gap: 2px; padding: 8px 12px 0; border-bottom: 1px solid var(--line); overflow-x: auto; }
+.tabs button { border: none; border-radius: 0; background: none; padding: 8px 10px; color: var(--muted); border-bottom: 2px solid transparent; white-space: nowrap; }
+.tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
+.tabs .count { font-size: 11px; color: var(--muted); margin-left: 3px; }
+.pane { flex: 1; overflow-y: auto; padding: 12px; }
+.item { padding: 10px 12px; border-radius: 10px; border: 1px solid transparent; }
+.item + .item { margin-top: 4px; }
+.item.clickable { cursor: pointer; }
+.item.clickable:hover { background: var(--sunken); }
+.item .row { display: flex; align-items: baseline; gap: 8px; }
+.item .name { font-weight: 600; }
+.item .sub { color: var(--muted); font-size: 12px; }
+.item .text { color: var(--secondary); font-size: 13px; }
+.item .clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.item.resolved .text { text-decoration: line-through; color: var(--muted); }
+.section-title { font-size: 12px; color: var(--muted); margin: 14px 12px 6px; }
+.empty { color: var(--muted); padding: 24px 12px; text-align: center; font-size: 13px; }
+.doc label { display: block; font-weight: 600; margin: 4px 0 6px; }
+.doc .hint { color: var(--muted); font-size: 12px; margin-bottom: 6px; }
+.doc textarea { width: 100%; min-height: 140px; resize: vertical; padding: 10px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--bg); line-height: 1.6; }
+.doc .bar { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin: 6px 0 18px; font-size: 12px; color: var(--muted); }
+
+dialog { width: min(760px, calc(100vw - 32px)); max-height: calc(100vh - 64px); border: 1px solid var(--line); border-radius: 14px; padding: 0; background: var(--surface); color: var(--text); }
+dialog::backdrop { background: rgb(0 0 0 / .35); }
+dialog .head { position: sticky; top: 0; display: flex; align-items: center; gap: 10px; padding: 14px 20px; border-bottom: 1px solid var(--line); background: var(--surface); }
+dialog .head h2 { margin: 0; font-size: 15px; }
+dialog .head .spacer { flex: 1; }
+dialog .body { padding: 20px 28px 28px; }
+dialog .summary { color: var(--secondary); font-size: 13px; background: var(--sunken); border-radius: 8px; padding: 8px 12px; margin-bottom: 16px; }
+
+@media (max-width: 900px) {
+  main { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) 40vh; }
+  .chat { border-right: none; border-bottom: 1px solid var(--line); }
+  .msg, .composer { padding-left: 16px; padding-right: 16px; }
+  header { padding: 10px 16px; }
+  header .meta { display: none; }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1 id="title">novel-harness</h1>
+  <span class="meta" id="meta"></span>
+  <span class="status"><span class="dot" id="dot"></span><span id="statusText">空闲</span></span>
+</header>
+<main>
+  <section class="chat">
+    <div id="log" aria-live="polite"></div>
+    <div class="composer">
+      <form id="form">
+        <textarea id="input" rows="1" placeholder="这一场的方向，比如“让林晚去灯塔”；以问号结尾是提问"></textarea>
+        <button class="primary" id="send" type="submit">发送</button>
+      </form>
+      <div class="quick">
+        <button type="button" data-cmd="/next">写下一场</button>
+        <button type="button" data-cmd="/rewrite">重写最后一场</button>
+        <button type="button" data-cmd="/undo">撤回最后一场</button>
+        <button type="button" data-cmd="/help">帮助</button>
+      </div>
+    </div>
+  </section>
+  <aside>
+    <div class="tabs" role="tablist" id="tabs"></div>
+    <div class="pane" id="pane"></div>
+  </aside>
+</main>
+<dialog id="reader">
+  <div class="head"><h2 id="readerTitle"></h2><span class="spacer"></span><span id="readerActions"></span><button class="ghost" id="readerClose" aria-label="关闭">关闭</button></div>
+  <div class="body"><div class="summary" id="readerSummary"></div><div class="prose" id="readerText"></div></div>
+</dialog>
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+/** 只用 textContent 放数据，不拼 HTML */
+function el(tag, attrs = {}, ...children) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === 'class') n.className = v;
+    else if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+    else n.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of children.flat()) if (c !== null && c !== undefined && c !== false) n.append(c instanceof Node ? c : String(c));
+  return n;
+}
+const pct = (x) => `${(x * 100).toFixed(1)}%`;
+const num = (x) => Math.round(x).toLocaleString('zh-CN');
+
+let book = null;
+let busy = false;
+let tab = 'scenes';
+
+// ---------- 右侧面板 ----------
+const TABS = [
+  ['scenes', '各场', (b) => b.state.scenes.length],
+  ['characters', '人物', (b) => b.state.characters.length],
+  ['hooks', '悬念', (b) => b.state.hooks.filter((h) => h.status === 'open').length],
+  ['facts', '事实', (b) => b.state.facts.length],
+  ['docs', '意图与重点', () => null],
+];
+
+function renderTabs() {
+  $('tabs').replaceChildren(...TABS.map(([key, name, count]) => {
+    const c = book ? count(book) : null;
+    return el('button', { role: 'tab', 'aria-selected': String(tab === key), onclick: () => { tab = key; renderTabs(); renderPane(); } },
+      name, c === null ? null : el('span', { class: 'count' }, c));
+  }));
+}
+
+function sceneTags(s) {
+  const tags = [el('span', { class: 'tag' }, s.source === 'imported' ? '导入' : '写作')];
+  if (s.metrics) {
+    if (s.metrics.attempts > 1) tags.push(el('span', { class: 'tag' }, `写了 ${s.metrics.attempts} 版`));
+    if (s.metrics.issues) tags.push(el('span', { class: 'tag warn' }, `可能矛盾 ${s.metrics.issues} 处`));
+    else if (s.metrics.issues === 0) tags.push(el('span', { class: 'tag good' }, '一致性通过'));
+  }
+  return tags;
+}
+
+function renderPane() {
+  const pane = $('pane');
+  if (!book) return pane.replaceChildren(el('div', { class: 'empty' }, '读取中…'));
+  const st = book.state;
+  if (tab === 'scenes') {
+    if (!st.scenes.length) return pane.replaceChildren(el('div', { class: 'empty' }, '还没有任何一场。输入方向就能写第一场。'));
+    pane.replaceChildren(...[...st.scenes].reverse().map((s) => el('div', { class: 'item clickable', tabindex: '0', onclick: () => openScene(s.index), onkeydown: (e) => { if (e.key === 'Enter') openScene(s.index); } },
+      el('div', { class: 'row' }, el('span', { class: 'name' }, `第 ${s.index} 场`), el('span', { class: 'sub' }, `${num(s.chars)} 字`), ...sceneTags(s)),
+      s.direction ? el('div', { class: 'sub' }, `方向：${s.direction}`) : null,
+      el('div', { class: 'text clamp' }, s.summary))));
+  } else if (tab === 'characters') {
+    if (!st.characters.length) return pane.replaceChildren(el('div', { class: 'empty' }, '还没有人物。'));
+    pane.replaceChildren(...[...st.characters].sort((a, b) => b.lastScene - a.lastScene).map((c) => el('div', { class: 'item' },
+      el('div', { class: 'row' }, el('span', { class: 'name' }, c.name), el('span', { class: 'sub' }, `第 ${c.firstScene}–${c.lastScene} 场`)),
+      c.traits ? el('div', { class: 'text' }, c.traits) : null,
+      c.status ? el('div', { class: 'text' }, `现状：${c.status}`) : null)));
+  } else if (tab === 'hooks') {
+    const open = st.hooks.filter((h) => h.status === 'open').sort((a, b) => b.opened - a.opened);
+    const done = st.hooks.filter((h) => h.status === 'resolved');
+    const item = (h) => el('div', { class: `item ${h.status}` },
+      el('div', { class: 'row' }, el('span', { class: 'name' }, h.id), el('span', { class: 'sub' }, h.status === 'open' ? `第 ${h.opened} 场埋下` : `第 ${h.opened} 场埋下，第 ${h.resolved} 场解决`)),
+      el('div', { class: 'text' }, h.text),
+      h.evidence ? el('div', { class: 'sub' }, `原文：“${h.evidence}”`) : null);
+    pane.replaceChildren(
+      ...(open.length ? open.map(item) : [el('div', { class: 'empty' }, '没有未解决的悬念。')]),
+      ...(done.length ? [el('div', { class: 'section-title' }, `已解决（${done.length}）`), ...done.map(item)] : []));
+  } else if (tab === 'facts') {
+    if (!st.facts.length) return pane.replaceChildren(el('div', { class: 'empty' }, '还没有确立的事实。'));
+    pane.replaceChildren(...[...st.facts].reverse().map((f) => el('div', { class: 'item' },
+      el('div', { class: 'text' }, f.text),
+      el('div', { class: 'sub' }, `第 ${f.scene} 场${f.evidence ? `｜原文：“${f.evidence}”` : ''}`))));
+  } else {
+    const doc = (which, label, hint, value) => {
+      const ta = el('textarea', { id: `doc-${which}` });
+      ta.value = value;
+      const note = el('span');
+      const save = el('button', { type: 'button', onclick: async () => {
+        save.disabled = true;
+        const r = await post('/api/doc', { which, text: ta.value });
+        note.textContent = r.ok ? '已保存' : `没保存：${(await r.json()).error}`;
+        save.disabled = false;
+        await refresh();
+      } }, '保存');
+      return el('div', { class: 'doc' }, el('label', { for: `doc-${which}` }, label), el('div', { class: 'hint' }, hint), ta, el('div', { class: 'bar' }, note, save));
+    };
+    pane.replaceChildren(
+      doc('intent', '作者意图', '这本书长期要写成什么：题材、基调、主线、结局方向。', book.intent),
+      doc('focus', '当前重点', '最近几场的注意力放在哪里。也可以在对话里用 /focus 修改。', book.focus));
+  }
+}
+
+async function openScene(index) {
+  const r = await fetch(`/api/scenes/${index}`);
+  const s = await r.json();
+  if (!r.ok) return addCard('出错').append(el('div', { class: 'error' }, s.error));
+  const last = book.state.scenes.at(-1);
+  $('readerTitle').textContent = `第 ${index} 场 · ${num(s.chars)} 字`;
+  $('readerSummary').textContent = s.meta.summary;
+  $('readerText').textContent = s.text;
+  const isLast = last && last.index === index;
+  $('readerActions').replaceChildren(...(isLast ? [
+    s.meta.source === 'generated' ? el('button', { type: 'button', onclick: () => { $('reader').close(); act('/rewrite'); }, disabled: busy }, '重写这一场') : null,
+    el('button', { type: 'button', onclick: () => { $('reader').close(); act('/undo'); }, disabled: busy }, '撤回这一场'),
+  ] : []));
+  $('reader').showModal();
+}
+$('readerClose').onclick = () => $('reader').close();
+
+// ---------- 状态 ----------
+async function refresh() {
+  let r;
+  try {
+    r = await fetch('/api/book');
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    book = await r.json();
+  } catch (e) {
+    $('dot').classList.add('busy');
+    $('statusText').textContent = '连不上服务，确认 nh serve 还在运行后刷新页面';
+    return;
+  }
+  document.title = `${book.title} · novel-harness`;
+  $('title').textContent = book.title;
+  $('meta').textContent = `${book.state.scenes.length} 场 · ${num(book.totalChars)} 字 · 模型 ${book.model} · 每场约 ${book.sceneChars} 字${book.consistencyCheck ? '' : ' · 一致性检查已关闭'}`;
+  if (!busy) setBusy(Boolean(book.busy), book.busy);
+  renderTabs();
+  renderPane();
+}
+
+function setBusy(on, label) {
+  busy = on;
+  $('dot').classList.toggle('busy', on);
+  $('statusText').textContent = on ? `正在处理：${label}` : '空闲';
+  $('send').disabled = on;
+  for (const b of document.querySelectorAll('.quick button, .result button')) b.disabled = on;
+}
+
+// ---------- 对话 ----------
+const log = $('log');
+const nearBottom = () => log.scrollHeight - log.scrollTop - log.clientHeight < 80;
+function scrollDown(force) { if (force || nearBottom()) log.scrollTop = log.scrollHeight; }
+
+function addUser(text) {
+  log.append(el('div', { class: 'msg user' }, el('div', { class: 'bubble' }, text)));
+  scrollDown(true);
+}
+function addCard(label) {
+  const card = el('div', { class: 'card' }, el('div', { class: 'label' }, label));
+  log.append(el('div', { class: 'msg' }, card));
+  scrollDown(true);
+  return card;
+}
+
+function post(url, body) {
+  return fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+}
+
+/** 把一条输入交给服务端，按行读回进度并画出来。 */
+async function act(input) {
+  if (busy) return;
+  addUser(input);
+  let r;
+  try {
+    r = await post('/api/act', { input });
+  } catch (e) {
+    addCard('没有执行').append(el('div', { class: 'error' }, '连不上服务，确认 nh serve 还在运行。'));
+    return;
+  }
+  if (!r.ok) {
+    const j = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
+    addCard('没有执行').append(el('div', { class: 'error' }, j.error));
+    return;
+  }
+  const view = new Turn();
+  const reader = r.body.getReader();
+  const dec = new TextDecoder();
+  let buf = '';
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i);
+        buf = buf.slice(i + 1);
+        if (line.trim()) await view.handle(JSON.parse(line));
+      }
+    }
+  } catch (e) {
+    view.fail(`连接断开：${e.message}。正在写的一场会在服务端写完并保存，刷新页面就能看到。`);
+  }
+  view.finish();
+  await refresh();
+}
+
+/** 一次动作对应的一张卡片：步骤、各版正文、结果。 */
+class Turn {
+  constructor() {
+    this.card = addCard('…');
+    this.steps = el('ul', { class: 'steps' });
+    this.card.append(this.steps);
+    this.drafts = new Map();
+    this.current = null;
+    this.answer = null;
+    this.action = null;
+  }
+  step(text, cls) { this.steps.append(el('li', { class: cls }, text)); scrollDown(); }
+  async handle(e) {
+    switch (e.type) {
+      case 'action':
+        this.action = e.action;
+        this.card.firstChild.textContent = e.label;
+        setBusy(true, e.label);
+        if (e.action.type === 'ask') { this.answer = el('div', { class: 'answer' }); this.card.append(this.answer); }
+        break;
+      case 'step':
+        if (!/^(写作|重写)/.test(e.text)) this.step(e.text);
+        break;
+      case 'draft': {
+        const head = el('div', { class: 'draft-head' }, `第 ${e.attempt} 版`);
+        const prose = el('div', { class: 'prose' });
+        const box = el('div', { class: 'draft' }, head, prose);
+        this.card.append(box);
+        this.current = { box, head, prose };
+        this.drafts.set(e.attempt, this.current);
+        break;
+      }
+      case 'delta':
+        if (this.answer) this.answer.textContent += e.text;
+        else if (this.current) this.current.prose.textContent += e.text;
+        scrollDown();
+        break;
+      case 'attempt': {
+        const d = this.drafts.get(e.attempt);
+        const ok = e.problems.length === 0;
+        d?.head.append(el('span', { class: `tag ${ok ? '' : 'bad'}` }, `${num(e.chars)} 字 · 内部重复 ${pct(e.rep.selfRepeat)} · 和前文重合 ${pct(e.rep.overlapPrev)}`));
+        if (!ok) d?.head.append(el('span', { class: 'tag bad' }, e.problems.join('；')));
+        if (e.problems.some((p) => p.startsWith('照抄前文'))) d?.box.append(el('ul', { class: 'issues' }, [el('li', {}, `照抄的一段：“${e.rep.longestCopy}”`)]));
+        break;
+      }
+      case 'check': {
+        const d = this.drafts.get(e.attempt);
+        d?.head.append(el('span', { class: `tag ${e.issues.length ? 'warn' : 'good'}` }, e.issues.length ? `矛盾 ${e.issues.length} 处` : '一致性通过'));
+        if (e.issues.length) d?.box.append(el('ul', { class: 'issues' }, e.issues.map((i) => el('li', {}, `“${i.evidence}”——${i.claim}（资料：“${i.fact}”）`))));
+        break;
+      }
+      case 'rejected':
+        this.step(`没有记下${e.item.kind}「${e.item.text}」：${e.item.reason}`, 'sub');
+        break;
+      case 'info':
+        this.card.append(el('div', { class: 'info' }, e.text));
+        break;
+      case 'answer':
+        if (this.answer) this.answer.textContent = e.text;
+        break;
+      case 'scene':
+        this.showScene(e.scene);
+        break;
+      case 'state':
+        await refresh();
+        break;
+      case 'error':
+        this.fail(e.message);
+        break;
+    }
+  }
+  showScene(s) {
+    for (const [n, d] of this.drafts) {
+      if (n === s.chosenAttempt) d.head.prepend(el('span', { class: 'tag good' }, '已保存'));
+      else if (this.drafts.size > 1) {
+        d.box.classList.add('discarded');
+        d.head.append(el('button', { class: 'ghost', type: 'button', onclick: () => d.box.classList.toggle('open') }, '展开 / 收起'));
+      }
+    }
+    const remaining = s.issues?.length ?? 0;
+    const tags = [
+      el('span', { class: 'tag good' }, `第 ${s.index} 场已保存`),
+      `${num(s.chars)} 字`,
+      `用了第 ${s.chosenAttempt} 版（共 ${s.attempts.length} 版）`,
+      `${(s.ms / 1000).toFixed(0)} 秒`,
+      s.issues ? el('span', { class: `tag ${remaining ? 'warn' : 'good'}` }, remaining ? `仍有 ${remaining} 处可能的矛盾` : '一致性通过') : null,
+      s.rejected ? `${s.rejected} 条提取结果没通过核对` : null,
+    ];
+    const actions = el('span', { class: 'actions' },
+      el('button', { type: 'button', onclick: () => act('/rewrite') }, '重写这一场'),
+      el('button', { type: 'button', onclick: () => act('/undo') }, '撤回'));
+    this.card.append(el('div', { class: 'result' }, ...tags.map((t) => (typeof t === 'string' ? el('span', {}, t) : t)), actions));
+    if (remaining) this.card.append(el('ul', { class: 'issues' }, s.issues.map((i) => el('li', {}, `“${i.evidence}”——${i.claim}`))));
+    this.card.append(el('div', { class: 'sub info' }, `目标：${s.goal}`));
+  }
+  fail(message) { this.card.append(el('div', { class: 'error' }, `出错：${message}`)); }
+  finish() { setBusy(false); scrollDown(); }
+}
+
+// ---------- 输入 ----------
+const input = $('input');
+function autosize() {
+  input.style.height = 'auto';
+  input.style.height = `${Math.min(input.scrollHeight, 160)}px`;
+  input.style.overflowY = input.scrollHeight > 160 ? 'auto' : 'hidden';
+}
+input.addEventListener('input', autosize);
+input.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('form').requestSubmit(); }
+});
+$('form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const text = input.value.trim();
+  if (!text || busy) return;
+  input.value = '';
+  autosize();
+  act(text);
+});
+for (const b of document.querySelectorAll('.quick button')) b.addEventListener('click', () => act(b.dataset.cmd));
+
+(async () => {
+  renderTabs();
+  renderPane();
+  await refresh();
+  if (!book) return;
+  const last = book.state.scenes.at(-1);
+  const card = addCard('欢迎');
+  card.append(el('div', { class: 'info' },
+    `《${book.title}》目前 ${book.state.scenes.length} 场、${num(book.totalChars)} 字。\n`
+    + '直接输入这一场的方向就能写下一场；以问号结尾是提问，程序只根据人物、悬念、事实和摘要回答。输入 /help 查看全部命令。'
+    + (last ? `\n\n上一场（第 ${last.index} 场）：${last.summary}` : '')
+    + (book.orphans.length ? `\n\n注意：scenes/ 里有中断留下的文件：${book.orphans.join('、')}，确认没用后删掉才能继续写。` : '')));
+  input.focus();
+})();
+</script>
+</body>
+</html>

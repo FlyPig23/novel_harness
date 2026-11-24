@@ -1,0 +1,110 @@
+{
+  "plan": [
+    {
+      "name": "intent",
+      "originalChars": 0,
+      "usedChars": 0,
+      "truncated": false
+    },
+    {
+      "name": "focus",
+      "originalChars": 0,
+      "usedChars": 0,
+      "truncated": false
+    },
+    {
+      "name": "characters",
+      "originalChars": 186,
+      "usedChars": 186,
+      "truncated": false
+    },
+    {
+      "name": "hooks",
+      "originalChars": 455,
+      "usedChars": 455,
+      "truncated": false
+    },
+    {
+      "name": "facts",
+      "originalChars": 655,
+      "usedChars": 598,
+      "truncated": true
+    },
+    {
+      "name": "summaries",
+      "originalChars": 695,
+      "usedChars": 695,
+      "truncated": false
+    },
+    {
+      "name": "recent",
+      "originalChars": 4800,
+      "usedChars": 2247,
+      "truncated": true
+    }
+  ],
+  "write": [
+    {
+      "name": "intent",
+      "originalChars": 0,
+      "usedChars": 0,
+      "truncated": false
+    },
+    {
+      "name": "focus",
+      "originalChars": 0,
+      "usedChars": 0,
+      "truncated": false
+    },
+    {
+      "name": "characters",
+      "originalChars": 186,
+      "usedChars": 186,
+      "truncated": false
+    },
+    {
+      "name": "hooks",
+      "originalChars": 455,
+      "usedChars": 455,
+      "truncated": false
+    },
+    {
+      "name": "facts",
+      "originalChars": 655,
+      "usedChars": 598,
+      "truncated": true
+    },
+    {
+      "name": "summaries",
+      "originalChars": 695,
+      "usedChars": 695,
+      "truncated": false
+    },
+    {
+      "name": "recent",
+      "originalChars": 4800,
+      "usedChars": 2247,
+      "truncated": true
+    }
+  ],
+  "extract": [
+    {
+      "name": "characters",
+      "originalChars": 186,
+      "usedChars": 186,
+      "truncated": false
+    },
+    {
+      "name": "hooks",
+      "originalChars": 455,
+      "usedChars": 455,
+      "truncated": false
+    },
+    {
+      "name": "scene",
+      "originalChars": 853,
+      "usedChars": 853,
+      "truncated": false
+    }
+  ]
+}

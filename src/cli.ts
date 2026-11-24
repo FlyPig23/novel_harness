@@ -1,0 +1,214 @@
+/** 命令行入口。正文输出到 stdout，进度和检查结果输出到 stderr。 */
+import { readFile, writeFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { createInterface } from 'node:readline/promises';
+import { parseArgs } from 'node:util';
+import { Book } from './book.js';
+import { Llm } from './llm.js';
+import { readMeta, readRounds, rejudge, runEval, type Arm } from './eval.js';
+import { importText, writeNextScene, type PipelineEvent } from './pipeline.js';
+import { describeAction, parseInput, runAction, statusText, type ChatEvent } from './session.js';
+import { serve } from './server.js';
+import { writeReport } from './report.js';
+import { countChars, repetition } from './text.js';
+
+const HELP = `novel-harness：给本地小模型用的长篇写作工具
+
+  init   <书的文件夹> --title 书名 [--from 旧稿.txt] [--model 模型]   新建一本书；给了旧稿就先导入
+  import <书的文件夹> <旧稿.txt>                                      导入已有正文（调用模型提取人物、悬念、事实）
+  next   <书的文件夹> [-d 剧情方向] [-n 字数] [-k 场数] [--model 模型] 续写下一场（或连续 k 场）
+  chat   <书的文件夹> [--model 模型]                                  在终端里对话：输入方向就写一场，/help 看命令
+  serve  <书的文件夹> [--port 4321] [--model 模型]                     打开本地网页：左边对话，右边人物、悬念、事实和各场
+  status <书的文件夹>                                                 查看人物、悬念、事实和各场情况
+  undo   <书的文件夹>                                                 撤回最后一场（状态恢复，正文移到 trash/）
+  export <书的文件夹> [-o 输出.txt]                                   把各场正文拼成一个文件
+  check  <文本.txt> [--prev 前文.txt]                                 只做重复检测，不调用模型
+  eval   <结果文件夹> --seed 开头.txt --facts 设定.md [-r 轮数] [-n 每轮字数] [--arms baseline,harness] [--model 模型]
+                                                                      对比“直接续写”和 harness；中断后用同样的命令接着跑
+  report <结果文件夹>                                                 根据已有结果重新生成报告
+  rejudge <结果文件夹> --facts 设定.md                                  只用当前的裁判重新检查已写好的正文，再生成报告
+
+运行方式：bin/nh <命令> ...  或  npm run nh -- <命令> ...`;
+
+const err = (s: string) => process.stderr.write(s + '\n');
+/** npm run 会把工作目录切到项目根目录；路径按用户运行命令时所在的目录解析。 */
+const resolveUserPath = (p: string) => resolve(process.env.INIT_CWD ?? process.cwd(), p);
+const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
+
+function printer(): (e: PipelineEvent | ChatEvent) => void {
+  let inText = false;
+  return (e) => {
+    if (e.type === 'delta') {
+      process.stdout.write(e.text);
+      inText = true;
+      return;
+    }
+    if (inText) { process.stdout.write('\n'); inText = false; }
+    if (e.type === 'step') err(`· ${e.text}`);
+    else if (e.type === 'attempt') {
+      err(`  第 ${e.attempt} 版：${e.chars} 字，内部重复 ${pct(e.rep.selfRepeat)}，和前文重合 ${pct(e.rep.overlapPrev)}`
+        + (e.problems.length ? ` → ${e.problems.join('；')}` : ' → 通过'));
+      if (e.problems.some((p) => p.startsWith('照抄前文'))) err(`    照抄的一段：“${e.rep.longestCopy}”`);
+    } else if (e.type === 'check') {
+      err(`  一致性检查：${e.issues.length ? `发现 ${e.issues.length} 处矛盾` : '通过'}${e.dropped ? `（另有 ${e.dropped} 条可疑之处没有计入）` : ''}`);
+      for (const i of e.issues) err(`    ✗ 正文“${i.evidence}”——${i.claim}（资料：“${i.fact}”）`);
+    } else if (e.type === 'rejected') err(`  ✗ 丢弃${e.item.kind}「${e.item.text}」：${e.item.reason}`);
+    else if (e.type === 'info') err(e.text);
+    else if (e.type === 'scene') {
+      const r = e.scene;
+      err(`✓ 第 ${r.index} 场已保存：${r.chars} 字，用了第 ${r.chosenAttempt} 版（共写 ${r.attempts.length} 版），${(r.ms / 1000).toFixed(0)} 秒`
+        + (r.issues?.length ? `；仍有 ${r.issues.length} 处可能的矛盾` : ''));
+    }
+  };
+}
+
+async function llmFor(book: Book, model?: string): Promise<Llm> {
+  const cfg = await book.config();
+  return Llm.fromConfig(model ? { ...cfg, model } : cfg);
+}
+
+async function main(argv: string[]): Promise<number> {
+  const { values: v, positionals: p } = parseArgs({
+    args: argv,
+    allowPositionals: true,
+    options: {
+      title: { type: 'string' }, from: { type: 'string' }, model: { type: 'string' },
+      direction: { type: 'string', short: 'd' }, words: { type: 'string', short: 'n' }, count: { type: 'string', short: 'k' },
+      output: { type: 'string', short: 'o' }, prev: { type: 'string' }, help: { type: 'boolean', short: 'h' },
+      seed: { type: 'string' }, facts: { type: 'string' }, rounds: { type: 'string', short: 'r' }, arms: { type: 'string' },
+      port: { type: 'string' },
+    },
+  });
+  const [cmd, target, extra] = p;
+  if (v.help || !cmd || !target) { err(HELP); return cmd ? 1 : 0; }
+  const book = new Book(resolveUserPath(target));
+
+  switch (cmd) {
+    case 'init': {
+      await Book.create(book.dir, v.title ?? 'untitled', v.model ? { model: v.model } : {});
+      err(`已创建：${book.dir}\n先改 intent.md（作者意图）和 focus.md（当前重点），再运行 next。`);
+      if (v.from) {
+        const r = await importText(book, await llmFor(book, v.model), await readFile(resolveUserPath(v.from), 'utf8'), printer());
+        err(`导入完成：${r.scenes} 块，丢弃 ${r.rejected.length} 条没通过核对的提取结果。`);
+      }
+      return 0;
+    }
+    case 'import': {
+      if (!extra) { err('缺少要导入的 .txt 文件'); return 1; }
+      const r = await importText(book, await llmFor(book, v.model), await readFile(resolveUserPath(extra), 'utf8'), printer());
+      err(`导入完成：${r.scenes} 块，丢弃 ${r.rejected.length} 条没通过核对的提取结果。`);
+      return 0;
+    }
+    case 'next': {
+      const llm = await llmFor(book, v.model);
+      const k = Math.max(1, Number(v.count ?? 1));
+      for (let i = 0; i < k; i++) {
+        const r = await writeNextScene(book, llm, {
+          ...(v.direction ? { direction: v.direction } : {}),
+          ...(v.words ? { sceneChars: Number(v.words) } : {}),
+          onEvent: printer(),
+        });
+        err(`✓ 第 ${r.index} 场已保存：${r.chars} 字，用了第 ${r.chosenAttempt} 版（共写 ${r.attempts.length} 版），`
+          + `${(r.ms / 1000).toFixed(0)} 秒，输入 ${r.inputTokens} / 输出 ${r.outputTokens} token。记录：${r.runDir}`);
+        if (r.issues?.length) err(`  注意：保存的这一版仍有 ${r.issues.length} 处可能的矛盾，详见记录里的 check.json。`);
+      }
+      return 0;
+    }
+    case 'status':
+      err(await statusText(book));
+      return 0;
+    case 'chat': {
+      const cfg = await book.config();
+      const state = await book.state();
+      err(`《${cfg.title}》${state.scenes.length} 场。输入这一场的方向就写下一场，以问号结尾是提问，/help 看命令，Ctrl-D 退出。`);
+      // 用异步迭代读行：动作执行期间输入的行会排队，管道输入也不会丢
+      const rl = createInterface({ input: process.stdin, output: process.stderr, prompt: '\n你> ' });
+      const show = printer();
+      let closed = false;
+      rl.on('close', () => { closed = true; });
+      rl.prompt();
+      for await (const line of rl) {
+        const action = parseInput(line);
+        if (action.type === 'error') err(action.message);
+        else {
+          err(`· ${describeAction(action)}`);
+          try {
+            await runAction(book, () => llmFor(book, v.model), action, show);
+            if (action.type === 'ask') process.stdout.write('\n');
+          } catch (e) {
+            err(`出错：${e instanceof Error ? e.message : String(e)}`);
+          }
+        }
+        if (!closed) rl.prompt();
+      }
+      return 0;
+    }
+    case 'serve': {
+      await book.config();
+      const { url } = await serve(book, { port: Number(v.port ?? 4321), makeLlm: () => llmFor(book, v.model) });
+      err(`已打开：${url}  （只监听本机，Ctrl-C 停止）`);
+      return new Promise<number>(() => {});
+    }
+    case 'undo': {
+      const r = await book.undo();
+      err(`已撤回第 ${r.index} 场，正文移到了 ${r.trashed}`);
+      return 0;
+    }
+    case 'export': {
+      const text = await book.fullText(await book.state());
+      if (v.output) {
+        await writeFile(resolveUserPath(v.output), text, 'utf8');
+        err(`已导出 ${countChars(text)} 字到 ${resolveUserPath(v.output)}`);
+      } else process.stdout.write(text);
+      return 0;
+    }
+    case 'check': {
+      const text = await readFile(resolveUserPath(target), 'utf8');
+      const prev = v.prev ? await readFile(resolveUserPath(v.prev), 'utf8') : '';
+      const r = repetition(text, prev);
+      err(`${countChars(text)} 字｜内部重复 ${pct(r.selfRepeat)}｜和前文重合 ${pct(r.overlapPrev)}`);
+      for (const s of r.snippets) err(`  重复：${s}`);
+      if (r.longestCopy) err(`  和前文相同的最长一段（${r.longestCopy.length} 字）：${r.longestCopy}`);
+      return 0;
+    }
+    case 'eval': {
+      if (!v.seed || !v.facts) { err('eval 需要 --seed 开头.txt 和 --facts 设定.md'); return 1; }
+      const arms = (v.arms ?? 'baseline,harness').split(',').map((s) => s.trim());
+      if (!arms.every((a): a is Arm => a === 'baseline' || a === 'harness')) { err('--arms 只能是 baseline、harness'); return 1; }
+      const { meta, results } = await runEval({
+        outDir: book.dir,
+        seed: await readFile(resolveUserPath(v.seed), 'utf8'),
+        facts: await readFile(resolveUserPath(v.facts), 'utf8'),
+        rounds: Number(v.rounds ?? 8),
+        sceneChars: Number(v.words ?? 800),
+        arms,
+        ...(v.model ? { model: v.model } : {}),
+        onEvent: (m) => err(m),
+      });
+      err(`报告：${await writeReport(book.dir, meta, results)}`);
+      return 0;
+    }
+    case 'rejudge': {
+      if (!v.facts) { err('rejudge 需要 --facts 设定.md'); return 1; }
+      const { meta, results } = await rejudge(book.dir, await readFile(resolveUserPath(v.facts), 'utf8'), {
+        ...(v.model ? { model: v.model } : {}), onEvent: (m) => err(m),
+      });
+      err(`报告：${await writeReport(book.dir, meta, results)}`);
+      return 0;
+    }
+    case 'report': {
+      const meta = await readMeta(book.dir);
+      const results = [...(await readRounds(book.dir, 'baseline')), ...(await readRounds(book.dir, 'harness'))];
+      err(`报告：${await writeReport(book.dir, meta, results)}`);
+      return 0;
+    }
+    default:
+      err(`不认识的命令：${cmd}\n\n${HELP}`);
+      return 1;
+  }
+}
+
+main(process.argv.slice(2)).then(
+  (code) => { process.exitCode = code; },
+  (e: unknown) => { err(`出错：${e instanceof Error ? e.message : String(e)}`); process.exitCode = 1; },
+);
