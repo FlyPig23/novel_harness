@@ -1,0 +1,166 @@
+{
+  "plan": [
+    {
+      "name": "intent",
+      "originalChars": 0,
+      "usedChars": 0,
+      "truncated": false
+    },
+    {
+      "name": "focus",
+      "originalChars": 0,
+      "usedChars": 0,
+      "truncated": false
+    },
+    {
+      "name": "characters",
+      "originalChars": 230,
+      "usedChars": 230,
+      "truncated": false
+    },
+    {
+      "name": "hooks",
+      "originalChars": 539,
+      "usedChars": 539,
+      "truncated": false
+    },
+    {
+      "name": "facts",
+      "originalChars": 701,
+      "usedChars": 596,
+      "truncated": true
+    },
+    {
+      "name": "summaries",
+      "originalChars": 680,
+      "usedChars": 680,
+      "truncated": false
+    },
+    {
+      "name": "recent",
+      "originalChars": 4800,
+      "usedChars": 2324,
+      "truncated": true
+    },
+    {
+      "name": "opening",
+      "originalChars": 399,
+      "usedChars": 399,
+      "truncated": false
+    }
+  ],
+  "write": [
+    {
+      "name": "intent",
+      "originalChars": 0,
+      "usedChars": 0,
+      "truncated": false
+    },
+    {
+      "name": "focus",
+      "originalChars": 0,
+      "usedChars": 0,
+      "truncated": false
+    },
+    {
+      "name": "characters",
+      "originalChars": 230,
+      "usedChars": 230,
+      "truncated": false
+    },
+    {
+      "name": "hooks",
+      "originalChars": 539,
+      "usedChars": 539,
+      "truncated": false
+    },
+    {
+      "name": "facts",
+      "originalChars": 701,
+      "usedChars": 596,
+      "truncated": true
+    },
+    {
+      "name": "summaries",
+      "originalChars": 680,
+      "usedChars": 680,
+      "truncated": false
+    },
+    {
+      "name": "recent",
+      "originalChars": 4800,
+      "usedChars": 2324,
+      "truncated": true
+    },
+    {
+      "name": "opening",
+      "originalChars": 399,
+      "usedChars": 399,
+      "truncated": false
+    }
+  ],
+  "extract": [
+    {
+      "name": "characters",
+      "originalChars": 230,
+      "usedChars": 230,
+      "truncated": false
+    },
+    {
+      "name": "hooks",
+      "originalChars": 539,
+      "usedChars": 539,
+      "truncated": false
+    },
+    {
+      "name": "scene",
+      "originalChars": 903,
+      "usedChars": 903,
+      "truncated": false
+    }
+  ],
+  "check": [
+    {
+      "name": "rules",
+      "originalChars": 52,
+      "usedChars": 52,
+      "truncated": false
+    },
+    {
+      "name": "intent",
+      "originalChars": 0,
+      "usedChars": 0,
+      "truncated": false
+    },
+    {
+      "name": "opening",
+      "originalChars": 399,
+      "usedChars": 399,
+      "truncated": false
+    },
+    {
+      "name": "characters",
+      "originalChars": 230,
+      "usedChars": 230,
+      "truncated": false
+    },
+    {
+      "name": "facts",
+      "originalChars": 701,
+      "usedChars": 596,
+      "truncated": true
+    },
+    {
+      "name": "summaries",
+      "originalChars": 680,
+      "usedChars": 680,
+      "truncated": false
+    },
+    {
+      "name": "scene",
+      "originalChars": 903,
+      "usedChars": 903,
+      "truncated": false
+    }
+  ]
+}

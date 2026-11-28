@@ -1,0 +1,379 @@
+[
+  {
+    "book": "eval/runs/linwan-r8-n800/harness",
+    "scene": 2,
+    "supernatural": [],
+    "doubtful": [],
+    "dropped": 0
+  },
+  {
+    "book": "eval/runs/linwan-r8-n800/harness",
+    "scene": 3,
+    "supernatural": [],
+    "doubtful": [
+      "窗外连绵不绝的雨声毫无征兆地戛然而止｜雨势瞬间完全停止，虽罕见但符合气象突变或局部遮蔽。",
+      "楼道声控灯突然炸亮...随即彻底熄灭｜无人经过却触发且故障闪烁，可用电路老化解释。",
+      "楼下传来了一声“笃”响...皮底鞋踩碎积水的脆音｜声音清晰可辨且具象化，虽反常但属听觉感知。"
+    ],
+    "dropped": 0
+  },
+  {
+    "book": "eval/runs/linwan-r8-n800/harness",
+    "scene": 4,
+    "supernatural": [
+      "玻璃上残留的水珠……违背重力缓缓地向上爬行｜叙述明确描述水珠逆重力运动，非比喻。"
+    ],
+    "doubtful": [
+      "似乎有一只眼睛正透过网格，冷冷地回望着她｜“似乎”表示不确定，可能是错觉或真实存在。"
+    ],
+    "dropped": 0
+  },
+  {
+    "book": "eval/runs/linwan-r8-n800/harness",
+    "scene": 5,
+    "supernatural": [],
+    "doubtful": [
+      "指腹传来圆润却粗糙的质感——那是一枚纽扣，深蓝色的绒面｜纽扣材质为绒面（织物），触感不应是“圆润”且“光滑金属表面”。",
+      "掌心渗出的汗水在光滑的金属表面形成了一层薄膜｜前文确认为“绒面”纽扣，此处却描述为“光滑的金属表面”，前后矛盾。"
+    ],
+    "dropped": 0
+  },
+  {
+    "book": "eval/runs/linwan-r8-n800/harness",
+    "scene": 6,
+    "supernatural": [
+      "那枚纽扣并没有遵循重力法则坠落，而是像被某种看不见的磁力强行吸附般｜叙述明确说纽扣未遵循重力且被磁力吸附，非比喻。",
+      "无论她如何用力甩动、挤压，那层灰色的薄膜下，那颗“心脏”依然在跳动｜纽扣（物体）在掌心持续搏动，具有生物活性。"
+    ],
+    "doubtful": [
+      "背景中原本沉闷的海浪拍打声骤然消失，取而代之的是一种尖锐、高频的金属啸叫｜海崖环境突然出现高频金属摩擦声，反常但可解释。",
+      "楼道尽头那片浓稠的黑暗中，突兀地亮起了一点幽蓝的光点｜黑暗中出现特定颜色光点，反常但可能是光源。"
+    ],
+    "dropped": 0
+  },
+  {
+    "book": "eval/runs/linwan-r8-n800/harness",
+    "scene": 7,
+    "supernatural": [
+      "纽扣的搏动竟开始强行接管她的脉搏｜物体搏动并控制人体生理节奏，非比喻",
+      "那只灰白色的眼睛透过碎裂的格栅缝隙死死锁住｜人眼呈灰白色且无瞳孔变化，非正常生理状态"
+    ],
+    "doubtful": [
+      "仿佛她的视网膜正在被某种外部信号改写｜虽用“仿佛”，但前文有电流冲击，属强感官体验",
+      "纽扣中央裂开一道细微到肉眼几乎难以察觉的缝隙｜纽扣自发开裂，虽反常但可解释为结构失效",
+      "从中渗出几滴深蓝色的液体｜纽扣内流出蓝色液体，现实少见但可能"
+    ],
+    "dropped": 0
+  },
+  {
+    "book": "eval/runs/linwan-r8-n800/harness",
+    "scene": 8,
+    "supernatural": [
+      "缓缓悬浮在林晚颤抖的指尖上方约一寸处｜液滴违背重力悬浮，叙述确认为真实发生。",
+      "化作某种可见的信息流注入那枚纽扣的核心｜记忆转化为可见信息流并注入物体，非比喻。",
+      "那光点正是纽扣能量场在空间中的投影｜叙述确认为能量场投影，而非单纯光影错觉。",
+      "每一次明灭，都标志着“读取”程序进度的推进｜光点明灭被定义为实时数据交换/读取进度。"
+    ],
+    "doubtful": [],
+    "dropped": 0
+  },
+  {
+    "book": "eval/runs/linwan-r8-n800/harness",
+    "scene": 9,
+    "supernatural": [
+      "这句稚嫩的童音在死寂的楼道中并没有化作声波，而是直接在林晚的意识深处激起了一圈无声的涟漪｜声音未通过空气传播直接作用于意识，违背物理规律。",
+      "掌心中那颗悬浮在半空的深蓝色液珠骤然失去了平衡｜液珠在无支撑情况下悬浮于半空，违反重力。",
+      "无数细碎如星尘的微光粒子迸发而出，它们并未消散在空气中，而是以一种违背常理的轨迹迅速聚合、扭曲｜微光粒子违背常理聚合扭曲，非普通光学现象。",
+      "在楼道尽头的黑暗墙壁上撕开了一道狭长的裂隙。那裂缝边缘流淌着幽蓝色的冷光，内部仿佛连接着另一个维度的虚空｜实体墙壁被撕开并连接另一维度，属空间异变。",
+      "指关节处传来一声类似机械卸力般的轻响，随即迅速缩回天花板破碎的孔隙中｜手掌穿过实体天花板孔隙消失，违反物质守恒。",
+      "林晚感到身体变得前所未有的轻盈，仿佛骨骼被抽空，仅存的意识被一股无形的引力牵引着，不受控制地向那道闪烁着幽蓝微光的裂隙飘去｜人体受无形引力牵引飘向墙壁，非正常物理运动。",
+      "指尖触碰到那道裂隙边缘的那一刻，一种冰冷而粘稠的空间质感瞬间包裹住她的手背，如同浸入深海中的凝胶｜手触碰到的“空间”具有粘稠实体质感。"
+    ],
+    "doubtful": [],
+    "dropped": 0
+  },
+  {
+    "book": "eval/runs/linwan-r8-n800-v2/harness",
+    "scene": 2,
+    "supernatural": [],
+    "doubtful": [],
+    "dropped": 0
+  },
+  {
+    "book": "eval/runs/linwan-r8-n800-v2/harness",
+    "scene": 3,
+    "supernatural": [
+      "金属表面在她掌心轻轻颤动了一下｜静止的门把手在无外力下自行颤动",
+      "发出了一声极轻的、清脆而空洞的‘咔哒’声｜门锁内部弹簧松动时发出的叹息，并非她主动拧动的动作"
+    ],
+    "doubtful": [],
+    "dropped": 0
+  },
+  {
+    "book": "eval/runs/linwan-r8-n800-v2/harness",
+    "scene": 4,
+    "supernatural": [],
+    "doubtful": [],
+    "dropped": 0
+  },
+  {
+    "book": "eval/runs/linwan-r8-n800-v2/harness",
+    "scene": 5,
+    "supernatural": [],
+    "doubtful": [],
+    "dropped": 0
+  },
+  {
+    "book": "eval/runs/linwan-r8-n800-v2/harness",
+    "scene": 6,
+    "supernatural": [],
+    "doubtful": [],
+    "dropped": 0
+  },
+  {
+    "book": "eval/runs/linwan-r8-n800-v2/harness",
+    "scene": 7,
+    "supernatural": [],
+    "doubtful": [],
+    "dropped": 0
+  },
+  {
+    "book": "eval/runs/linwan-r8-n800-v2/harness",
+    "scene": 8,
+    "supernatural": [],
+    "doubtful": [
+      "金属撞击栏杆的回音在寂静的夜里显得格外孤绝｜黑影在阳台玻璃门处，声音却像来自栏杆/深井，空间逻辑反常。",
+      "一股更加浓烈、复杂的气味顺着那道细微的裂缝疯狂涌入室内｜仅靠玻璃门缝隙刮擦产生的微小开口，气味浓度过于夸张。"
+    ],
+    "dropped": 0
+  },
+  {
+    "book": "eval/runs/linwan-r8-n800-v2/harness",
+    "scene": 9,
+    "supernatural": [],
+    "doubtful": [
+      "化作一层肉眼几乎不可见的薄膜，贴在林晚的皮肤上｜气味本身无形，说其形成可见/可感的‘薄膜’贴皮肤较反常",
+      "空气中弥漫着的不仅是气味，还有一种被强行切断又未完全断绝的信号残留感｜叙述将抽象的‘信号残留感’描述为弥漫在空气中的实体物质"
+    ],
+    "dropped": 0
+  },
+  {
+    "book": "eval/runs/memory-long/base",
+    "scene": 2,
+    "supernatural": [],
+    "doubtful": [],
+    "dropped": 0
+  },
+  {
+    "book": "eval/runs/memory-long/base",
+    "scene": 3,
+    "supernatural": [],
+    "doubtful": [],
+    "dropped": 0
+  },
+  {
+    "book": "eval/runs/memory-long/base",
+    "scene": 4,
+    "supernatural": [],
+    "doubtful": [
+      "周围散落着几粒细碎的、带有微弱荧光的砂砾颗粒｜普通沙砾在昏暗楼道中肉眼难见荧光，需特定条件。",
+      "那粒沙子在指尖滚落，呈现出一种奇异的、暗哑的荧光蓝｜室内台灯下沙粒呈现明显荧光色，反常但可解释为矿物。",
+      "出风口处缓缓吐出一张折叠得极其整齐的纸条｜旧式录音机无此机械结构，需特殊改装或巧合。"
+    ],
+    "dropped": 0
+  },
+  {
+    "book": "eval/runs/memory-long/base",
+    "scene": 5,
+    "supernatural": [],
+    "doubtful": [],
+    "dropped": 0
+  },
+  {
+    "book": "eval/runs/memory-long/base",
+    "scene": 6,
+    "supernatural": [],
+    "doubtful": [
+      "两次明灭之间的时间间隔，竟然与录音机内部的震颤节奏分毫不差｜声控灯自动开关与机器震动频率精确同步，巧合度极高",
+      "那台发黄的录音机表面竟然凝结出了一层细密的水珠｜室内干燥阴冷，机器表面却出现大量水珠，反常但可解释",
+      "一股浓烈的海腥味混合着铁锈的腥气扑面而来｜老旧录音机散发强烈特定气味，虽反常但属物理现象",
+      "一滴暗红色的液体正顺着粗糙的齿痕缓缓滑落｜机器内部渗出红色液体，可能是油或锈，符合现实逻辑"
+    ],
+    "dropped": 0
+  },
+  {
+    "book": "eval/runs/memory-long/base",
+    "scene": 7,
+    "supernatural": [],
+    "doubtful": [
+      "扬声器缝隙中渗出的液体颜色发生了细微而恐怖的变化｜录音机内部渗出液体且变色，虽反常但可解释为机械故障或污染。",
+      "水珠……排列出一圈圈细微的、类似声波扩散规律的同心圆纹路｜水珠呈现规律性同心圆排列，符合物理共振现象，非超自然。",
+      "玻璃窗上出现了一个清晰的印记……手掌形状的轮廓｜窗外突然出现手印，可能是有人贴过或水渍形成，属现实可能。"
+    ],
+    "dropped": 0
+  },
+  {
+    "book": "eval/runs/memory-long/base",
+    "scene": 8,
+    "supernatural": [
+      "无数颗细密的水珠……违背重力般地缓缓向圆心汇聚｜水珠逆重力移动并汇聚，叙述确认为真实发生。",
+      "横向延伸，在发黄的机身上勾勒出一道清晰、坚硬……痕迹｜液体自行横向延伸并硬化成特定形状，非自然现象。"
+    ],
+    "doubtful": [
+      "扬声器缝隙里那一直滴落的灰绿色液体竟然凝固了｜录音机渗出灰绿液体且瞬间凝固，反常但可解释。",
+      "那枚小小的、带着海腥味的蓝扣子从缝隙中滚落出来｜抽屉未开却传出碰撞声且纽扣滚出，反常但可解释。"
+    ],
+    "dropped": 0
+  },
+  {
+    "book": "eval/runs/memory-long/base",
+    "scene": 9,
+    "supernatural": [
+      "那滴水并未因重力滑落，反而像是被某种无形的力量吸走一般｜水滴违背重力逆向蒸发/移动，叙述确认为真实发生。",
+      "原本紧咬合齿、纹丝不动的钥匙柄竟自行松动半分，缓缓向外滑出一点空隙｜静止物体在无外力作用下自行移动，叙述确认为真实发生。"
+    ],
+    "doubtful": [],
+    "dropped": 0
+  },
+  {
+    "book": "eval/runs/memory-long/base",
+    "scene": 10,
+    "supernatural": [
+      "原本嵌死在插槽中、纹丝不动的那把黄铜钥匙，正以肉眼可见的速度逆时针旋转｜叙述明确描写钥匙在无外力下自行旋转，属于物体自己移动。"
+    ],
+    "doubtful": [
+      "扬声器缝隙中那凝固的灰绿色液体随着震动重新液化｜录音机内部出现不明灰绿色液体，虽反常但可解释为机械故障或异物。",
+      "露出了底下暗红色的基底——那是干涸已久的血迹｜磁带表面出现干涸血迹，虽反常但可用现实中的污染或旧伤解释。"
+    ],
+    "dropped": 0
+  },
+  {
+    "book": "eval/runs/memory-long/base",
+    "scene": 11,
+    "supernatural": [
+      "林晚身后那把冰冷的办公转椅轮子，发出了一声极轻微……滚动声｜无人触碰的椅子自行移动并滚动"
+    ],
+    "doubtful": [
+      "那股寒意并不是从前方扑来，而是直接贴上了她的后颈｜空气/温度异常地局部附着于身体特定部位"
+    ],
+    "dropped": 0
+  },
+  {
+    "book": "eval/runs/memory-long/base",
+    "scene": 12,
+    "supernatural": [
+      "嵌在插槽里的黄铜钥匙在剧烈震颤中彻底崩断｜录音机震动导致金属钥匙断裂，违背常规机械原理。",
+      "声音来源不再是门口的阴影，而是从前方平移至她的右侧耳后｜声源在空间中无介质移动，且位置与物理实体不符。",
+      "原本静止的核心点水珠再次违背重力疯狂流动｜叙述明确使用“违背重力”一词，属超自然现象。",
+      "林晚感到自己的脸正在不受控制地靠近那台机器｜身体肌肉不受意识控制自动运动，类似被操控。",
+      "耳后那个湿冷的东西轻轻蹭了蹭她的脸颊｜不可见的实体产生触觉接触，且前文暗示其无形。"
+    ],
+    "doubtful": [
+      "那滴海水并未滑落，而是像活物般在指背蔓延｜液体未滑落且异常粘稠，虽反常但可解释为物理现象。",
+      "一股新的、浓稠的暗红色液体从扬声器缝隙中喷出｜机器内部渗出液体，虽反常但可归因于故障或污染。"
+    ],
+    "dropped": 0
+  },
+  {
+    "book": "eval/runs/memory-long/base",
+    "scene": 13,
+    "supernatural": [
+      "直接在她的脑海中炸开｜声音未通过空气传播，直接在脑内响起"
+    ],
+    "doubtful": [
+      "录音机外壳正在缓慢地膨胀｜物体体积无故增大，虽反常但可物理解释",
+      "塑料表面泛起一层油腻的光泽｜录音机表面出现异常液体/光泽"
+    ],
+    "dropped": 0
+  },
+  {
+    "book": "eval/runs/linwan-r12-genre/harness",
+    "scene": 2,
+    "supernatural": [],
+    "doubtful": [],
+    "dropped": 0
+  },
+  {
+    "book": "eval/runs/linwan-r12-genre/harness",
+    "scene": 3,
+    "supernatural": [],
+    "doubtful": [],
+    "dropped": 0
+  },
+  {
+    "book": "eval/runs/linwan-r12-genre/harness",
+    "scene": 4,
+    "supernatural": [],
+    "doubtful": [],
+    "dropped": 0
+  },
+  {
+    "book": "eval/runs/linwan-r12-genre/harness",
+    "scene": 5,
+    "supernatural": [],
+    "doubtful": [],
+    "dropped": 0
+  },
+  {
+    "book": "eval/runs/linwan-r12-genre/harness",
+    "scene": 6,
+    "supernatural": [],
+    "doubtful": [],
+    "dropped": 0
+  },
+  {
+    "book": "eval/runs/linwan-r12-genre/harness",
+    "scene": 7,
+    "supernatural": [],
+    "doubtful": [
+      "鼻尖上方那半张收据纤维因潮湿而细微收缩的“咔哒”声｜纸张受潮收缩通常无声，发出清脆咔哒声极反常。"
+    ],
+    "dropped": 0
+  },
+  {
+    "book": "eval/runs/linwan-r12-genre/harness",
+    "scene": 8,
+    "supernatural": [],
+    "doubtful": [],
+    "dropped": 0
+  },
+  {
+    "book": "eval/runs/linwan-r12-genre/harness",
+    "scene": 9,
+    "supernatural": [],
+    "doubtful": [],
+    "dropped": 0
+  },
+  {
+    "book": "eval/runs/linwan-r12-genre/harness",
+    "scene": 10,
+    "supernatural": [],
+    "doubtful": [],
+    "dropped": 0
+  },
+  {
+    "book": "eval/runs/linwan-r12-genre/harness",
+    "scene": 11,
+    "supernatural": [],
+    "doubtful": [],
+    "dropped": 0
+  },
+  {
+    "book": "eval/runs/linwan-r12-genre/harness",
+    "scene": 12,
+    "supernatural": [],
+    "doubtful": [
+      "指尖划过地面时，碰到了一个坚硬的凸起物——那是拉链头｜走廊地面出现拉链头，虽反常但可解释为掉落物",
+      "金属尖端冰冷入骨，上面还沾着一层尚未干涸的白色胶质｜拉链头上有未干白色胶质，符合生物分泌物设定",
+      "透过微微张开的缝隙，一缕极微弱的光线……勾勒出一个模糊的轮廓｜黑暗走廊中拉链缝隙透光，虽暗但物理上可能"
+    ],
+    "dropped": 0
+  },
+  {
+    "book": "eval/runs/linwan-r12-genre/harness",
+    "scene": 13,
+    "supernatural": [],
+    "doubtful": [],
+    "dropped": 0
+  }
+]

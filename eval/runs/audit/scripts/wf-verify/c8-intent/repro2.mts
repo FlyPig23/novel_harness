@@ -1,0 +1,51 @@
+import { mkdtemp, writeFile, readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+const P = '/Users/hangxiaozhu/Developer/agent-lab/projects/novel-harness/';
+const { Book } = await import(P + 'src/book.ts');
+const { Memory, recentStart } = await import(P + 'src/retrieve.ts');
+const { LIMITS } = await import(P + 'src/context.ts');
+const { countChars } = await import(P + 'src/text.ts');
+const { writeNextScene, checkScene } = await import(P + 'src/pipeline.ts');
+const { Llm } = await import(P + 'src/llm.ts');
+const { createModels, fauxAssistantMessage, fauxProvider } = await import(P + 'node_modules/@earendil-works/pi-ai/dist/index.js');
+const clean = await readFile(P + 'test/fixtures/clean.txt', 'utf8');
+const NAMES = ['林晚','周叙','陈默','老金'];
+const PLACES = ['灯塔','码头','仓库','车站','医院','学校'];
+const para = (i: number, k: number) => `第${i}场第${k}段：${NAMES[(i + k) % 4]}在${PLACES[(i * 3 + k) % 6]}附近慢慢走着，雨水顺着屋檐一滴一滴落下来，街上的灯一盏接一盏亮起，远处传来轮船低沉的汽笛声，她把外套裹紧了一点，心里想着很多年前的那个夜晚和那封始终没有寄出去的信件。`;
+const DETAIL = '老金的旧怀表背面刻着一行小字：一九八三年冬，北岸灯塔。';
+const dir = await mkdtemp(join(tmpdir(), 'nh-c8b-'));
+const book = await Book.create(dir, 'c8');
+const state: any = { version: 1, scenes: [], characters: NAMES.map((name) => ({ name, traits: 't', status: 's', firstScene: 1, lastScene: 1 })), hooks: [], facts: [], relations: [], nextHookId: 1 };
+let last = '';
+for (let i = 1; i <= 12; i++) {
+  const paras: string[] = []; let k = 1;
+  while (countChars(paras.join('\n')) < 1000) paras.push(para(i, k++));
+  if (i === 10) paras.splice(1, 0, DETAIL);
+  const text = paras.join('\n');
+  await writeFile(book.scenePath(i), text + '\n', 'utf8'); last = text;
+  state.facts.push({ text: `第${i}场的事实`, scene: i });
+  state.scenes.push({ index: i, source: 'generated', chars: countChars(text), summary: `第${i}场摘要：${NAMES[i % 4]}去了${PLACES[i % 6]}`, createdAt: '2026-11-24T00:00:00Z' });
+}
+await book.commit(last, state);
+await book.setControlDoc('genre', '写实的悬疑故事。');
+const json = (x: unknown) => JSON.stringify(x);
+const mk = (rs: string[]) => { const f = fauxProvider(); const m = createModels(); m.setProvider(f.provider); f.setResponses(rs.map((r) => fauxAssistantMessage(r))); return new Llm(m, f.getModel(), true); };
+// direct checkScene with default mem
+const st = await book.state();
+const scene = '老金从口袋里掏出旧怀表，翻过来给林晚看背面：一九八四年春，南岸码头。\n' + clean.slice(0, 600);
+const llm1 = mk([json({ checks: [] })]);
+const r = await checkScene(book, llm1, st, scene, 'check', ['老金']);
+const p = llm1.calls[0]!.prompt;
+console.log('checkScene prompt: detail', p.includes('一九八三年冬'), '| any raw scene 10/11/12 text', ['10','11','12'].map((n) => p.includes(`第${n}场第`)), '| raw scene 9 text', p.includes('第9场第'));
+console.log('check passages section:', JSON.stringify(r.sections.vars.passages).slice(0, 200));
+// full pipeline
+const plan = json({ goal: '老金拿出旧怀表', beats: ['老金的旧怀表背面刻着字'], characters: ['老金'], newCharacter: '', advanceHooks: [], mustAvoid: [], ending: '她关了灯' });
+const extract = json({ summary: '老金给林晚看怀表。', characters: [], newHooks: [], resolvedHooks: [], facts: [] });
+const llm = mk([plan, clean, json({ checks: [] }), extract, clean, json({ checks: [] }), extract, clean, json({ checks: [] }), extract]);
+await writeNextScene(book, llm, { direction: '老金拿出旧怀表', sceneChars: 500 });
+for (const c of llm.calls) console.log(`prompt ${c.step}: detail=${c.prompt.includes('一九八三年冬')} scene10raw=${c.prompt.includes('第10场第')}`);
+const st2 = await book.state();
+const f2 = recentStart(st2, LIMITS.recent);
+const mem2 = await Memory.load(book, st2, { passages: true, passagesBefore: f2 });
+console.log('after saving scene', st2.scenes.at(-1).index, ': recentStart =', f2, '; detail searchable:', mem2.passages.items.some((c: any) => c.text.includes(DETAIL)));

@@ -9,7 +9,12 @@
     "typecheck": "tsc --noEmit",
     "smoke": "tsx scripts/smoke.ts",
     "judge-check": "tsx scripts/judge-check.ts",
-    "check-check": "tsx scripts/check-check.ts"
+    "check-check": "tsx scripts/check-check.ts",
+    "recall-check": "tsx scripts/recall-check.ts",
+    "memory-eval": "tsx scripts/memory-eval.ts",
+    "genre-scan": "tsx scripts/genre-scan.ts",
+    "relation-scan": "tsx scripts/relation-scan.ts",
+    "address-scan": "tsx scripts/address-scan.ts"
   },
   "keywords": [],
   "author": "",

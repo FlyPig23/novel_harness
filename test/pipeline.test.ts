@@ -1,15 +1,19 @@
-import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createModels, fauxAssistantMessage, fauxProvider } from '@earendil-works/pi-ai';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { Book, type Config, type State } from '../src/book.js';
-import { CHECK_RULES, promptCap } from '../src/context.js';
+import { CHECK_RULES, LIMITS, fill, promptCap } from '../src/context.js';
+import { clip } from '../src/text.js';
 import { Llm } from '../src/llm.js';
-import { applyExtract, sanitizePlan, writeNextScene, type Extract, type Plan } from '../src/pipeline.js';
+import { applyExtract, focusForPrompt, importText, sanitizePlan, writeNextScene, type Extract, type Plan } from '../src/pipeline.js';
+import { Memory } from '../src/retrieve.js';
 
 const opening = await readFile(new URL('./fixtures/opening.txt', import.meta.url), 'utf8');
 const clean = await readFile(new URL('./fixtures/clean.txt', import.meta.url), 'utf8');
+const GENRE = '写实的悬疑故事，基调冷峻压抑。不出现鬼魂、超能力和违背物理常识的现象，怪事最后都要有现实的解释。';
 /** 在正常正文里埋两处矛盾：年数（开头说十二年），和十二年没联系的周叙 */
 const wrongYears = clean.replace('思绪飘回了十二年前。', '思绪飘回了十年前。');
 const wrongBoth = wrongYears.replace('她转身回到客厅。', '她转身回到客厅。周叙上周还来家里吃过饭，碗还没洗。');
@@ -38,8 +42,8 @@ const plan: Plan = {
 const extract: Extract = {
   summary: '林晚在雨夜翻出林晓的旧日记，第一页写着去灯塔找我。',
   characters: [
-    { name: '林晚', status: '决定今晚不睡，重新回想十二年前的事', traits: '' },
-    { name: '王大锤', status: '编出来的人物', traits: '路人' },
+    { name: '林晚', aliases: [], status: '决定今晚不睡，重新回想十二年前的事', traits: '' },
+    { name: '王大锤', aliases: [], status: '编出来的人物', traits: '路人' },
   ],
   newHooks: [
     { text: '日记第一页那行字是谁写的', evidence: '这行字究竟是何时写下的？又是谁写上去的？' },
@@ -50,6 +54,7 @@ const extract: Extract = {
     { text: '林晓失踪那年十五岁', evidence: '那年林晓十五岁' },
     { text: '林晓失踪那年十七岁', evidence: '那年林晓十五岁' },
   ],
+  relations: [],
 };
 
 async function seededBook(overrides: Partial<Config> = {}): Promise<Book> {
@@ -64,9 +69,11 @@ async function seededBook(overrides: Partial<Config> = {}): Promise<Book> {
     ],
     hooks: [{ id: 'H1', text: '照片是谁寄来的', status: 'open', opened: 1 }],
     facts: [{ text: '约定的日期是十月十七日', scene: 1 }],
+    relations: [],
     nextHookId: 2,
   };
   await book.commit(opening, state);
+  await book.setControlDoc('genre', GENRE);
   return book;
 }
 
@@ -84,6 +91,45 @@ describe('applyExtract：只记录正文里真的有的东西', () => {
     expect(rejected.map((r) => r.text)).toEqual(['王大锤', '周叙其实是林晓的亲生父亲', 'H42', '林晓失踪那年十七岁']);
   });
 
+  it('即使引文正确，也不把截短的数值记入事实、悬念或摘要', () => {
+    const scene = '林晓失踪时二十五岁。家里欠了一千三百万。那是2017年的事。';
+    const ex: Extract = {
+      summary: '那是17年的事。', characters: [], relations: [], resolvedHooks: [],
+      facts: [
+        { text: '林晓失踪时二十岁', evidence: '林晓失踪时二十五岁' },
+        { text: '林晓失踪时二十五岁', evidence: '林晓失踪时二十五岁' },
+      ],
+      newHooks: [{ text: '谁借给家里三百万', evidence: '家里欠了一千三百万' }],
+    };
+    const { next, rejected } = applyExtract(state, ex, scene, 2, 'generated');
+    expect(rejected.map((entry) => entry.kind)).toEqual(['新悬念', '事实', '摘要']);
+    expect(next.facts.slice(state.facts.length).map((fact) => fact.text)).toEqual(['林晓失踪时二十五岁']);
+    expect(next.hooks).toEqual(state.hooks);
+    expect(next.scenes.at(-1)!.summary).toContain(scene);
+  });
+
+  it('新记的亲属关系和已经记下的对不上的不收', () => {
+    const text = '周叙是林晓的丈夫，林晚一直不知道。林晓是林晚的表妹。';
+    const s: State = {
+      ...state,
+      characters: ['林晚', '周叙', '林晓'].map((name) => ({ name, traits: '', status: '', firstScene: 1, lastScene: 1 })),
+      relations: [{ a: '林晓', b: '林晚', relation: '妹妹', since: 1 }, { a: '周叙', b: '林晚', relation: '父亲', since: 1 }],
+    };
+    const ex: Extract = {
+      summary: '', characters: [], newHooks: [], resolvedHooks: [], facts: [],
+      relations: [
+        { a: '周叙', b: '林晓', relation: '丈夫', evidence: '周叙是林晓的丈夫' },
+        { a: '林晓', b: '林晚', relation: '表妹', evidence: '林晓是林晚的表妹' },
+      ],
+    };
+    const { next, rejected } = applyExtract(s, ex, text, 2, 'generated', undefined, { authored: [] });
+    expect(rejected).toEqual([expect.objectContaining({ kind: '人物关系', text: '周叙是林晓的丈夫', reason: expect.stringMatching(/^和已经记下的亲属关系对不上：.*夫妻，又会是长辈和晚辈$/) })]);
+    // 表妹有几种走法，不进家谱，照旧按“关系变了”记
+    expect(next.relations.map((r) => `${r.a}是${r.b}的${r.relation}${r.until ? `（到第${r.until}场）` : ''}`)).toEqual([
+      '林晓是林晚的妹妹（到第2场）', '周叙是林晚的父亲', '林晓是林晚的表妹',
+    ]);
+  });
+
   it('不修改传进来的旧状态', () => {
     applyExtract(state, extract, clean, 2, 'generated');
     expect(state.scenes).toHaveLength(1);
@@ -99,9 +145,100 @@ describe('sanitizePlan', () => {
     expect(p.advanceHooks).toEqual(['H1']);
     expect(rejected).toHaveLength(2);
   });
+
+  it('情节点和结尾太长时在句末截断，不加“……”：写作会照着结尾停在半句', async () => {
+    const state = await (await seededBook()).state();
+    // 都超过原来的 80 字上限，又都在新的 150 字以内：原样保留
+    const ending = '林晚把日记塞回抽屉，关灯以后坐在黑暗里，听着窗外的雨声一点点变小，她忽然意识到，照片背面那行铅笔字的笔迹，和日记扉页上妹妹写的名字一模一样，而那本日记明明在她自己手里锁了十二年。';
+    const beat = '雨还在下。林晚翻出抽屉最底层的铁皮盒，里面是妹妹失踪前一周写的日记，她一页一页往后翻，发现最后三页被人整齐地撕掉了，撕口很新，纸屑还卡在装订线里，像是不久前才有人动过。';
+    expect(ending.length).toBeGreaterThan(80);
+    expect(beat.length).toBeGreaterThan(80);
+    const ok = sanitizePlan({ ...plan, beats: [beat], ending }, state).plan;
+    expect(ok.ending).toBe(ending);
+    expect(ok.beats[0]).toBe(beat);
+    // 超过 150 字：截在最后一个句号，不留“……”
+    const long = `${ending}${ending}`;
+    const cut = sanitizePlan({ ...plan, beats: [long], ending: long }, state).plan;
+    expect(cut.ending.length).toBeLessThanOrEqual(150);
+    expect(cut.ending.endsWith('。')).toBe(true);
+    expect(cut.ending).not.toContain('……');
+    expect(cut.beats[0]).toBe(cut.ending);
+  });
+});
+
+describe('规划部分的上限', () => {
+  it('每一项都写到最长，写作提示词里规划部分合计也不超过 LIMITS.plan，整个提示词不超过 promptCap', async () => {
+    const book = await seededBook();
+    const st = await book.state();
+    // 8 个名字很长的出场人物，加上新人物，把“出场人物”一项也撑满
+    for (let i = 0; i < 8; i++) st.characters.push({ name: `欧阳长名字的人物${i}号`.padEnd(18, '甲'), traits: '', status: '', firstScene: 1, lastScene: 1 });
+    await writeFile(book.statePath, JSON.stringify(st), 'utf8');
+    const long = (n: number) => '她推开门走进雨里看见远处的灯塔亮着光'.repeat(30).slice(0, n);
+    const huge = {
+      goal: long(400), beats: Array.from({ length: 8 }, () => long(400)), characters: st.characters.slice(2).map((c) => c.name),
+      newCharacter: long(100), advanceHooks: [], mustAvoid: Array.from({ length: 9 }, () => long(200)), ending: long(400),
+    };
+    const { llm } = fakeLlm([JSON.stringify(huge), clean, noIssues, JSON.stringify(extract)]);
+    await writeNextScene(book, llm, { sceneChars: 500 });
+    const tpl = await readFile(new URL('../prompts/write.md', import.meta.url), 'utf8');
+    const prompt = llm.calls.find((c) => c.step === 'write-1')!.prompt;
+    expect(prompt.length).toBeLessThanOrEqual(promptCap(tpl));
+    // 规划部分：从“【这一场的计划】”到“写作要求：”，去掉模板自己的字
+    const part = (x: string) => x.slice(x.indexOf('【这一场的计划】'), x.indexOf('写作要求：'));
+    const fixed = fill(part(tpl), {}).length;
+    expect(part(prompt).length - fixed).toBeLessThanOrEqual(LIMITS.plan);
+    expect(part(prompt).length - fixed).toBeGreaterThan(LIMITS.plan - 150);   // 确实撑到了接近上限
+  });
+
+  it('规划里写了悬念编号：换成悬念的文字，长的悬念也不带“……”', async () => {
+    const state = await (await seededBook()).state();
+    state.hooks[0] = { ...state.hooks[0]!, text: '照片背面那行铅笔字到底是谁写的，又是在哪一年写下的，为什么和妹妹的笔迹一模一样' };
+    const { plan: p } = sanitizePlan({ ...plan, advanceHooks: ['H1'], ending: '她终于明白了H1（推进H1/H1）', goal: '解开H1（推进H1／H1）' }, state);
+    expect(p.ending).toBe(`她终于明白了“${state.hooks[0]!.text}”`);
+    expect(p.goal).toBe(`解开“${state.hooks[0]!.text}”`);
+  });
+
+  it('换进去的悬念文字放不下时，缩短悬念文字，不切规划自己的话', async () => {
+    const state = await (await seededBook()).state();
+    state.hooks[0] = { ...state.hooks[0]!, text: '照片背面那行铅笔字到底是谁写的，又是在哪一年写下的，为什么和妹妹的笔迹一模一样' };
+    const own = '林晚把照片翻过来，盯着背面那行字看了很久，终于明白了H1，她慢慢把照片放回信封，关掉了台灯，屋里只剩下雨声。'.padEnd(125, '雨');
+    const { plan: p } = sanitizePlan({ ...plan, ending: own }, state);
+    expect(p.ending.length).toBeLessThanOrEqual(150);
+    expect(p.ending.endsWith('雨')).toBe(true);           // 规划自己的结尾一个字没丢
+    expect(p.ending).toContain('“照片背面');
+  });
+
+  it('悬念文字里有引号：换成单引号，外面的引号总是配对的；缩到 12 字也放不下就不放悬念文字', async () => {
+    const state = await (await seededBook()).state();
+    state.hooks[0] = { ...state.hooks[0]!, text: '日记第一页写的“去灯塔找我”到底是谁写的，又是什么时候写下的' };
+    const own = '林晚翻开日记，第一页的字迹已经褪色，她盯着看了很久，终于想起H1，心里一下子乱了。'.padEnd(146, '雨');
+    const { plan: p } = sanitizePlan({ ...plan, ending: own, goal: '查清H1' }, state);
+    expect(p.goal).toBe('查清“日记第一页写的‘去灯塔找我’到底是谁写的，又是什么时候写下的”');
+    expect(p.ending.endsWith('雨')).toBe(true);
+    expect(p.ending).not.toContain('H1');
+    expect((p.ending.match(/“/g) ?? []).length).toBe((p.ending.match(/”/g) ?? []).length);
+  });
 });
 
 describe('writeNextScene', () => {
+  it('模型提取时，另一个 CLI 不能撤回它正在参考的前一场', async () => {
+    const book = await seededBook();
+    const { llm } = fakeLlm([JSON.stringify(plan), clean, noIssues, JSON.stringify(extract)]);
+    let attempted = false;
+    await writeNextScene(book, llm, { sceneChars: 500, onEvent(event) {
+      if (event.type !== 'step' || event.text !== '提取人物、悬念和事实') return;
+      attempted = true;
+      const undo = spawnSync(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'undo', book.dir], { encoding: 'utf8' });
+      expect(undo.status).toBe(1);
+      expect(undo.stderr).toContain('这本书正在写入');
+    } });
+    expect(attempted).toBe(true);
+    expect((await book.state()).scenes.map((s) => s.index)).toEqual([1, 2]);
+    expect(await book.sceneText(1)).toBe(opening.trim() + '\n');
+    expect(await book.sceneText(2)).toBe(clean.trim() + '\n');
+    expect((await book.undo()).index).toBe(2);
+  });
+
   it('重复太多的版本会被重写，最后保存通过检查的那一版和核对过的状态', async () => {
     const book = await seededBook();
     const para = '她推开门，冷风灌进来，走廊尽头的灯一闪一闪，像是有人在远处眨眼。';
@@ -182,6 +319,83 @@ describe('writeNextScene', () => {
     expect((await book.state()).scenes[1]!.metrics?.issues).toBe(1);
   });
 
+  describe('没过代码检查的版本分数最低时，保存前补查称呼和矛盾', () => {
+    const copied = '那是当年负责妹妹案子的警察，也是她发誓这辈子不会再联系的人。';
+    const dateIssue = { fact: '十月十七日，老地方', evidence: '十月十八日，老地方', reason: '照片上写的是十七日', verdict: '矛盾' };
+    /** 三处矛盾：查过的这一版扣 1.5 分，比照抄只扣 1 分的版本还多 */
+    const wrongThree = wrongBoth.replace('她转身回到客厅。', '她转身回到客厅。照片背面写着十月十八日，老地方。');
+
+    it('补查出的问题更多，就保存查过的那一版', async () => {
+      const book = await seededBook({ maxRetries: 1 });
+      const copyBoth = wrongBoth.replace('她转身回到客厅。', `她转身回到客厅。${copied}`);
+      const { llm, faux } = fakeLlm([
+        JSON.stringify(plan),
+        copyBoth,
+        wrongThree, JSON.stringify({ checks: [yearsIssue, dinnerIssue, dateIssue] }),
+        JSON.stringify({ checks: [yearsIssue, dinnerIssue] }),
+        JSON.stringify(extract),
+      ]);
+      const steps: string[] = [];
+      const report = await writeNextScene(book, llm, { sceneChars: 500, onEvent: (e) => { if (e.type === 'step') steps.push(e.text); } });
+      expect(faux.getPendingResponseCount()).toBe(0);
+      expect(llm.calls.map((c) => c.step)).toEqual(['plan', 'write-1', 'write-2', 'check-2', 'check-1', 'extract']);
+      expect(steps).toContain('第 1 版没过代码检查，没查称呼和矛盾，但分数最低：保存前补查');
+      const [first, second] = report.attempts;
+      expect(first!.checkedBeforeSave).toBe(true);
+      expect(first!.issues).toHaveLength(2);
+      expect(first!.problems.some((x) => x.startsWith('照抄前文连续'))).toBe(true);
+      expect(first!.problems).toContain('和前文矛盾 2 处');
+      expect(second!.checkedBeforeSave).toBeUndefined();
+      expect(report.chosenAttempt).toBe(2);
+      expect(report.issues).toHaveLength(3);
+      const saved = JSON.parse(await readFile(join(report.runDir, 'check.json'), 'utf8'));
+      expect(saved.map((c: { attempt: number; counted: unknown[] }) => [c.attempt, c.counted.length])).toEqual([[2, 3], [1, 2]]);
+    });
+
+    it('补查没查出问题，照样保存它，记录里有补查的结果', async () => {
+      const book = await seededBook({ maxRetries: 1 });
+      const copyClean = clean.replace('她转身回到客厅。', `她转身回到客厅。${copied}`);
+      const { llm, faux } = fakeLlm([
+        JSON.stringify(plan),
+        copyClean,
+        wrongThree, JSON.stringify({ checks: [yearsIssue, dinnerIssue, dateIssue] }),
+        noIssues,
+        JSON.stringify(extract),
+      ]);
+      const report = await writeNextScene(book, llm, { sceneChars: 500 });
+      expect(faux.getPendingResponseCount()).toBe(0);
+      expect(report.chosenAttempt).toBe(1);
+      expect(report.attempts[0]!.checkedBeforeSave).toBe(true);
+      expect(report.issues).toEqual([]);
+      expect((await book.state()).scenes[1]!.metrics?.issues).toBe(0);
+    });
+
+    it('关掉两项检查就不补查', async () => {
+      const book = await seededBook({ maxRetries: 1, consistencyCheck: false });
+      const copyClean = clean.replace('她转身回到客厅。', `她转身回到客厅。${copied}`);
+      const looped = Array(8).fill('她推开门，冷风灌进来，走廊尽头的灯一闪一闪，像是有人在远处眨眼。').join('\n');
+      const { llm } = fakeLlm([JSON.stringify(plan), copyClean, looped, JSON.stringify(extract)]);
+      const report = await writeNextScene(book, llm, { sceneChars: 500 });
+      expect(llm.calls.map((c) => c.step)).toEqual(['plan', 'write-1', 'write-2', 'extract']);
+      expect(report.chosenAttempt).toBe(1);
+      expect(report.attempts[0]!.checkedBeforeSave).toBeUndefined();
+    });
+  });
+
+  it('一致性检查连续拿不到合法 JSON：这一版当作没检查，照样保存，记录里写明', async () => {
+    const book = await seededBook();
+    const { llm, faux } = fakeLlm([JSON.stringify(plan), clean, '{"checks": [{"fact": "截断', '不是 JSON', '{"checks"', JSON.stringify(extract)]);
+    const steps: string[] = [];
+    const report = await writeNextScene(book, llm, { sceneChars: 500, onEvent: (e) => { if (e.type === 'step') steps.push(e.text); } });
+    expect(faux.getPendingResponseCount()).toBe(0);
+    expect(report.attempts).toHaveLength(1);
+    expect(report.issues).toBeUndefined();
+    expect(steps.some((t) => t.startsWith('一致性检查没有拿到合法的结果'))).toBe(true);
+    expect((await book.sceneText(2)).trim()).toBe(clean.trim());
+    const saved = JSON.parse(await readFile(join(report.runDir, 'check.json'), 'utf8'));
+    expect(saved[0].error).toContain('连续 3 次');
+  });
+
   it('关掉一致性检查就不做', async () => {
     const book = await seededBook({ consistencyCheck: false });
     const { llm } = fakeLlm([JSON.stringify(plan), wrongYears, JSON.stringify(extract)]);
@@ -201,6 +415,8 @@ describe('writeNextScene', () => {
     for (let i = 0; i < 200; i++) big.characters.push({ name: `人物${i}`, traits: '性格复杂，身份成谜', status: '处境危险', firstScene: 1, lastScene: i });
     for (let i = 2; i < 300; i++) big.hooks.push({ id: `H${i}`, text: `第${i}个没解开的谜团`, status: 'open', opened: i });
     for (let i = 0; i < 1000; i++) big.facts.push({ text: `第${i}条已经确立的事实`, scene: 1 });
+    for (let i = 0; i < 300; i++) big.relations.push({ a: `人物${i % 200}`, b: '林晚', relation: '远房亲戚', since: 1 + i });
+    await book.setControlDoc('relations', Array.from({ length: 100 }, (_, i) => `人物${i}是林晚小时候的邻居`).join('\n'));
     big.nextHookId = 300;
     await book.commit(opening, { ...big, scenes: big.scenes.slice(0, 500) });
 
@@ -259,5 +475,441 @@ describe('writeNextScene', () => {
     await writeFile(book.scenePath(7), '残留', 'utf8');
     const { llm } = fakeLlm([]);
     await expect(writeNextScene(book, llm)).rejects.toThrow('中断留下的文件');
+  });
+});
+
+describe('人物关系', () => {
+  const withRelation: Extract = {
+    ...extract,
+    relations: [
+      { a: '周叙', b: '林晚', relation: '是林晚的老同事', evidence: '周叙在电话里说，明天他会过来' },
+      { a: '王大锤', b: '林晚', relation: '邻居', evidence: '周叙在电话里说，明天他会过来' },
+    ],
+  };
+
+  it('规划、写作、检查和提取都附上出场人物的关系；提取记下核对过的新关系', async () => {
+    const book = await seededBook();
+    await book.setControlDoc('relations', '- 林晓是林晚的妹妹，十二年前失踪');
+    const { llm, faux } = fakeLlm([JSON.stringify(plan), clean, noIssues, JSON.stringify(withRelation)]);
+    const report = await writeNextScene(book, llm, { sceneChars: 500 });
+    expect(faux.getPendingResponseCount()).toBe(0);
+    for (const c of llm.calls) expect(c.prompt, c.step).toContain('林晓是林晚的妹妹，十二年前失踪');
+    expect(llm.calls[1]!.prompt).toMatch(/【人物关系】\n- 林晓是林晚的妹妹/);
+    const s = await book.state();
+    expect(s.relations).toEqual([{ a: '周叙', b: '林晚', relation: '老同事', since: 2, evidence: '周叙在电话里说，明天他会过来' }]);
+    expect(report.rejected.some((r) => r.kind === '人物关系' && r.text === '王大锤是林晚的邻居')).toBe(true);
+
+    // 之后的场次：记下的关系也能放进来，作者写的排在前面
+    const mem = await Memory.load(book, s);
+    const lines = new Map(mem.relations.items.map((i) => [i.key, i.line]));
+    expect(mem.relationPins(['林晚']).map((k) => lines.get(k))).toEqual(['- 林晓是林晚的妹妹，十二年前失踪', '- 周叙是林晚的老同事']);
+  });
+
+  it('book.json 里关掉 relations：不记也不附', async () => {
+    const book = await seededBook({ relations: false });
+    await book.setControlDoc('relations', '林晓是林晚的妹妹');
+    const { llm } = fakeLlm([JSON.stringify(plan), clean, noIssues, JSON.stringify(withRelation)]);
+    await writeNextScene(book, llm, { sceneChars: 500 });
+    expect(llm.calls[1]!.prompt).toContain('【人物关系】\n（暂无）');
+    expect(llm.calls[1]!.prompt).not.toContain('林晓是林晚的妹妹');
+    expect((await book.state()).relations).toEqual([]);
+  });
+
+  it('旧书的 state.json 没有 relations，读出来是空的', async () => {
+    const book = await seededBook();
+    const raw = JSON.parse(await readFile(book.statePath, 'utf8'));
+    delete raw.relations;
+    await writeFile(book.statePath, JSON.stringify(raw));
+    expect((await book.state()).relations).toEqual([]);
+  });
+});
+
+describe('长篇里规划要推进的悬念', () => {
+  it('提取时固定附上规划要推进的悬念：未解决的悬念很多、检索找不回来时也能标成已解决', async () => {
+    const book = await seededBook();
+    const st = await book.state();
+    // 70 条和这一场正文用词相近的新悬念，挤满悬念段；要推进的是一条用词完全不同的老悬念
+    const target = { id: 'H2', text: '陈伯欠下的那笔赌债由谁偿还', status: 'open' as const, opened: 1 };
+    const crowd = Array.from({ length: 70 }, (_, i) => ({
+      id: `H${i + 3}`, text: `林晚想起林晓失踪那年的雨夜第${i + 1}件事`, status: 'open' as const, opened: 1,
+    }));
+    st.hooks = [st.hooks[0]!, target, ...crowd];
+    st.nextHookId = 73;
+    await writeFile(book.statePath, JSON.stringify(st), 'utf8');
+    const p = { ...plan, characters: ['林晚'], advanceHooks: ['H2'] };
+    const { llm } = fakeLlm([JSON.stringify(p), clean, noIssues, JSON.stringify(extract)]);
+    await writeNextScene(book, llm, { sceneChars: 500 });
+    const ex = llm.calls.find((c) => c.step === 'extract')!.prompt;
+    expect(ex).toContain('陈伯欠下的那笔赌债由谁偿还');
+    // 悬念段装不下全部，说明是固定附上的，不是碰巧都放进去了
+    expect(crowd.filter((h) => ex.includes(h.text)).length).toBeLessThan(crowd.length);
+  });
+});
+
+describe('本次方向太长', () => {
+  it('超过上限时告诉作者，规划用前面的部分', async () => {
+    const book = await seededBook();
+    const head = '林晚去码头找老船工问那年的事。';
+    const direction = head + '这一场写得慢一点，先写码头的样子，再写她怎么开口。'.repeat(25);
+    expect(direction.length).toBeGreaterThan(LIMITS.direction);
+    const { llm } = fakeLlm([JSON.stringify(plan), clean, noIssues, JSON.stringify(extract)]);
+    const steps: string[] = [];
+    await writeNextScene(book, llm, { sceneChars: 500, direction, onEvent: (e) => { if (e.type === 'step') steps.push(e.text); } });
+    const warn = steps.find((t) => t.startsWith(`本次方向有 ${direction.length} 字`))!;
+    expect(warn).toContain('超过 500 字');
+    const stored = (await book.state()).scenes.at(-1)!.direction!;
+    expect(warn).toContain(`规划只看得到前 ${stored.length} 字`);
+    expect(llm.calls[0]!.prompt).toContain(head);
+    expect(LIMITS.direction).toBe(500);
+  });
+
+  it('上限以内不提示，规划看得到整段（上限是 500 字）', async () => {
+    const book = await seededBook();
+    const tail = '最后让她在码头的灯下停住。';
+    const direction = '林晚去码头找老船工问那年的事。'.repeat(30).slice(0, 460) + tail;
+    expect(direction.length).toBeGreaterThan(200);
+    expect(direction.length).toBeLessThanOrEqual(LIMITS.direction);
+    const { llm } = fakeLlm([JSON.stringify(plan), clean, noIssues, JSON.stringify(extract)]);
+    const steps: string[] = [];
+    await writeNextScene(book, llm, { sceneChars: 500, direction, onEvent: (e) => { if (e.type === 'step') steps.push(e.text); } });
+    expect(steps.some((t) => t.startsWith('本次方向有'))).toBe(false);
+    expect(llm.calls[0]!.prompt).toContain(tail);
+    expect((await book.state()).scenes.at(-1)!.direction).toBe(direction);
+  });
+
+  it('太长的方向存下来时截在句末、不带“……”，重写沿用它时不再提示', async () => {
+    const book = await seededBook();
+    const direction = '林晚去码头找老船工问那年的事。'.repeat(40);
+    const { llm } = fakeLlm([JSON.stringify(plan), clean, noIssues, JSON.stringify(extract)]);
+    await writeNextScene(book, llm, { sceneChars: 500, direction });
+    const stored = (await book.state()).scenes.at(-1)!.direction!;
+    expect(stored.length).toBeLessThanOrEqual(LIMITS.direction);
+    expect(stored.endsWith('。')).toBe(true);
+    expect(llm.calls[0]!.prompt).toContain(`【本次方向】\n${stored}\n`);
+    await book.undo();
+    const again = fakeLlm([JSON.stringify(plan), clean, noIssues, JSON.stringify(extract)]);
+    const steps: string[] = [];
+    await writeNextScene(book, again.llm, { sceneChars: 500, direction: stored, onEvent: (e) => { if (e.type === 'step') steps.push(e.text); } });
+    expect(steps.some((t) => t.startsWith('本次方向有'))).toBe(false);
+  });
+});
+
+describe('规划和写作提示词跟着题材约定走', () => {
+  it('不把“写实”写死：只有题材约定是写实的，才要求用现实里可能发生的事推进', async () => {
+    const tpl = await readFile(new URL('../prompts/plan.md', import.meta.url), 'utf8');
+    expect(tpl).not.toMatch(/；题材是写实的，新的情节只能/);
+    // 写实的书、还没有题材约定的书：原来那条“怪事不加码、只用现实里可能的事推进”原样保留
+    expect(tpl).toContain('其他情况（题材约定是写实的；或者还没有题材约定，作者意图和本次方向也没说是别的题材）：前文里已经出现的怪事不要再加码，也不要再加新的怪事；新的情节只能用现实里可能发生的事推进');
+    expect(tpl).toContain('如果题材约定明确允许超自然或别的设定：按它允许的范围写');
+    const write = await readFile(new URL('../prompts/write.md', import.meta.url), 'utf8');
+    expect(write).toContain('其他情况（写实的，或者还没有题材约定），前文里已经出现的怪事也不要再加码');
+    for (const name of ['genre-check.md', 'genre-threads.md']) {
+      const g = await readFile(new URL(`../prompts/${name}`, import.meta.url), 'utf8');
+      expect(g, name).not.toContain('但还能用现实解释的事，或者');
+      expect(g, name).not.toContain('题材约定允许的、能用现实解释的、只是反常的条目都不算');
+    }
+  });
+});
+
+describe('称呼检查', () => {
+  /** 林晚是周叙的女儿，周叙在别人嘴里叫“二叔”：林晚自己不该这么叫 */
+  async function familyBook(addressCheck: boolean) {
+    const book = await seededBook({ addressCheck });
+    const s = await book.state();
+    s.characters[1]!.aliases = ['二叔'];
+    await writeFile(book.statePath, JSON.stringify(s));
+    await book.setControlDoc('relations', '周叙是林晚的父亲');
+    return book;
+  }
+  const wrong = `${clean}\n“二叔，你到底瞒了我什么？”林晚问。`;
+  // 开头那句“姐姐，去灯塔找我”也会问（单独的称呼，要问指的是谁），它是第 1 句
+  const speakers = JSON.stringify({ lines: [{ n: 1, speaker: '不确定', refers: [{ term: '姐姐', who: '林晚' }] }, { n: 2, speaker: '林晚' }] });
+
+  it('打开后：标出说话人，叫错了就带着这一句重写', async () => {
+    const book = await familyBook(true);
+    const again = JSON.stringify({ lines: [{ n: 1, speaker: '不确定', refers: [] }] });
+    const { llm, faux } = fakeLlm([JSON.stringify(plan), wrong, speakers, noIssues, clean, again, noIssues, JSON.stringify(extract)]);
+    const report = await writeNextScene(book, llm, { sceneChars: 500 });
+    expect(faux.getPendingResponseCount()).toBe(0);
+    expect(llm.calls.map((c) => c.step)).toEqual(['plan', 'write-1', 'speakers-1', 'check-1', 'write-2', 'speakers-2', 'check-2', 'extract']);
+    expect(report.attempts[0]!.problems).toContain('称呼不对 1 处');
+    expect(report.attempts[0]!.issues?.[0]?.type).toBe('称呼');
+    expect(llm.calls[4]!.prompt).toContain('称呼不对，每个人说到自己的亲人要用自己的叫法');
+    expect(llm.calls[4]!.prompt).toContain('林晚管父亲周叙叫“二叔”，该叫“爸”');
+    expect(report.chosenAttempt).toBe(2);
+    const saved = JSON.parse(await readFile(join(report.runDir, 'address.json'), 'utf8'));
+    expect(saved.map((r: { attempt: number; issues: unknown[] }) => [r.attempt, r.issues.length])).toEqual([[1, 1], [2, 0]]);
+  });
+
+  it('重写提示写明各人该怎么叫；后面因为别的问题重写时也带着', async () => {
+    const book = await familyBook(true);
+    const again = JSON.stringify({ lines: [{ n: 1, speaker: '不确定', refers: [] }] });
+    const { llm, faux } = fakeLlm([
+      JSON.stringify(plan), wrong, speakers, noIssues,
+      wrongYears, again, JSON.stringify({ checks: [yearsIssue] }),
+      clean, again, noIssues, JSON.stringify(extract),
+    ]);
+    await writeNextScene(book, llm, { sceneChars: 500 });
+    expect(faux.getPendingResponseCount()).toBe(0);
+    const write = (n: number) => llm.calls.find((c) => c.step === `write-${n}`)!.prompt;
+    expect(write(2)).toContain('林晚管父亲周叙叫“二叔”，该叫“爸”。称呼各叫各的，不要跟着别人改：说到周叙，林晚叫“爸”。');
+    // 第 2 版称呼没错，因为年份矛盾重写：第 1 版查出的叫法照样写上
+    expect(write(3)).toContain('思绪飘回了十年前');
+    expect(write(3)).toContain('称呼各叫各的，不要跟着别人改：说到周叙，林晚叫“爸”。');
+    expect(write(3)).not.toContain('称呼不对');
+  });
+
+  it('默认关着：不标说话人', async () => {
+    const book = await familyBook(false);
+    const { llm } = fakeLlm([JSON.stringify(plan), wrong, noIssues, JSON.stringify(extract)]);
+    await writeNextScene(book, llm, { sceneChars: 500 });
+    expect(llm.calls.map((c) => c.step)).toEqual(['plan', 'write-1', 'check-1', 'extract']);
+  });
+});
+
+describe('题材约定', () => {
+  /** 埋一处超自然描写：开头是写实悬疑 */
+  const ghost = clean.replace('无人应答。', '无人应答。录音机上的水珠逆着重力，一颗颗往上爬。');
+  const ghostIssue = {
+    fact: '不出现鬼魂、超能力和违背物理常识的现象', evidence: '录音机上的水珠逆着重力', reason: '写实故事里出现了超自然现象', verdict: '矛盾',
+  };
+
+  it('旧书没有题材约定：写下一场之前根据开头写一句，存进 genre.md，规划、写作和检查都用它；之后不再重写', async () => {
+    // 第二场用同样的正文，查重放宽，只看会不会再写题材约定
+    const book = await seededBook({ overlapPrevMax: 1, copyCharsMax: 100_000 });
+    await rm(book.docPath('genre'));                      // 加这个功能以前的书没有这个文件
+    const { llm, faux } = fakeLlm([`题材约定：${GENRE}`, JSON.stringify(plan), clean, noIssues, JSON.stringify(extract)]);
+    const steps: string[] = [];
+    await writeNextScene(book, llm, { sceneChars: 500, onEvent: (e) => { if (e.type === 'step') steps.push(e.text); } });
+
+    expect(faux.getPendingResponseCount()).toBe(0);
+    expect(llm.calls.map((c) => c.step)).toEqual(['genre', 'plan', 'write-1', 'check-1', 'extract']);
+    expect(llm.calls[0]!.prompt).toContain('那是十二年前失踪的妹妹，林晓。');   // 根据开头写
+    expect(await book.controlDoc('genre')).toBe(GENRE);                        // 去掉了模型自己加的“题材约定：”
+    expect(steps).toContain(`题材约定：${GENRE}（可以在 genre.md 或网页右边的“意图与重点”里改）`);
+    for (const step of ['plan', 'write-1', 'check-1']) expect(llm.calls.find((c) => c.step === step)!.prompt).toContain(GENRE);
+
+    // 第二场：已经有了，不再调用
+    const second = fakeLlm([JSON.stringify(plan), clean, noIssues, JSON.stringify(extract)]);
+    await writeNextScene(book, second.llm, { sceneChars: 500 });
+    expect(second.llm.calls.map((c) => c.step)).not.toContain('genre');
+  });
+
+  it('作者自己写的题材约定不会被改', async () => {
+    const book = await seededBook();
+    await book.setControlDoc('genre', '民国背景的志怪故事，允许狐仙和鬼魂，但不出现现代科技。');
+    const { llm } = fakeLlm([JSON.stringify(plan), clean, noIssues, JSON.stringify(extract)]);
+    await writeNextScene(book, llm, { sceneChars: 500 });
+    expect(llm.calls.map((c) => c.step)).not.toContain('genre');
+    expect(llm.calls[0]!.prompt).toContain('允许狐仙和鬼魂');
+    expect(await book.controlDoc('genre')).toBe('民国背景的志怪故事，允许狐仙和鬼魂，但不出现现代科技。');
+  });
+
+  it('违反题材约定的描写算矛盾：检查引用题材约定，重写时点明', async () => {
+    const book = await seededBook();
+    const { llm } = fakeLlm([
+      JSON.stringify(plan),
+      ghost, JSON.stringify({ checks: [ghostIssue] }),
+      clean, noIssues,
+      JSON.stringify(extract),
+    ]);
+    const report = await writeNextScene(book, llm, { sceneChars: 500 });
+    expect(report.attempts[0]!.issues).toEqual([
+      { type: '超自然', fact: ghostIssue.fact, claim: ghostIssue.reason, evidence: ghostIssue.evidence },
+    ]);
+    expect(report.chosenAttempt).toBe(2);
+    const retry = llm.calls.find((c) => c.step === 'write-2')!.prompt;
+    expect(retry).toContain('以前文和题材约定为准');
+    expect(retry).toContain('录音机上的水珠逆着重力');
+  });
+
+  it('导入旧稿后马上写题材约定，写第一场之前就能看、能改', async () => {
+    const book = await Book.create(await mkdtemp(join(tmpdir(), 'nh-')), '雨夜来信');
+    const imported: Extract = { summary: '林晚收到照片。', characters: [], newHooks: [], resolvedHooks: [], facts: [], relations: [] };
+    const { llm, faux } = fakeLlm([JSON.stringify(imported), GENRE]);
+    await importText(book, llm, opening);
+    expect(faux.getPendingResponseCount()).toBe(0);
+    expect(llm.calls.map((c) => c.step)).toEqual(['extract', 'genre']);
+    expect(await book.controlDoc('genre')).toBe(GENRE);
+  });
+
+  it('新书还没有作者意图和正文时不写', async () => {
+    const book = await Book.create(await mkdtemp(join(tmpdir(), 'nh-')), '空书');
+    const { llm } = fakeLlm([JSON.stringify(plan), clean, noIssues, JSON.stringify(extract)]);
+    await writeNextScene(book, llm, { sceneChars: 500 });
+    expect(llm.calls[0]!.step).toBe('plan');
+    expect(await book.controlDoc('genre')).toBe('');
+  });
+});
+
+describe('当前重点：已经做到的不再重复', () => {
+  const hooks: State['hooks'] = [
+    { id: 'H1', text: '照片是谁寄来的', status: 'resolved', opened: 1, resolved: 3 },
+    { id: 'H2', text: '钥匙能打开哪扇门', status: 'open', opened: 2 },
+  ];
+  const state = { version: 1, scenes: [], characters: [], hooks, facts: [], relations: [], nextHookId: 3 } as State;
+
+  it('包含已解决悬念原文的行标出第几场做到的；用来检索的只有还没做到的行', () => {
+    const focus = '给这件旧事一个符合题材约定的解释：照片是谁寄来的\n给这件旧事一个符合题材约定的解释：钥匙能打开哪扇门\n让林晚去码头';
+    const r = focusForPrompt(focus, state);
+    expect(r.text).toBe([
+      '给这件旧事一个符合题材约定的解释：照片是谁寄来的（第 3 场已经做到了，不要再重复）',
+      '给这件旧事一个符合题材约定的解释：钥匙能打开哪扇门',
+      '让林晚去码头',
+    ].join('\n'));
+    expect(r.query).not.toContain('照片');
+    expect(r.query).toContain('钥匙能打开哪扇门');
+    // 悬念重新打开（比如撤回了解决它的那一场），标记就没有了
+    const reopened = { ...state, hooks: [{ ...hooks[0]!, status: 'open' as const, resolved: undefined }, hooks[1]!] };
+    expect(focusForPrompt(focus, reopened).text).not.toContain('已经做到了');
+  });
+
+  it('当前重点没超上限时，加了“已经做到了”的标注也不会挤掉还没做到的行', () => {
+    // 四行都做到了，只有最后一行还没做到；原文 334 字，标注以后超过 400 字
+    const done = Array.from({ length: 4 }, (_, i) => ({ id: `H${i + 1}`, text: `第${i + 1}件旧事的来龙去脉`.padEnd(70, '查'), status: 'resolved' as const, opened: 1, resolved: 3 }));
+    const st = { ...state, hooks: done };
+    const focus = [...done.map((h) => `给这件旧事一个解释：${h.text}`), '让林晚去码头找老船工问那年的事'].join('\n');
+    expect(focus.length).toBeLessThanOrEqual(LIMITS.focus);
+    const marked = focus.split('\n').map((l, i) => (i < 4 ? `${l}（第 3 场已经做到了，不要再重复）` : l)).join('\n');
+    expect(marked.length).toBeGreaterThan(LIMITS.focus);
+    const r = focusForPrompt(focus, st);
+    expect(r.text.length).toBeLessThanOrEqual(LIMITS.focus);
+    expect(r.text.endsWith('让林晚去码头找老船工问那年的事')).toBe(true);
+    // 去掉的是整行，留下的做到的行都带着标注：做完的事不会看起来像新要求
+    for (const line of r.text.split('\n').slice(0, -1)) expect(line).toMatch(/（第 3 场已经做到了，不要再重复）$/);
+    // 从前往后去掉，够了就停，顺序不变
+    expect(r.text).not.toContain('第1件旧事');
+    expect(r.text.split('\n')[0]).toContain('第2件旧事');
+  });
+
+  it('去掉做到的行时，它下面缩进的子条目一起去掉；还没做到的行顺序不变', () => {
+    const done = { id: 'H1', text: '第一件旧事的来龙去脉'.padEnd(150, '查'), status: 'resolved' as const, opened: 1, resolved: 3 };
+    const st = { ...state, hooks: [done] };
+    const focus = ['先写林晚去码头', `给这件旧事一个解释：${done.text}`, '  - 解释的时候让周叙在场'.padEnd(218, '，'), '最后让她回到家'].join('\n');
+    expect(focus.length).toBeLessThanOrEqual(LIMITS.focus);
+    expect(focus.length + '（第 3 场已经做到了，不要再重复）'.length).toBeGreaterThan(LIMITS.focus);
+    const r = focusForPrompt(focus, st);
+    expect(r.text).toBe('先写林晚去码头\n最后让她回到家');
+  });
+
+  it('用全角空格缩进的段落不是子条目：第一行做到了，后面还没做到的段落照样留着', () => {
+    const done = { id: 'H1', text: '第一件旧事的来龙去脉'.padEnd(60, '查'), status: 'resolved' as const, opened: 1, resolved: 3 };
+    const st = { ...state, hooks: [done] };
+    const para = ['\u3000\u3000先写林晚去码头'.padEnd(160, '，'), '\u3000\u3000最后让她回到家'.padEnd(160, '，')];
+    const focus = [`给这件旧事一个解释：${done.text}`, ...para].join('\n');
+    expect(focus.length).toBeLessThanOrEqual(LIMITS.focus);
+    expect(focus.length + 18).toBeGreaterThan(LIMITS.focus);
+    const r = focusForPrompt(focus, st);
+    expect(r.text).toBe(para.join('\n'));
+  });
+
+  it('还没做到的上级下面、已经做到的子条目也会先被去掉', () => {
+    const done = { id: 'H1', text: '第一件旧事的来龙去脉'.padEnd(80, '查'), status: 'resolved' as const, opened: 1, resolved: 3 };
+    const st = { ...state, hooks: [done] };
+    const focus = ['这几场要做的事：', `  - 给这件旧事一个解释：${done.text}`, '  - 让林晚去码头'.padEnd(150, '，'), '最后让她回到家'.padEnd(140, '，')].join('\n');
+    expect(focus.length).toBeLessThanOrEqual(LIMITS.focus);
+    expect(focus.length + 18).toBeGreaterThan(LIMITS.focus);
+    const r = focusForPrompt(focus, st);
+    expect(r.text).not.toContain('第一件旧事');
+    expect(r.text.split('\n')).toHaveLength(3);
+    expect(r.text.endsWith('，')).toBe(true);
+  });
+
+  it('运行记录里看得出当前重点去掉了做到的行', async () => {
+    const book = await seededBook();
+    const st = await book.state();
+    const done = Array.from({ length: 4 }, (_, i) => ({ id: `H${i + 2}`, text: `第${i + 1}件旧事的来龙去脉`.padEnd(70, '查'), status: 'resolved' as const, opened: 1, resolved: 1 }));
+    st.hooks.push(...done);
+    st.nextHookId = 6;
+    await writeFile(book.statePath, JSON.stringify(st), 'utf8');
+    await book.setControlDoc('focus', [...done.map((h) => `给这件旧事一个解释：${h.text}`), '让林晚去码头找老船工问那年的事'].join('\n'));
+    const { llm } = fakeLlm([JSON.stringify(plan), clean, noIssues, JSON.stringify(extract)]);
+    const report = await writeNextScene(book, llm, { sceneChars: 500 });
+    const trace = JSON.parse(await readFile(join(report.runDir, 'context.json'), 'utf8'));
+    const f = trace.plan.find((x: { name: string }) => x.name === 'focus');
+    expect(f.truncated).toBe(true);
+    expect(f.originalChars).toBeGreaterThan(LIMITS.focus);
+    // 规划看到了还没做到的那行，去掉的是最前面那条做到的
+    const planPrompt = llm.calls.find((c) => c.step === 'plan')!.prompt;
+    expect(planPrompt).toContain('让林晚去码头找老船工问那年的事');
+    expect(planPrompt).not.toContain('第1件旧事');
+  });
+
+  it('第一行的缩进在保存时被去掉了：同一类列表符号的行算它的平级，不会被当成子条目去掉', () => {
+    const done = { id: 'H1', text: '第一件旧事的来龙去脉'.padEnd(150, '查'), status: 'resolved' as const, opened: 1, resolved: 3 };
+    const st = { ...state, hooks: [done] };
+    // 原文每行都是“  - ”开头，保存时第一行的两个空格被去掉了
+    const focus = [`- 给这件旧事一个解释：${done.text}`, '  - 让林晚去码头'.padEnd(110, '，'), '  - 最后让她回到家'.padEnd(110, '，')].join('\n');
+    expect(focus.length).toBeLessThanOrEqual(LIMITS.focus);
+    expect(focus.length + 18).toBeGreaterThan(LIMITS.focus);
+    const r = focusForPrompt(focus, st);
+    expect(r.text.split('\n')).toHaveLength(2);
+    expect(r.text).toContain('让林晚去码头');
+    expect(r.text).toContain('最后让她回到家');
+  });
+
+  it('“3.5万”这种数字不是列表符号；（1）① 一、 是', () => {
+    const done = { id: 'H1', text: '第一件旧事的来龙去脉'.padEnd(120, '查'), status: 'resolved' as const, opened: 1, resolved: 3 };
+    const st = { ...state, hooks: [done] };
+    const keep = '\u3000\u30003.5万块钱的去向要在这几场里交代清楚'.padEnd(230, '，');
+    const focus = [`给这件旧事一个解释：${done.text}`, '  （1）先让周叙在场', '  ① 再让林晚自己查出来', '  一、最后交代清楚', keep].join('\n');
+    expect(focus.length).toBeLessThanOrEqual(LIMITS.focus);
+    expect(focus.length + 18).toBeGreaterThan(LIMITS.focus);
+    expect(focusForPrompt(focus, st).text).toBe(keep);
+  });
+
+  it('写下一场时，规划看到的是标过的当前重点（写作只照规划写，不看当前重点）', async () => {
+    const book = await seededBook();
+    const st = await book.state();
+    st.hooks[0] = { ...st.hooks[0]!, status: 'resolved', resolved: 1 };
+    await writeFile(book.statePath, JSON.stringify(st), 'utf8');
+    await book.setControlDoc('focus', '给这件旧事一个符合题材约定的解释：照片是谁寄来的');
+    const { llm } = fakeLlm([JSON.stringify(plan), clean, noIssues, JSON.stringify(extract)]);
+    await writeNextScene(book, llm, { sceneChars: 500 });
+    expect(llm.calls.find((c) => c.step === 'plan')!.prompt).toContain('照片是谁寄来的（第 1 场已经做到了，不要再重复）');
+    expect(await book.controlDoc('focus')).toBe('给这件旧事一个符合题材约定的解释：照片是谁寄来的');   // 文件不改
+  });
+});
+
+describe('写作资料不能漏进正文', () => {
+  it('发给写作的规划里，悬念编号换成悬念的文字，场次编号换成“前面”', async () => {
+    const state = await (await seededBook()).state();
+    const { plan: p } = sanitizePlan({
+      ...plan,
+      goal: '推进H1的线索',
+      beats: ['林晚想起照片（呼应H1）', '她回想第3场里周叙说的话', 'H99的事先不提'],
+      mustAvoid: ['避免重复第31-32场的内容'],
+      advanceHooks: ['H1'],
+    }, state);
+    expect(p.goal).toBe('推进“照片是谁寄来的”的线索');
+    expect(p.beats).toEqual(['林晚想起照片', '她回想前面里周叙说的话', '的事先不提']);
+    expect(p.mustAvoid).toEqual(['避免重复前面的内容']);
+    expect(p.advanceHooks).toEqual(['H1']);                       // 编号本身还留着，用来挑悬念
+  });
+
+  it('每一版都有问题时，漏了写作资料的版本排在有矛盾的版本后面', async () => {
+    const book = await seededBook({ maxRetries: 1 });
+    const leaked = clean.replace('她转身回到客厅。', '她转身回到客厅。前文已确立周叙是当年的警察。');
+    const { llm } = fakeLlm([JSON.stringify(plan), leaked, wrongBoth, JSON.stringify({ checks: [yearsIssue, dinnerIssue] }), JSON.stringify(extract)]);
+    const report = await writeNextScene(book, llm, { sceneChars: 500 });
+    expect(report.attempts.map((a) => a.problems.length > 0)).toEqual([true, true]);
+    expect(report.chosenAttempt).toBe(2);                         // 两处矛盾也比漏出“前文已确立”好
+    expect(await book.sceneText(2)).not.toContain('前文');
+  });
+
+  it('正文里出现悬念编号就重写，重写提示里点出那一句', async () => {
+    const book = await seededBook();
+    const leaked = clean.replace('她转身回到客厅。', '她转身回到客厅。H1的谜团在此刻有了着落。');
+    const { llm } = fakeLlm([JSON.stringify(plan), leaked, clean, noIssues, JSON.stringify(extract)]);
+    const report = await writeNextScene(book, llm, { sceneChars: 500 });
+    expect(report.attempts[0]!.problems.join()).toContain('正文里出现了写作资料的说法：“');
+    expect(report.attempts[0]!.problems.join()).toContain('H1的谜团');
+    // 有问题的版本不做一致性检查，直接重写
+    expect(llm.calls.map((c) => c.step)).toEqual(['plan', 'write-1', 'write-2', 'check-2', 'extract']);
+    const note = llm.calls.find((c) => c.step === 'write-2')!.prompt;
+    expect(note).toContain('H1的谜团');
+    expect(note).toContain('小说正文里不能出现悬念编号');
+    expect(report.chosenAttempt).toBe(2);
+    expect(await book.sceneText(2)).not.toContain('H1');
   });
 });

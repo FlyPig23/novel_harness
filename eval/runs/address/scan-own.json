@@ -1,0 +1,689 @@
+[
+  {
+    "book": "eval/runs/relations/with",
+    "scene": 4,
+    "viewpoint": "沈知秋",
+    "issues": [],
+    "candidates": [],
+    "speakers": {},
+    "findings": []
+  },
+  {
+    "book": "eval/runs/relations/with",
+    "scene": 5,
+    "viewpoint": "沈知秋",
+    "issues": [],
+    "candidates": [],
+    "speakers": {},
+    "findings": []
+  },
+  {
+    "book": "eval/runs/relations/with",
+    "scene": 6,
+    "viewpoint": "沈知秋",
+    "issues": [],
+    "candidates": [
+      {
+        "quote": "走前十天，他还抱怨说仓库角落的砖脚发黑，看着怪吓人的。那时候二叔还在外面跑货，听见后信誓旦旦地说，‘明天就换几块新砖压压惊’。",
+        "at": 429,
+        "form": "二叔",
+        "target": "沈立言",
+        "n": 1
+      },
+      {
+        "quote": "我记得。是爷爷走前第五天。那天二叔在门口抽烟，陆衡在旁边看砖样。",
+        "at": 620,
+        "form": "二叔",
+        "target": "沈立言",
+        "n": 2
+      },
+      {
+        "quote": "没事，二婶，您先坐。我去帮忙端剩下的菜。",
+        "at": 844,
+        "form": "二婶",
+        "target": "周岚",
+        "n": 3
+      }
+    ],
+    "speakers": {
+      "1": "沈立梅",
+      "2": "沈若溪",
+      "3": "沈知秋"
+    },
+    "findings": []
+  },
+  {
+    "book": "eval/runs/relations/with",
+    "scene": 7,
+    "viewpoint": "沈知秋",
+    "issues": [],
+    "candidates": [],
+    "speakers": {},
+    "findings": []
+  },
+  {
+    "book": "eval/runs/relations/with",
+    "scene": 8,
+    "viewpoint": "沈知秋",
+    "issues": [
+      {
+        "type": "称呼",
+        "fact": "沈立言是韩舟的舅舅",
+        "claim": "韩舟管自己的舅舅沈立言叫“二叔”，这是别人对沈立言的叫法",
+        "evidence": "二叔最近总在这个时间段出现在"
+      }
+    ],
+    "candidates": [
+      {
+        "quote": "二叔最近总在这个时间段出现在后山入口。",
+        "at": 1451,
+        "form": "二叔",
+        "target": "沈立言",
+        "n": 1
+      }
+    ],
+    "speakers": {
+      "1": "韩舟"
+    },
+    "findings": [
+      {
+        "quote": "二叔最近总在这个时间段出现在后山入口。",
+        "at": 1451,
+        "form": "二叔",
+        "target": "沈立言",
+        "n": 1,
+        "speaker": "韩舟",
+        "fact": "沈立言是韩舟的舅舅",
+        "claim": "韩舟管自己的舅舅沈立言叫“二叔”，这是别人对沈立言的叫法"
+      }
+    ]
+  },
+  {
+    "book": "eval/runs/relations/with",
+    "scene": 9,
+    "viewpoint": "沈知秋",
+    "issues": [],
+    "candidates": [
+      {
+        "quote": "谢谢二婶。",
+        "at": 437,
+        "form": "二婶",
+        "target": "周岚",
+        "n": 1
+      },
+      {
+        "quote": "二叔身体一向硬朗，怎么会……",
+        "at": 622,
+        "form": "二叔",
+        "target": "沈立言",
+        "n": 2
+      },
+      {
+        "quote": "二婶觉得，若溪的未婚夫陆衡，是个能独当一面的人吗？",
+        "at": 799,
+        "form": "二婶",
+        "target": "周岚",
+        "n": 3
+      },
+      {
+        "quote": "衡儿是好孩子，斯文，也有心计。可二叔总说他太‘清闲’，心又有些野，不像个能在泥里滚、在酒桌上拼的汉子。",
+        "at": 848,
+        "form": "二叔",
+        "target": "沈立言",
+        "n": 4
+      }
+    ],
+    "speakers": {
+      "1": "沈知秋",
+      "2": "沈知秋",
+      "3": "沈知秋",
+      "4": "周岚"
+    },
+    "findings": []
+  },
+  {
+    "book": "eval/runs/relations/with",
+    "scene": 10,
+    "viewpoint": "沈知秋",
+    "issues": [],
+    "candidates": [],
+    "speakers": {},
+    "findings": []
+  },
+  {
+    "book": "eval/runs/relations/with",
+    "scene": 11,
+    "viewpoint": "沈知秋",
+    "issues": [],
+    "candidates": [],
+    "speakers": {},
+    "findings": []
+  },
+  {
+    "book": "eval/runs/relations/with",
+    "scene": 12,
+    "viewpoint": "沈知秋",
+    "issues": [],
+    "candidates": [],
+    "speakers": {},
+    "findings": []
+  },
+  {
+    "book": "eval/runs/relations/with",
+    "scene": 13,
+    "viewpoint": "沈知秋",
+    "issues": [],
+    "candidates": [],
+    "speakers": {},
+    "findings": []
+  },
+  {
+    "book": "eval/runs/relations/with",
+    "scene": 14,
+    "viewpoint": "沈知秋",
+    "issues": [],
+    "candidates": [],
+    "speakers": {},
+    "findings": []
+  },
+  {
+    "book": "eval/runs/relations/with",
+    "scene": 15,
+    "viewpoint": "沈知秋",
+    "issues": [
+      {
+        "type": "称呼",
+        "fact": "沈立言是韩舟的舅舅",
+        "claim": "韩舟管自己的舅舅沈立言叫“二叔”，这是别人对沈立言的叫法",
+        "evidence": "二叔在那儿守着，并不是为了看"
+      },
+      {
+        "type": "称呼",
+        "fact": "沈立言是韩舟的舅舅",
+        "claim": "韩舟管自己的舅舅沈立言叫“二叔”，这是别人对沈立言的叫法",
+        "evidence": "的东西没洗干净’这句话，二叔未必只指那面墙。"
+      },
+      {
+        "type": "称呼",
+        "fact": "沈立言是韩舟的舅舅",
+        "claim": "韩舟管自己的舅舅沈立言叫“二叔”，这是别人对沈立言的叫法",
+        "evidence": "不显眼的地方藏起来。如果二叔再来查岗，你就说若溪交给"
+      }
+    ],
+    "candidates": [
+      {
+        "quote": "听见了。二叔说墙里的东西没洗干净前别碰。",
+        "at": 185,
+        "form": "二叔",
+        "target": "沈立言",
+        "n": 1
+      },
+      {
+        "quote": "二叔在那儿守着，并不是为了看月亮，也不是单纯在等待谁。他在掩盖声响。",
+        "at": 379,
+        "form": "二叔",
+        "target": "沈立言",
+        "n": 2
+      },
+      {
+        "quote": "姐，‘墙里的东西没洗干净’这句话，二叔未必只指那面墙。",
+        "at": 1214,
+        "form": "二叔",
+        "target": "沈立言",
+        "n": 3
+      },
+      {
+        "quote": "除非他确定那是为了自保，或者是为了交换某种条件。记住，别让他知道我在看他的手指。现在，把那个铜钱收好，找个不显眼的地方藏起来。如果二叔再来查岗，你就说若溪交给你保管，但你自己还没来得及细看。",
+        "at": 1492,
+        "form": "二叔",
+        "target": "沈立言",
+        "n": 4
+      }
+    ],
+    "speakers": {
+      "1": "沈知秋",
+      "2": "韩舟",
+      "3": "韩舟",
+      "4": "韩舟"
+    },
+    "findings": [
+      {
+        "quote": "二叔在那儿守着，并不是为了看月亮，也不是单纯在等待谁。他在掩盖声响。",
+        "at": 379,
+        "form": "二叔",
+        "target": "沈立言",
+        "n": 2,
+        "speaker": "韩舟",
+        "fact": "沈立言是韩舟的舅舅",
+        "claim": "韩舟管自己的舅舅沈立言叫“二叔”，这是别人对沈立言的叫法"
+      },
+      {
+        "quote": "姐，‘墙里的东西没洗干净’这句话，二叔未必只指那面墙。",
+        "at": 1214,
+        "form": "二叔",
+        "target": "沈立言",
+        "n": 3,
+        "speaker": "韩舟",
+        "fact": "沈立言是韩舟的舅舅",
+        "claim": "韩舟管自己的舅舅沈立言叫“二叔”，这是别人对沈立言的叫法"
+      },
+      {
+        "quote": "除非他确定那是为了自保，或者是为了交换某种条件。记住，别让他知道我在看他的手指。现在，把那个铜钱收好，找个不显眼的地方藏起来。如果二叔再来查岗，你就说若溪交给你保管，但你自己还没来得及细看。",
+        "at": 1492,
+        "form": "二叔",
+        "target": "沈立言",
+        "n": 4,
+        "speaker": "韩舟",
+        "fact": "沈立言是韩舟的舅舅",
+        "claim": "韩舟管自己的舅舅沈立言叫“二叔”，这是别人对沈立言的叫法"
+      }
+    ]
+  },
+  {
+    "book": "eval/runs/relations/authored",
+    "scene": 4,
+    "viewpoint": "沈知秋",
+    "issues": [],
+    "candidates": [],
+    "speakers": {},
+    "findings": []
+  },
+  {
+    "book": "eval/runs/relations/authored",
+    "scene": 5,
+    "viewpoint": "沈知秋",
+    "issues": [
+      {
+        "type": "称呼",
+        "fact": "沈立言是沈若溪的父亲",
+        "claim": "沈若溪管自己的父亲沈立言叫“二叔”，这是别人对沈立言的叫法",
+        "evidence": "二叔……"
+      }
+    ],
+    "candidates": [
+      {
+        "quote": "二叔……",
+        "at": 224,
+        "form": "二叔",
+        "target": "沈立言",
+        "n": 1
+      },
+      {
+        "quote": "知秋姐，我刚才听小青说，这里面的陈货不少。二叔可能只是觉得仓储周转有困难，才动了心思。毕竟婚礼就在十月，陆家那边几位长辈都嗜茶，口味挑剔，若溪怕到时候拿不出像样的东西来待客。",
+        "at": 373,
+        "form": "二叔",
+        "target": "沈立言",
+        "n": 2
+      },
+      {
+        "quote": "我打算用它作为基准，重新梳理茶庄的产品线。二叔做得不错，维持了基本的流水；但若溪想要的是品牌升级，是能让陆家亲戚都点头认可的标准品。",
+        "at": 1105,
+        "form": "二叔",
+        "target": "沈立言",
+        "n": 3
+      }
+    ],
+    "speakers": {
+      "1": "沈若溪",
+      "2": "陆衡",
+      "3": "陆衡"
+    },
+    "findings": [
+      {
+        "quote": "二叔……",
+        "at": 224,
+        "form": "二叔",
+        "target": "沈立言",
+        "n": 1,
+        "speaker": "沈若溪",
+        "fact": "沈立言是沈若溪的父亲",
+        "claim": "沈若溪管自己的父亲沈立言叫“二叔”，这是别人对沈立言的叫法"
+      }
+    ]
+  },
+  {
+    "book": "eval/runs/relations/authored",
+    "scene": 6,
+    "viewpoint": "沈知秋",
+    "issues": [],
+    "candidates": [
+      {
+        "quote": "大哥说得对，账目可以慢慢查。可爷爷生前最后一个月，天天往山上去。他在茶庄待的时间，比在这个家里还要长。我们要尊重他的安排，至少给他一点面子。",
+        "at": 224,
+        "form": "爷爷",
+        "target": "爷爷",
+        "rule": {
+          "speaker": "韩舟",
+          "other": "爷爷",
+          "term": "外公"
+        },
+        "n": 1
+      },
+      {
+        "quote": "二婶这就去换一炷新的，咱们先吃饭吧。",
+        "at": 853,
+        "form": "二婶",
+        "target": "周岚",
+        "n": 2
+      }
+    ],
+    "speakers": {
+      "1": "沈立梅",
+      "2": "周岚"
+    },
+    "findings": []
+  },
+  {
+    "book": "eval/runs/relations/authored",
+    "scene": 7,
+    "viewpoint": "沈知秋",
+    "issues": [],
+    "candidates": [],
+    "speakers": {},
+    "findings": []
+  },
+  {
+    "book": "eval/runs/relations/authored",
+    "scene": 8,
+    "viewpoint": "沈知秋",
+    "issues": [
+      {
+        "type": "称呼",
+        "fact": "沈立言是韩舟的舅舅",
+        "claim": "韩舟管自己的舅舅沈立言叫“二叔”，这是别人对沈立言的叫法",
+        "evidence": "，这路两边全是杂草。后来二叔接手，特意让人修剪过几次"
+      },
+      {
+        "type": "称呼",
+        "fact": "韩舟管爷爷叫外公",
+        "claim": "韩舟说到爷爷叫成了“爷爷”，韩舟管爷爷叫“外公”",
+        "evidence": "爷爷还在的时候，这路两边全是"
+      },
+      {
+        "type": "称呼",
+        "fact": "韩舟管爷爷叫外公",
+        "claim": "韩舟说到爷爷叫成了“爷爷”，韩舟管爷爷叫“外公”",
+        "evidence": "爷爷生前最后一个月天天上山，"
+      }
+    ],
+    "candidates": [
+      {
+        "quote": "爷爷还在的时候，这路两边全是杂草。后来二叔接手，特意让人修剪过几次，说是为了安全。但这几年，尤其是最近，它们又长得疯了一样。",
+        "at": 609,
+        "form": "二叔",
+        "target": "沈立言",
+        "n": 1
+      },
+      {
+        "quote": "爷爷还在的时候，这路两边全是杂草。后来二叔接手，特意让人修剪过几次，说是为了安全。但这几年，尤其是最近，它们又长得疯了一样。",
+        "at": 609,
+        "form": "爷爷",
+        "target": "爷爷",
+        "rule": {
+          "speaker": "韩舟",
+          "other": "爷爷",
+          "term": "外公"
+        },
+        "n": 1
+      },
+      {
+        "quote": "爷爷生前最后一个月天天上山，",
+        "at": 1450,
+        "form": "爷爷",
+        "target": "爷爷",
+        "rule": {
+          "speaker": "韩舟",
+          "other": "爷爷",
+          "term": "外公"
+        },
+        "n": 2
+      }
+    ],
+    "speakers": {
+      "1": "韩舟",
+      "2": "韩舟"
+    },
+    "findings": [
+      {
+        "quote": "爷爷还在的时候，这路两边全是杂草。后来二叔接手，特意让人修剪过几次，说是为了安全。但这几年，尤其是最近，它们又长得疯了一样。",
+        "at": 609,
+        "form": "二叔",
+        "target": "沈立言",
+        "n": 1,
+        "speaker": "韩舟",
+        "fact": "沈立言是韩舟的舅舅",
+        "claim": "韩舟管自己的舅舅沈立言叫“二叔”，这是别人对沈立言的叫法"
+      },
+      {
+        "quote": "爷爷还在的时候，这路两边全是杂草。后来二叔接手，特意让人修剪过几次，说是为了安全。但这几年，尤其是最近，它们又长得疯了一样。",
+        "at": 609,
+        "form": "爷爷",
+        "target": "爷爷",
+        "rule": {
+          "speaker": "韩舟",
+          "other": "爷爷",
+          "term": "外公"
+        },
+        "n": 1,
+        "speaker": "韩舟",
+        "fact": "韩舟管爷爷叫外公",
+        "claim": "韩舟说到爷爷叫成了“爷爷”，韩舟管爷爷叫“外公”"
+      },
+      {
+        "quote": "爷爷生前最后一个月天天上山，",
+        "at": 1450,
+        "form": "爷爷",
+        "target": "爷爷",
+        "rule": {
+          "speaker": "韩舟",
+          "other": "爷爷",
+          "term": "外公"
+        },
+        "n": 2,
+        "speaker": "韩舟",
+        "fact": "韩舟管爷爷叫外公",
+        "claim": "韩舟说到爷爷叫成了“爷爷”，韩舟管爷爷叫“外公”"
+      }
+    ]
+  },
+  {
+    "book": "eval/runs/relations/authored",
+    "scene": 9,
+    "viewpoint": "沈知秋",
+    "issues": [],
+    "candidates": [
+      {
+        "quote": "二婶？",
+        "at": 238,
+        "form": "二婶",
+        "target": "周岚",
+        "n": 1
+      },
+      {
+        "quote": "二叔在作坊待到那么晚？",
+        "at": 725,
+        "form": "二叔",
+        "target": "沈立言",
+        "n": 2
+      }
+    ],
+    "speakers": {
+      "1": "沈知秋",
+      "2": "沈知秋"
+    },
+    "findings": []
+  },
+  {
+    "book": "eval/runs/relations/authored",
+    "scene": 10,
+    "viewpoint": "沈知秋",
+    "issues": [],
+    "candidates": [
+      {
+        "quote": "二婶昨晚已经答应收回采买权了。既然经营权归他们家，账目上的细节，想必立言二叔比我更清楚。",
+        "at": 306,
+        "form": "二叔",
+        "target": "沈立言",
+        "n": 1
+      },
+      {
+        "quote": "二婶昨晚已经答应收回采买权了。既然经营权归他们家，账目上的细节，想必立言二叔比我更清楚。",
+        "at": 306,
+        "form": "二婶",
+        "target": "周岚",
+        "n": 1
+      }
+    ],
+    "speakers": {
+      "1": "沈知秋"
+    },
+    "findings": []
+  },
+  {
+    "book": "eval/runs/relations/authored",
+    "scene": 11,
+    "viewpoint": "沈知秋",
+    "issues": [],
+    "candidates": [],
+    "speakers": {},
+    "findings": []
+  },
+  {
+    "book": "eval/runs/relations/authored",
+    "scene": 12,
+    "viewpoint": "沈知秋",
+    "issues": [],
+    "candidates": [],
+    "speakers": {},
+    "findings": []
+  },
+  {
+    "book": "eval/runs/relations/authored",
+    "scene": 13,
+    "viewpoint": "沈知秋",
+    "issues": [
+      {
+        "type": "称呼",
+        "fact": "沈立言是沈若溪的父亲",
+        "claim": "沈若溪管自己的父亲沈立言叫“二叔”，这是别人对沈立言的叫法",
+        "evidence": "二叔挂了电话，"
+      }
+    ],
+    "candidates": [
+      {
+        "quote": "二叔挂了电话，",
+        "at": 799,
+        "form": "二叔",
+        "target": "沈立言",
+        "n": 1
+      }
+    ],
+    "speakers": {
+      "1": "沈若溪"
+    },
+    "findings": [
+      {
+        "quote": "二叔挂了电话，",
+        "at": 799,
+        "form": "二叔",
+        "target": "沈立言",
+        "n": 1,
+        "speaker": "沈若溪",
+        "fact": "沈立言是沈若溪的父亲",
+        "claim": "沈若溪管自己的父亲沈立言叫“二叔”，这是别人对沈立言的叫法"
+      }
+    ]
+  },
+  {
+    "book": "eval/runs/relations/authored",
+    "scene": 14,
+    "viewpoint": "沈知秋",
+    "issues": [
+      {
+        "type": "称呼",
+        "fact": "沈立言是沈若溪的父亲",
+        "claim": "沈若溪管自己的父亲沈立言叫“二叔”，这是别人对沈立言的叫法",
+        "evidence": "二叔对此讳莫如深，每次提起都"
+      }
+    ],
+    "candidates": [
+      {
+        "quote": "二叔对此讳莫如深，每次提起都要皱眉头，好像那是什么见不得人的事。他总说那是爷爷的老毛病，等天热了就去晒太阳，其实……",
+        "at": 480,
+        "form": "二叔",
+        "target": "沈立言",
+        "n": 1
+      },
+      {
+        "quote": "二叔。",
+        "at": 892,
+        "form": "二叔",
+        "target": "沈立言",
+        "n": 2
+      }
+    ],
+    "speakers": {
+      "1": "沈若溪",
+      "2": "沈知秋"
+    },
+    "findings": [
+      {
+        "quote": "二叔对此讳莫如深，每次提起都要皱眉头，好像那是什么见不得人的事。他总说那是爷爷的老毛病，等天热了就去晒太阳，其实……",
+        "at": 480,
+        "form": "二叔",
+        "target": "沈立言",
+        "n": 1,
+        "speaker": "沈若溪",
+        "fact": "沈立言是沈若溪的父亲",
+        "claim": "沈若溪管自己的父亲沈立言叫“二叔”，这是别人对沈立言的叫法"
+      }
+    ]
+  },
+  {
+    "book": "eval/runs/relations/authored",
+    "scene": 15,
+    "viewpoint": "沈知秋",
+    "issues": [
+      {
+        "type": "称呼",
+        "fact": "韩舟管爷爷叫外公",
+        "claim": "韩舟说到爷爷叫成了“爷爷”，韩舟管爷爷叫“外公”",
+        "evidence": "就是爷爷走的前两天。那时候下着雨"
+      }
+    ],
+    "candidates": [
+      {
+        "quote": "就是爷爷走的前两天。那时候下着雨，他没撑伞，就站在泥地里画线。我还以为他在量尺寸，想着是不是要把那块板拆下来修修补补。现在想想……",
+        "at": 1091,
+        "form": "爷爷",
+        "target": "爷爷",
+        "rule": {
+          "speaker": "韩舟",
+          "other": "爷爷",
+          "term": "外公"
+        },
+        "n": 1
+      }
+    ],
+    "speakers": {
+      "1": "韩舟"
+    },
+    "findings": [
+      {
+        "quote": "就是爷爷走的前两天。那时候下着雨，他没撑伞，就站在泥地里画线。我还以为他在量尺寸，想着是不是要把那块板拆下来修修补补。现在想想……",
+        "at": 1091,
+        "form": "爷爷",
+        "target": "爷爷",
+        "rule": {
+          "speaker": "韩舟",
+          "other": "爷爷",
+          "term": "外公"
+        },
+        "n": 1,
+        "speaker": "韩舟",
+        "fact": "韩舟管爷爷叫外公",
+        "claim": "韩舟说到爷爷叫成了“爷爷”，韩舟管爷爷叫“外公”"
+      }
+    ]
+  }
+]

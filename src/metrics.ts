@@ -26,7 +26,8 @@ export const JudgeSchema = z.object({
 });
 export type Check = z.infer<typeof JudgeSchema>['checks'][number];
 
-export interface Issue { type: '矛盾' | '超自然'; fact: string; claim: string; evidence: string }
+/** 称呼：代码按人物关系查出来的叫错的亲属称呼（address.ts），不是一致性检查判的 */
+export interface Issue { type: '矛盾' | '超自然' | '称呼'; fact: string; claim: string; evidence: string }
 
 /** 说明里自己承认没问题的，不能算矛盾。 */
 const SELF_NEGATED = /(没有|并无|并不|不算|不构成|不存在|无)(明显)?矛盾|不冲突|并不冲突|符合设定|与设定一致/;

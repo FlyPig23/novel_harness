@@ -1,0 +1,26 @@
+[
+  {
+    "attempt": 1,
+    "issues": [],
+    "candidates": [],
+    "speakers": {},
+    "findings": []
+  },
+  {
+    "attempt": 2,
+    "issues": [],
+    "candidates": [
+      {
+        "quote": "小姑让我先找修表铺的旧址。",
+        "at": 129,
+        "form": "小姑",
+        "target": "沈立梅",
+        "n": 1
+      }
+    ],
+    "speakers": {
+      "1": "沈知秋"
+    },
+    "findings": []
+  }
+]

@@ -1,0 +1,22 @@
+[
+  {
+    "attempt": 1,
+    "issues": [],
+    "candidates": [
+      {
+        "quote": "姐，",
+        "at": 208,
+        "pos": 0,
+        "form": "姐",
+        "n": 1
+      }
+    ],
+    "speakers": {
+      "1": "沈若溪"
+    },
+    "referents": {
+      "1:姐": "沈知秋"
+    },
+    "findings": []
+  }
+]

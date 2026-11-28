@@ -1,0 +1,38 @@
+[
+  {
+    "attempt": 1,
+    "issues": [],
+    "candidates": [],
+    "speakers": {},
+    "referents": {},
+    "findings": []
+  },
+  {
+    "attempt": 2,
+    "issues": [],
+    "candidates": [],
+    "speakers": {},
+    "referents": {},
+    "findings": []
+  },
+  {
+    "attempt": 3,
+    "issues": [],
+    "candidates": [
+      {
+        "quote": "林姨好。",
+        "at": 104,
+        "pos": 1,
+        "form": "姨",
+        "n": 1
+      }
+    ],
+    "speakers": {
+      "1": "许平"
+    },
+    "referents": {
+      "1:姨": "林青"
+    },
+    "findings": []
+  }
+]

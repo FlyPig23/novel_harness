@@ -1,10 +1,13 @@
 /** 一本书在磁盘上的样子：配置、控制文档、权威状态、分场正文、运行记录。 */
-import { mkdir, readdir, readFile, rename, rm, writeFile, access } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile, access } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 
 export const CharacterSchema = z.object({
   name: z.string().min(1),
+  /** 正文里对这个人的其他叫法（“二叔”“老许”）；加入称呼之前写的书没有这一项 */
+  aliases: z.array(z.string()).optional(),
   traits: z.string(),
   status: z.string(),
   firstScene: z.number().int(),
@@ -20,12 +23,29 @@ export const HookSchema = z.object({
   evidence: z.string().optional(),
 });
 export const FactSchema = z.object({ text: z.string(), scene: z.number().int(), evidence: z.string().optional() });
+/**
+ * 人物关系：a 是 b 的 relation（比如 a=周叙，b=林晚，relation=前男友）。
+ * 一对人物的关系变了，不改旧的那条，而是给它记上 until，再加一条新的：之前是什么关系也要知道。
+ */
+export const RelationSchema = z.object({
+  a: z.string().min(1),
+  b: z.string().min(1),
+  relation: z.string().min(1),
+  /** 第几场记下的 */
+  since: z.number().int(),
+  /** 从第几场起被新的关系取代；还成立就没有这一项 */
+  until: z.number().int().optional(),
+  /** 原文里能找到的依据 */
+  evidence: z.string().optional(),
+});
 export const SceneMetaSchema = z.object({
   index: z.number().int().min(1),
   source: z.enum(['imported', 'generated']),
   chars: z.number().int(),
   summary: z.string(),
   createdAt: z.string(),
+  /** 每次保存一场都换一个标识，供网页识别重写后的同一场。旧书沿用 createdAt。 */
+  revision: z.string().optional(),
   /** 写这一场时用户给的方向；重写时沿用 */
   direction: z.string().optional(),
   metrics: z.object({
@@ -44,11 +64,17 @@ export const StateSchema = z.object({
   characters: z.array(CharacterSchema),
   hooks: z.array(HookSchema),
   facts: z.array(FactSchema),
+  /** 加入人物关系之前写的书没有这一项 */
+  relations: z.array(RelationSchema).default([]),
   nextHookId: z.number().int().min(1),
 });
 export type Character = z.infer<typeof CharacterSchema>;
 export type Hook = z.infer<typeof HookSchema>;
+export type Relation = z.infer<typeof RelationSchema>;
 export type SceneMeta = z.infer<typeof SceneMetaSchema>;
+export const SceneTargetSchema = SceneMetaSchema.pick({ index: true }).extend({ revision: z.string() });
+export type SceneTarget = z.infer<typeof SceneTargetSchema>;
+export const sceneRevision = (scene: SceneMeta): string => scene.revision ?? scene.createdAt;
 export type State = z.infer<typeof StateSchema>;
 
 export const ConfigSchema = z.object({
@@ -74,6 +100,15 @@ export const ConfigSchema = z.object({
   copyCharsMax: z.number().int().min(8),
   /** 写完后让模型对照前文资料检查矛盾，有矛盾就重写（和查重共用 maxRetries） */
   consistencyCheck: z.boolean(),
+  /** 按这一场要写的内容去找相关的旧资料和旧原文；关掉就只按新旧挑（用来对比检索的效果） */
+  retrieval: z.boolean(),
+  /** 记下人物关系，写作和检查时附上出场人物之间的关系；关掉就不记也不附（用来对比效果） */
+  relations: z.boolean(),
+  /**
+   * 称呼检查：模型标出含亲属称呼的对话是谁说的，代码按人物关系看称呼对不对（二叔的女儿不该管父亲叫“二叔”），
+   * 不对就带着问题重写。要先打开 relations
+   */
+  addressCheck: z.boolean(),
 });
 export type Config = z.infer<typeof ConfigSchema>;
 
@@ -89,9 +124,12 @@ export const DEFAULT_CONFIG: Omit<Config, 'title'> = {
   overlapPrevMax: 0.06,
   copyCharsMax: 20,
   consistencyCheck: true,
+  retrieval: true,
+  relations: true,
+  addressCheck: false,
 };
 
-export const emptyState = (): State => ({ version: 1, scenes: [], characters: [], hooks: [], facts: [], nextHookId: 1 });
+export const emptyState = (): State => ({ version: 1, scenes: [], characters: [], hooks: [], facts: [], relations: [], nextHookId: 1 });
 
 const INTENT_TEMPLATE = `# 作者意图
 
@@ -101,6 +139,25 @@ const FOCUS_TEMPLATE = `# 当前重点
 
 （最近几场要把注意力放在哪里。随时可以改。）
 `;
+const GENRE_TEMPLATE = `# 题材约定
+
+（这本书是什么题材，这个题材里不能出现什么。规划、写作和一致性检查都以它为准。留空的话，写下一场之前会根据作者意图和开头自动写一句。）
+`;
+
+const RELATIONS_TEMPLATE = `# 人物关系
+
+（作者写定的人物关系，一行一条，比如“周叙是林晚的表哥，林晚还不知道”。规划、写作和一致性检查都以这里为准；这里写到的两个人，写作时不再从正文里记他们的关系。不写也可以：写作时会从正文里记下人物关系。）
+`;
+
+export type ControlDoc = 'intent' | 'focus' | 'genre' | 'relations';
+const CONTROL_DOCS: Record<ControlDoc, { file: string; title: string; template: string }> = {
+  intent: { file: 'intent.md', title: '# 作者意图', template: INTENT_TEMPLATE },
+  focus: { file: 'focus.md', title: '# 当前重点', template: FOCUS_TEMPLATE },
+  genre: { file: 'genre.md', title: '# 题材约定', template: GENRE_TEMPLATE },
+  relations: { file: 'relations.md', title: '# 人物关系', template: RELATIONS_TEMPLATE },
+};
+
+const templateLines = (t: string): string[] => t.split('\n').map((l) => l.trim()).filter(Boolean);
 
 const exists = (p: string) => access(p).then(() => true, () => false);
 const pad = (i: number) => String(i).padStart(4, '0');
@@ -112,27 +169,72 @@ export async function writeAtomic(path: string, data: string): Promise<void> {
   await rename(tmp, path);
 }
 
+/** 撤回了哪一场，和把它放回去要用的东西（见 Book.restore） */
+export interface Undone {
+  index: number;
+  /** 正文移到了哪里 */
+  trashed: string;
+  /** 撤回前的 state.json */
+  before: string;
+  /** 撤回后写下的 state.json：放回去之前用它确认书没被别的改动过 */
+  after: string;
+  /** 这一场的撤回记录（history/NNNN.json） */
+  snapshot: string;
+  /** trash/ 里撤回前的 state.json 和撤回记录的备份 */
+  backups: string[];
+}
+
 export class Book {
   constructor(readonly dir: string) {}
+  private holdsWriteLock = false;
+
+  /** 锁从读取写作状态一直持有到提交或回滚。只有传给 work 的 Book 能复用这把锁。 */
+  async withWriteLock<T>(work: (locked: Book) => Promise<T>): Promise<T> {
+    if (this.holdsWriteLock) return work(this);
+    const { DatabaseSync } = await import('node:sqlite');
+    // SQLite 的写事务只用来锁住这个文件。进程退出会自动解锁，原稿仍然存放在原来的文件里。
+    const lock = new DatabaseSync(join(this.dir, '.nh-write.lock'));
+    const locked = new Book(this.dir);
+    try {
+      try {
+        lock.exec('BEGIN IMMEDIATE');
+      } catch (e) {
+        if ((e as { errcode?: number }).errcode === 5) { // SQLITE_BUSY
+          throw Object.assign(new Error('这本书正在写入，等当前操作完成后再试。'), { status: 409 });
+        }
+        throw e;
+      }
+      locked.holdsWriteLock = true;
+      return await work(locked);
+    } finally {
+      locked.holdsWriteLock = false;
+      lock.close();
+    }
+  }
 
   get configPath() { return join(this.dir, 'book.json'); }
   get statePath() { return join(this.dir, 'state.json'); }
   get intentPath() { return join(this.dir, 'intent.md'); }
   get focusPath() { return join(this.dir, 'focus.md'); }
+  docPath(which: ControlDoc) { return join(this.dir, CONTROL_DOCS[which].file); }
   scenePath(i: number) { return join(this.dir, 'scenes', `${pad(i)}.txt`); }
   /** 写入第 i 场之前的状态，撤回时恢复 */
   historyPath(i: number) { return join(this.dir, 'history', `${pad(i)}.json`); }
 
   static async create(dir: string, title: string, overrides: Partial<Config> = {}): Promise<Book> {
-    if (await exists(join(dir, 'book.json'))) throw new Error(`这里已经有一本书了：${dir}`);
-    await mkdir(join(dir, 'scenes'), { recursive: true });
-    await mkdir(join(dir, 'runs'), { recursive: true });
+    await mkdir(dir, { recursive: true });
     const book = new Book(dir);
-    const config = ConfigSchema.parse({ ...DEFAULT_CONFIG, ...overrides, title });
-    await writeAtomic(book.configPath, JSON.stringify(config, null, 2) + '\n');
-    await writeAtomic(book.statePath, JSON.stringify(emptyState(), null, 2) + '\n');
-    if (!(await exists(book.intentPath))) await writeAtomic(book.intentPath, INTENT_TEMPLATE);
-    if (!(await exists(book.focusPath))) await writeAtomic(book.focusPath, FOCUS_TEMPLATE);
+    await book.withWriteLock(async () => {
+      if (await exists(book.configPath)) throw new Error(`这里已经有一本书了：${dir}`);
+      const config = ConfigSchema.parse({ ...DEFAULT_CONFIG, ...overrides, title });
+      await mkdir(join(dir, 'scenes'), { recursive: true });
+      await mkdir(join(dir, 'runs'), { recursive: true });
+      await writeAtomic(book.statePath, JSON.stringify(emptyState(), null, 2) + '\n');
+      for (const which of Object.keys(CONTROL_DOCS) as ControlDoc[]) {
+        if (!(await exists(book.docPath(which)))) await writeAtomic(book.docPath(which), CONTROL_DOCS[which].template);
+      }
+      await writeAtomic(book.configPath, JSON.stringify(config, null, 2) + '\n');
+    });
     return book;
   }
 
@@ -146,13 +248,15 @@ export class Book {
     return StateSchema.parse(JSON.parse(await readFile(this.statePath, 'utf8')));
   }
 
-  /** 控制文档，去掉模板里的标题和括号说明。 */
-  async controlDoc(which: 'intent' | 'focus'): Promise<string> {
-    const p = which === 'intent' ? this.intentPath : this.focusPath;
+  /** 控制文档，去掉模板里的标题和括号说明。旧书没有这个文件时当作空的。 */
+  async controlDoc(which: ControlDoc): Promise<string> {
+    const p = this.docPath(which);
     if (!(await exists(p))) return '';
+    // 只去掉模板自带的标题和说明行；作者自己写的行，哪怕是 # 开头或者整行括号，都要保留
+    const skip = new Set(templateLines(CONTROL_DOCS[which].template));
     return (await readFile(p, 'utf8'))
       .split('\n')
-      .filter((l) => !l.startsWith('#') && !/^（.*）$/.test(l.trim()))
+      .filter((l) => !skip.has(l.trim()))
       .join('\n')
       .trim();
   }
@@ -185,6 +289,7 @@ export class Book {
    * 状态是权威：状态里没登记的场景文件会被当成未完成的残留。
    */
   async commit(sceneText: string, next: State): Promise<void> {
+    if (!this.holdsWriteLock) return this.withWriteLock((book) => book.commit(sceneText, next));
     StateSchema.parse(next);
     const index = next.scenes.at(-1)!.index;
     await mkdir(join(this.dir, 'history'), { recursive: true });
@@ -194,32 +299,74 @@ export class Book {
   }
 
   /**
-   * 撤回最后一场：状态恢复到写这一场之前，正文移到 trash/，不直接删除。
+   * 撤回最后一场：状态恢复到写这一场之前，正文移到 trash/，不直接删除；撤回前的状态和撤回记录也在 trash/ 留一份。
    * 先改状态再移文件：中途出错，最多留下一个会被 orphanScenes 发现的残留文件。
    */
-  async undo(): Promise<{ index: number; trashed: string }> {
+  async undo(): Promise<Undone> {
+    if (!this.holdsWriteLock) return this.withWriteLock((book) => book.undo());
     const state = await this.state();
     const last = state.scenes.at(-1);
     if (!last) throw new Error('这本书还没有任何一场，没有可以撤回的');
     const snap = this.historyPath(last.index);
     if (!(await exists(snap))) throw new Error(`第 ${last.index} 场没有撤回记录（可能是加入撤回功能之前写的），没法安全撤回`);
-    const prev = StateSchema.parse(JSON.parse(await readFile(snap, 'utf8')));
+    const snapshot = await readFile(snap, 'utf8');
+    const prev = StateSchema.parse(JSON.parse(snapshot));
     if (prev.scenes.length !== state.scenes.length - 1 || prev.scenes.at(-1)?.index !== state.scenes.at(-2)?.index) {
       throw new Error(`第 ${last.index} 场的撤回记录和当前状态对不上，没有改动任何文件`);
     }
-    await writeAtomic(this.statePath, JSON.stringify(prev, null, 2) + '\n');
+    const before = await readFile(this.statePath, 'utf8');
+    const after = JSON.stringify(prev, null, 2) + '\n';
     const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '');
-    await mkdir(join(this.dir, 'trash'), { recursive: true });
-    const trashed = join(this.dir, 'trash', `${stamp}-${pad(last.index)}.txt`);
+    const trash = join(this.dir, 'trash');
+    await mkdir(trash, { recursive: true });
+    const name = `${stamp}-${pad(last.index)}`;
+    const used = (await readdir(trash)).some((file) => file.startsWith(name + '.'));
+    const base = join(trash, used ? `${name}-${randomUUID()}` : name);
+    // 撤回前的状态和撤回记录也留一份：程序在重写中途被关掉，也能手动放回去
+    const backups = [`${base}.state.json`, `${base}.history.json`];
+    await writeAtomic(backups[0]!, before);
+    await writeAtomic(backups[1]!, snapshot);
+    await writeAtomic(this.statePath, after);
+    const trashed = `${base}.txt`;
     await rename(this.scenePath(last.index), trashed);
     await rm(snap);
-    return { index: last.index, trashed };
+    return { index: last.index, trashed, before, after, snapshot, backups };
   }
 
-  /** 改写作者意图或当前重点，保留标题行。 */
-  async setControlDoc(which: 'intent' | 'focus', text: string): Promise<void> {
-    const title = which === 'intent' ? '# 作者意图' : '# 当前重点';
-    await writeAtomic(which === 'intent' ? this.intentPath : this.focusPath, `${title}\n\n${text.trim()}\n`);
+  /**
+   * 把 undo 撤回的那一场原样放回去：重写没写成时用，免得一次失败就丢掉一场。
+   * 撤回以后状态又被改过（不是撤回时写的那份），或者撤回的正文不见了，就不动，说明原因。
+   * 状态没变、那一场的位置却有了正文：是重写自己没存完的新稿（正文写了，状态没写成），先挪进 trash/ 再放回去。
+   * 和 commit 一样先放撤回记录，再放正文，最后改状态；放回去以后才清理 trash/ 里的备份，清理失败不算放回失败。
+   */
+  async restore(u: Undone): Promise<{ restored: boolean; reason?: string; leftover?: string }> {
+    if (!this.holdsWriteLock) return this.withWriteLock((book) => book.restore(u));
+    const now = await readFile(this.statePath, 'utf8').catch(() => '');
+    if (now !== u.after) return { restored: false, reason: '书在撤回以后又被改过' };
+    if (!(await exists(u.trashed))) return { restored: false, reason: `撤回的正文已经不在 trash/ 里了` };
+    let leftover: string | undefined;
+    if (await exists(this.scenePath(u.index))) {
+      leftover = u.trashed.replace(/\.txt$/, '.failed.txt');
+      await rename(this.scenePath(u.index), leftover);
+    }
+    await mkdir(join(this.dir, 'history'), { recursive: true });
+    await writeAtomic(this.historyPath(u.index), u.snapshot);
+    await rename(u.trashed, this.scenePath(u.index));
+    try {
+      await writeAtomic(this.statePath, u.before);
+    } catch (e) {
+      // 状态没写成：正文挪回 trash/，书还是“这一场已撤回”的样子，和提示说的一致
+      await rename(this.scenePath(u.index), u.trashed).catch(() => {});
+      throw e;
+    }
+    await Promise.all(u.backups.map((b) => rm(b, { force: true }).catch(() => {})));
+    return { restored: true, ...(leftover ? { leftover } : {}) };
+  }
+
+  /** 改写控制文档，保留标题行。 */
+  async setControlDoc(which: ControlDoc, text: string): Promise<void> {
+    if (!this.holdsWriteLock) return this.withWriteLock((book) => book.setControlDoc(which, text));
+    await writeAtomic(this.docPath(which), `${CONTROL_DOCS[which].title}\n\n${text.trim()}\n`);
   }
 
   /** 找出上次中断留下的、状态里没登记的场景文件。 */
@@ -232,7 +379,13 @@ export class Book {
   async newRunDir(label: string): Promise<string> {
     const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '');
     const dir = join(this.dir, 'runs', `${stamp}-${label}`);
-    await mkdir(dir, { recursive: true });
-    return dir;
+    await mkdir(join(this.dir, 'runs'), { recursive: true });
+    try {
+      await mkdir(dir);
+      return dir;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+      return mkdtemp(dir + '-');
+    }
   }
 }

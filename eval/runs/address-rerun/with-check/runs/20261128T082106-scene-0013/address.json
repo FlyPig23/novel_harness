@@ -1,0 +1,30 @@
+[
+  {
+    "attempt": 2,
+    "issues": [],
+    "candidates": [],
+    "speakers": {},
+    "referents": {},
+    "findings": []
+  },
+  {
+    "attempt": 3,
+    "issues": [],
+    "candidates": [
+      {
+        "quote": "爸，姑……要不我们先把存货盘一下？",
+        "at": 608,
+        "pos": 2,
+        "form": "姑",
+        "n": 1
+      }
+    ],
+    "speakers": {
+      "1": "沈若溪"
+    },
+    "referents": {
+      "1:姑": "沈立梅"
+    },
+    "findings": []
+  }
+]

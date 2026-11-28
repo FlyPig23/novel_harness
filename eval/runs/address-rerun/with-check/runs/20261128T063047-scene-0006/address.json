@@ -1,0 +1,31 @@
+[
+  {
+    "attempt": 1,
+    "issues": [],
+    "candidates": [],
+    "speakers": {},
+    "referents": {},
+    "findings": []
+  },
+  {
+    "attempt": 2,
+    "issues": [],
+    "candidates": [
+      {
+        "quote": "二叔客气了。茶气重，睡得倒是深。",
+        "at": 751,
+        "pos": 0,
+        "form": "二叔",
+        "target": "沈立言",
+        "n": 1
+      }
+    ],
+    "speakers": {
+      "1": "陆衡"
+    },
+    "referents": {
+      "1:二叔": "沈立言"
+    },
+    "findings": []
+  }
+]

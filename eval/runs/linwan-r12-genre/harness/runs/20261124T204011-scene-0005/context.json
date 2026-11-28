@@ -1,0 +1,596 @@
+{
+  "plan": [
+    {
+      "name": "intent",
+      "originalChars": 0,
+      "usedChars": 0,
+      "truncated": false
+    },
+    {
+      "name": "genre",
+      "originalChars": 62,
+      "usedChars": 62,
+      "truncated": false
+    },
+    {
+      "name": "focus",
+      "originalChars": 0,
+      "usedChars": 0,
+      "truncated": false
+    },
+    {
+      "name": "characters",
+      "originalChars": 150,
+      "usedChars": 150,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "林晚",
+          "why": "pinned"
+        },
+        {
+          "key": "周叙",
+          "why": "pinned"
+        },
+        {
+          "key": "林晓",
+          "why": "newest"
+        }
+      ]
+    },
+    {
+      "name": "hooks",
+      "originalChars": 229,
+      "usedChars": 229,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "H10",
+          "why": "newest"
+        },
+        {
+          "key": "H9",
+          "why": "newest"
+        },
+        {
+          "key": "H7",
+          "why": "newest"
+        },
+        {
+          "key": "H6",
+          "why": "newest"
+        },
+        {
+          "key": "H5",
+          "why": "newest"
+        },
+        {
+          "key": "H4",
+          "why": "newest"
+        },
+        {
+          "key": "H2",
+          "why": "newest"
+        }
+      ]
+    },
+    {
+      "name": "facts",
+      "originalChars": 333,
+      "usedChars": 333,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "F15",
+          "why": "newest"
+        },
+        {
+          "key": "F14",
+          "why": "newest"
+        },
+        {
+          "key": "F13",
+          "why": "newest"
+        },
+        {
+          "key": "F12",
+          "why": "newest"
+        },
+        {
+          "key": "F11",
+          "why": "newest"
+        },
+        {
+          "key": "F10",
+          "why": "newest"
+        },
+        {
+          "key": "F9",
+          "why": "newest"
+        },
+        {
+          "key": "F8",
+          "why": "newest"
+        },
+        {
+          "key": "F7",
+          "why": "newest"
+        },
+        {
+          "key": "F6",
+          "why": "fill"
+        },
+        {
+          "key": "F5",
+          "why": "fill"
+        },
+        {
+          "key": "F4",
+          "why": "fill"
+        },
+        {
+          "key": "F3",
+          "why": "fill"
+        },
+        {
+          "key": "F2",
+          "why": "fill"
+        },
+        {
+          "key": "F1",
+          "why": "fill"
+        },
+        {
+          "key": "F0",
+          "why": "fill"
+        }
+      ]
+    },
+    {
+      "name": "summaries",
+      "originalChars": 362,
+      "usedChars": 362,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "S1",
+          "why": "newest"
+        },
+        {
+          "key": "S2",
+          "why": "newest"
+        },
+        {
+          "key": "S3",
+          "why": "newest"
+        },
+        {
+          "key": "S4",
+          "why": "newest"
+        }
+      ]
+    },
+    {
+      "name": "recent",
+      "originalChars": 3022,
+      "usedChars": 2316,
+      "truncated": true
+    },
+    {
+      "name": "opening",
+      "originalChars": 399,
+      "usedChars": 399,
+      "truncated": false
+    }
+  ],
+  "write": [
+    {
+      "name": "intent",
+      "originalChars": 0,
+      "usedChars": 0,
+      "truncated": false
+    },
+    {
+      "name": "genre",
+      "originalChars": 62,
+      "usedChars": 62,
+      "truncated": false
+    },
+    {
+      "name": "focus",
+      "originalChars": 0,
+      "usedChars": 0,
+      "truncated": false
+    },
+    {
+      "name": "characters",
+      "originalChars": 150,
+      "usedChars": 150,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "林晚",
+          "why": "pinned"
+        },
+        {
+          "key": "周叙",
+          "why": "newest"
+        },
+        {
+          "key": "林晓",
+          "why": "newest"
+        }
+      ]
+    },
+    {
+      "name": "hooks",
+      "originalChars": 229,
+      "usedChars": 229,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "H10",
+          "why": "pinned"
+        },
+        {
+          "key": "H9",
+          "why": "pinned"
+        },
+        {
+          "key": "H7",
+          "why": "newest"
+        },
+        {
+          "key": "H6",
+          "why": "newest"
+        },
+        {
+          "key": "H5",
+          "why": "newest"
+        },
+        {
+          "key": "H4",
+          "why": "newest"
+        },
+        {
+          "key": "H2",
+          "why": "newest"
+        }
+      ]
+    },
+    {
+      "name": "facts",
+      "originalChars": 333,
+      "usedChars": 333,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "F15",
+          "why": "newest"
+        },
+        {
+          "key": "F14",
+          "why": "newest"
+        },
+        {
+          "key": "F13",
+          "why": "newest"
+        },
+        {
+          "key": "F12",
+          "why": "newest"
+        },
+        {
+          "key": "F11",
+          "why": "newest"
+        },
+        {
+          "key": "F10",
+          "why": "newest"
+        },
+        {
+          "key": "F9",
+          "why": "newest"
+        },
+        {
+          "key": "F8",
+          "why": "newest"
+        },
+        {
+          "key": "F7",
+          "why": "newest"
+        },
+        {
+          "key": "F6",
+          "why": "fill"
+        },
+        {
+          "key": "F5",
+          "why": "fill"
+        },
+        {
+          "key": "F4",
+          "why": "fill"
+        },
+        {
+          "key": "F3",
+          "why": "fill"
+        },
+        {
+          "key": "F2",
+          "why": "fill"
+        },
+        {
+          "key": "F1",
+          "why": "fill"
+        },
+        {
+          "key": "F0",
+          "why": "fill"
+        }
+      ]
+    },
+    {
+      "name": "summaries",
+      "originalChars": 362,
+      "usedChars": 362,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "S1",
+          "why": "newest"
+        },
+        {
+          "key": "S2",
+          "why": "newest"
+        },
+        {
+          "key": "S3",
+          "why": "newest"
+        },
+        {
+          "key": "S4",
+          "why": "newest"
+        }
+      ]
+    },
+    {
+      "name": "passages",
+      "originalChars": 0,
+      "usedChars": 0,
+      "truncated": false,
+      "picks": []
+    },
+    {
+      "name": "recent",
+      "originalChars": 3022,
+      "usedChars": 2316,
+      "truncated": true
+    },
+    {
+      "name": "opening",
+      "originalChars": 399,
+      "usedChars": 399,
+      "truncated": false
+    }
+  ],
+  "extract": [
+    {
+      "name": "characters",
+      "originalChars": 150,
+      "usedChars": 150,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "林晚",
+          "why": "pinned"
+        },
+        {
+          "key": "周叙",
+          "why": "newest"
+        },
+        {
+          "key": "林晓",
+          "why": "newest"
+        }
+      ]
+    },
+    {
+      "name": "hooks",
+      "originalChars": 229,
+      "usedChars": 229,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "H10",
+          "why": "newest"
+        },
+        {
+          "key": "H9",
+          "why": "newest"
+        },
+        {
+          "key": "H7",
+          "why": "newest"
+        },
+        {
+          "key": "H6",
+          "why": "newest"
+        },
+        {
+          "key": "H5",
+          "why": "newest"
+        },
+        {
+          "key": "H4",
+          "why": "newest"
+        },
+        {
+          "key": "H2",
+          "why": "newest"
+        }
+      ]
+    },
+    {
+      "name": "scene",
+      "originalChars": 878,
+      "usedChars": 878,
+      "truncated": false
+    }
+  ],
+  "check": [
+    {
+      "name": "rules",
+      "originalChars": 70,
+      "usedChars": 70,
+      "truncated": false
+    },
+    {
+      "name": "genre",
+      "originalChars": 62,
+      "usedChars": 62,
+      "truncated": false
+    },
+    {
+      "name": "intent",
+      "originalChars": 0,
+      "usedChars": 0,
+      "truncated": false
+    },
+    {
+      "name": "opening",
+      "originalChars": 399,
+      "usedChars": 399,
+      "truncated": false
+    },
+    {
+      "name": "characters",
+      "originalChars": 150,
+      "usedChars": 150,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "林晚",
+          "why": "pinned"
+        },
+        {
+          "key": "周叙",
+          "why": "newest"
+        },
+        {
+          "key": "林晓",
+          "why": "newest"
+        }
+      ]
+    },
+    {
+      "name": "facts",
+      "originalChars": 333,
+      "usedChars": 333,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "F15",
+          "why": "newest"
+        },
+        {
+          "key": "F14",
+          "why": "newest"
+        },
+        {
+          "key": "F13",
+          "why": "newest"
+        },
+        {
+          "key": "F12",
+          "why": "newest"
+        },
+        {
+          "key": "F11",
+          "why": "newest"
+        },
+        {
+          "key": "F10",
+          "why": "newest"
+        },
+        {
+          "key": "F9",
+          "why": "newest"
+        },
+        {
+          "key": "F8",
+          "why": "newest"
+        },
+        {
+          "key": "F7",
+          "why": "newest"
+        },
+        {
+          "key": "F6",
+          "why": "fill"
+        },
+        {
+          "key": "F5",
+          "why": "fill"
+        },
+        {
+          "key": "F4",
+          "why": "fill"
+        },
+        {
+          "key": "F3",
+          "why": "fill"
+        },
+        {
+          "key": "F2",
+          "why": "fill"
+        },
+        {
+          "key": "F1",
+          "why": "fill"
+        },
+        {
+          "key": "F0",
+          "why": "fill"
+        }
+      ]
+    },
+    {
+      "name": "summaries",
+      "originalChars": 362,
+      "usedChars": 362,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "S1",
+          "why": "newest"
+        },
+        {
+          "key": "S2",
+          "why": "newest"
+        },
+        {
+          "key": "S3",
+          "why": "newest"
+        },
+        {
+          "key": "S4",
+          "why": "newest"
+        }
+      ]
+    },
+    {
+      "name": "passages",
+      "originalChars": 0,
+      "usedChars": 0,
+      "truncated": false,
+      "picks": []
+    },
+    {
+      "name": "scene",
+      "originalChars": 878,
+      "usedChars": 878,
+      "truncated": false
+    }
+  ]
+}

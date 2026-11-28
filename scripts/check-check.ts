@@ -30,6 +30,7 @@ const state: State = {
   ],
   hooks: [{ id: 'H1', text: '照片是谁寄来的', status: 'open', opened: 1 }],
   facts: [{ text: '照片背面写着十月十七日在老地方见', scene: 1 }, { text: '收到信的那天是十月十五日', scene: 1 }],
+  relations: [],
   nextHookId: 2,
 };
 await book.commit(opening, state);

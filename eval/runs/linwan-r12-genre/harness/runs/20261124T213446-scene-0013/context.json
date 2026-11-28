@@ -1,0 +1,1234 @@
+{
+  "plan": [
+    {
+      "name": "intent",
+      "originalChars": 0,
+      "usedChars": 0,
+      "truncated": false
+    },
+    {
+      "name": "genre",
+      "originalChars": 62,
+      "usedChars": 62,
+      "truncated": false
+    },
+    {
+      "name": "focus",
+      "originalChars": 0,
+      "usedChars": 0,
+      "truncated": false
+    },
+    {
+      "name": "characters",
+      "originalChars": 254,
+      "usedChars": 254,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "林晚",
+          "why": "pinned"
+        },
+        {
+          "key": "男子",
+          "why": "newest"
+        },
+        {
+          "key": "那个男人",
+          "why": "newest"
+        },
+        {
+          "key": "周叙",
+          "why": "newest"
+        },
+        {
+          "key": "林晓",
+          "why": "newest"
+        }
+      ]
+    },
+    {
+      "name": "hooks",
+      "originalChars": 629,
+      "usedChars": 629,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "H26",
+          "why": "newest"
+        },
+        {
+          "key": "H25",
+          "why": "newest"
+        },
+        {
+          "key": "H24",
+          "why": "newest"
+        },
+        {
+          "key": "H23",
+          "why": "newest"
+        },
+        {
+          "key": "H22",
+          "why": "newest"
+        },
+        {
+          "key": "H19",
+          "why": "newest"
+        },
+        {
+          "key": "H17",
+          "why": "relevant",
+          "score": 12.5,
+          "terms": [
+            "红色",
+            "保险",
+            "险丝",
+            "色保"
+          ]
+        },
+        {
+          "key": "H16",
+          "why": "fill"
+        },
+        {
+          "key": "H15",
+          "why": "fill"
+        },
+        {
+          "key": "H14",
+          "why": "fill"
+        },
+        {
+          "key": "H13",
+          "why": "fill"
+        },
+        {
+          "key": "H12",
+          "why": "fill"
+        },
+        {
+          "key": "H11",
+          "why": "fill"
+        },
+        {
+          "key": "H10",
+          "why": "fill"
+        },
+        {
+          "key": "H7",
+          "why": "oldest"
+        },
+        {
+          "key": "H5",
+          "why": "oldest"
+        },
+        {
+          "key": "H2",
+          "why": "oldest"
+        }
+      ]
+    },
+    {
+      "name": "facts",
+      "originalChars": 1038,
+      "usedChars": 573,
+      "truncated": true,
+      "picks": [
+        {
+          "key": "F42",
+          "why": "newest"
+        },
+        {
+          "key": "F41",
+          "why": "newest"
+        },
+        {
+          "key": "F40",
+          "why": "newest"
+        },
+        {
+          "key": "F39",
+          "why": "newest"
+        },
+        {
+          "key": "F38",
+          "why": "newest"
+        },
+        {
+          "key": "F37",
+          "why": "newest"
+        },
+        {
+          "key": "F36",
+          "why": "newest"
+        },
+        {
+          "key": "F35",
+          "why": "newest"
+        },
+        {
+          "key": "F34",
+          "why": "fill"
+        },
+        {
+          "key": "F33",
+          "why": "fill"
+        },
+        {
+          "key": "F32",
+          "why": "relevant",
+          "score": 19.19,
+          "terms": [
+            "方向",
+            "远去",
+            "鞋底",
+            "水泥"
+          ]
+        },
+        {
+          "key": "F31",
+          "why": "fill"
+        },
+        {
+          "key": "F30",
+          "why": "fill"
+        },
+        {
+          "key": "F29",
+          "why": "fill"
+        },
+        {
+          "key": "F28",
+          "why": "fill"
+        },
+        {
+          "key": "F27",
+          "why": "fill"
+        },
+        {
+          "key": "F26",
+          "why": "fill"
+        },
+        {
+          "key": "F25",
+          "why": "fill"
+        },
+        {
+          "key": "F24",
+          "why": "fill"
+        },
+        {
+          "key": "F23",
+          "why": "fill"
+        },
+        {
+          "key": "F22",
+          "why": "fill"
+        },
+        {
+          "key": "F21",
+          "why": "fill"
+        }
+      ]
+    },
+    {
+      "name": "summaries",
+      "originalChars": 1054,
+      "usedChars": 1054,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "S1",
+          "why": "fill"
+        },
+        {
+          "key": "S2",
+          "why": "newest"
+        },
+        {
+          "key": "S3",
+          "why": "newest"
+        },
+        {
+          "key": "S4",
+          "why": "newest"
+        },
+        {
+          "key": "S5",
+          "why": "newest"
+        },
+        {
+          "key": "S6",
+          "why": "newest"
+        },
+        {
+          "key": "S7",
+          "why": "newest"
+        },
+        {
+          "key": "S8",
+          "why": "newest"
+        },
+        {
+          "key": "S9",
+          "why": "newest"
+        },
+        {
+          "key": "S10",
+          "why": "newest"
+        },
+        {
+          "key": "S11",
+          "why": "newest"
+        },
+        {
+          "key": "S12",
+          "why": "newest"
+        }
+      ]
+    },
+    {
+      "name": "recent",
+      "originalChars": 4800,
+      "usedChars": 2300,
+      "truncated": true
+    },
+    {
+      "name": "opening",
+      "originalChars": 399,
+      "usedChars": 399,
+      "truncated": false
+    }
+  ],
+  "write": [
+    {
+      "name": "intent",
+      "originalChars": 0,
+      "usedChars": 0,
+      "truncated": false
+    },
+    {
+      "name": "genre",
+      "originalChars": 62,
+      "usedChars": 62,
+      "truncated": false
+    },
+    {
+      "name": "focus",
+      "originalChars": 0,
+      "usedChars": 0,
+      "truncated": false
+    },
+    {
+      "name": "characters",
+      "originalChars": 254,
+      "usedChars": 254,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "林晚",
+          "why": "pinned"
+        },
+        {
+          "key": "男子",
+          "why": "pinned"
+        },
+        {
+          "key": "那个男人",
+          "why": "newest"
+        },
+        {
+          "key": "周叙",
+          "why": "newest"
+        },
+        {
+          "key": "林晓",
+          "why": "newest"
+        }
+      ]
+    },
+    {
+      "name": "hooks",
+      "originalChars": 629,
+      "usedChars": 629,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "H24",
+          "why": "pinned"
+        },
+        {
+          "key": "H17",
+          "why": "pinned"
+        },
+        {
+          "key": "H26",
+          "why": "newest"
+        },
+        {
+          "key": "H25",
+          "why": "newest"
+        },
+        {
+          "key": "H23",
+          "why": "newest"
+        },
+        {
+          "key": "H22",
+          "why": "newest"
+        },
+        {
+          "key": "H19",
+          "why": "newest"
+        },
+        {
+          "key": "H16",
+          "why": "newest"
+        },
+        {
+          "key": "H15",
+          "why": "fill"
+        },
+        {
+          "key": "H14",
+          "why": "fill"
+        },
+        {
+          "key": "H13",
+          "why": "fill"
+        },
+        {
+          "key": "H12",
+          "why": "fill"
+        },
+        {
+          "key": "H11",
+          "why": "relevant",
+          "score": 37.29,
+          "terms": [
+            "用力",
+            "日期",
+            "力圈",
+            "圈出"
+          ]
+        },
+        {
+          "key": "H10",
+          "why": "fill"
+        },
+        {
+          "key": "H7",
+          "why": "fill"
+        },
+        {
+          "key": "H5",
+          "why": "fill"
+        },
+        {
+          "key": "H2",
+          "why": "fill"
+        }
+      ]
+    },
+    {
+      "name": "facts",
+      "originalChars": 1038,
+      "usedChars": 576,
+      "truncated": true,
+      "picks": [
+        {
+          "key": "F42",
+          "why": "newest"
+        },
+        {
+          "key": "F41",
+          "why": "newest"
+        },
+        {
+          "key": "F40",
+          "why": "newest"
+        },
+        {
+          "key": "F39",
+          "why": "newest"
+        },
+        {
+          "key": "F38",
+          "why": "newest"
+        },
+        {
+          "key": "F37",
+          "why": "newest"
+        },
+        {
+          "key": "F36",
+          "why": "newest"
+        },
+        {
+          "key": "F35",
+          "why": "newest"
+        },
+        {
+          "key": "F34",
+          "why": "relevant",
+          "score": 34.82,
+          "terms": [
+            "干燥",
+            "发现",
+            "踢碎",
+            "碎玻"
+          ]
+        },
+        {
+          "key": "F33",
+          "why": "relevant",
+          "score": 37.33,
+          "terms": [
+            "指尖",
+            "尖触",
+            "触碰",
+            "日期"
+          ]
+        },
+        {
+          "key": "F32",
+          "why": "relevant",
+          "score": 32.38,
+          "terms": [
+            "男子",
+            "方向",
+            "远去",
+            "鞋底"
+          ]
+        },
+        {
+          "key": "F31",
+          "why": "relevant",
+          "score": 46.95,
+          "terms": [
+            "男子",
+            "林晚",
+            "数字",
+            "据上"
+          ]
+        },
+        {
+          "key": "F30",
+          "why": "fill"
+        },
+        {
+          "key": "F29",
+          "why": "fill"
+        },
+        {
+          "key": "F28",
+          "why": "fill"
+        },
+        {
+          "key": "F27",
+          "why": "fill"
+        },
+        {
+          "key": "F26",
+          "why": "fill"
+        },
+        {
+          "key": "F25",
+          "why": "fill"
+        },
+        {
+          "key": "F24",
+          "why": "fill"
+        },
+        {
+          "key": "F23",
+          "why": "fill"
+        },
+        {
+          "key": "F21",
+          "why": "relevant",
+          "score": 37.35,
+          "terms": [
+            "林晚",
+            "混合",
+            "味道",
+            "熟悉"
+          ]
+        },
+        {
+          "key": "F20",
+          "why": "relevant",
+          "score": 39.85,
+          "terms": [
+            "指尖",
+            "并非",
+            "圈出",
+            "据上"
+          ],
+          "recovered": true
+        }
+      ]
+    },
+    {
+      "name": "summaries",
+      "originalChars": 1054,
+      "usedChars": 1054,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "S1",
+          "why": "fill"
+        },
+        {
+          "key": "S2",
+          "why": "newest"
+        },
+        {
+          "key": "S3",
+          "why": "newest"
+        },
+        {
+          "key": "S4",
+          "why": "newest"
+        },
+        {
+          "key": "S5",
+          "why": "newest"
+        },
+        {
+          "key": "S6",
+          "why": "newest"
+        },
+        {
+          "key": "S7",
+          "why": "newest"
+        },
+        {
+          "key": "S8",
+          "why": "newest"
+        },
+        {
+          "key": "S9",
+          "why": "newest"
+        },
+        {
+          "key": "S10",
+          "why": "newest"
+        },
+        {
+          "key": "S11",
+          "why": "newest"
+        },
+        {
+          "key": "S12",
+          "why": "newest"
+        }
+      ]
+    },
+    {
+      "name": "passages",
+      "originalChars": 7511,
+      "usedChars": 760,
+      "truncated": true,
+      "picks": [
+        {
+          "key": "P7-3",
+          "why": "relevant",
+          "score": 49.86,
+          "terms": [
+            "机械",
+            "通过",
+            "某种",
+            "节奏"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "P8-6",
+          "why": "relevant",
+          "score": 47.51,
+          "terms": [
+            "沉重",
+            "发出",
+            "声响",
+            "玻璃"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "P8-7",
+          "why": "relevant",
+          "score": 60.84,
+          "terms": [
+            "保险",
+            "险丝",
+            "红色",
+            "黑暗"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "P8-8",
+          "why": "relevant",
+          "score": 105.26,
+          "terms": [
+            "色保",
+            "保险",
+            "险丝",
+            "红色"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "P9-6",
+          "why": "relevant",
+          "score": 48.28,
+          "terms": [
+            "管道",
+            "某种",
+            "动作",
+            "发出"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "P9-7",
+          "why": "relevant",
+          "score": 68.72,
+          "terms": [
+            "保持",
+            "指尖",
+            "发出",
+            "暗中"
+          ],
+          "recovered": true
+        }
+      ]
+    },
+    {
+      "name": "recent",
+      "originalChars": 4800,
+      "usedChars": 2300,
+      "truncated": true
+    },
+    {
+      "name": "opening",
+      "originalChars": 399,
+      "usedChars": 399,
+      "truncated": false
+    }
+  ],
+  "extract": [
+    {
+      "name": "characters",
+      "originalChars": 254,
+      "usedChars": 254,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "林晚",
+          "why": "pinned"
+        },
+        {
+          "key": "男子",
+          "why": "pinned"
+        },
+        {
+          "key": "那个男人",
+          "why": "newest"
+        },
+        {
+          "key": "周叙",
+          "why": "newest"
+        },
+        {
+          "key": "林晓",
+          "why": "newest"
+        }
+      ]
+    },
+    {
+      "name": "hooks",
+      "originalChars": 629,
+      "usedChars": 629,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "H26",
+          "why": "newest"
+        },
+        {
+          "key": "H25",
+          "why": "newest"
+        },
+        {
+          "key": "H24",
+          "why": "newest"
+        },
+        {
+          "key": "H23",
+          "why": "newest"
+        },
+        {
+          "key": "H22",
+          "why": "newest"
+        },
+        {
+          "key": "H19",
+          "why": "newest"
+        },
+        {
+          "key": "H17",
+          "why": "relevant",
+          "score": 21.69,
+          "terms": [
+            "红色",
+            "保险",
+            "险丝",
+            "如果"
+          ]
+        },
+        {
+          "key": "H16",
+          "why": "fill"
+        },
+        {
+          "key": "H15",
+          "why": "relevant",
+          "score": 10.23,
+          "terms": [
+            "地面",
+            "碎玻",
+            "玻璃",
+            "粗糙"
+          ]
+        },
+        {
+          "key": "H14",
+          "why": "relevant",
+          "score": 6.18,
+          "terms": [
+            "痕迹",
+            "收据",
+            "据上"
+          ]
+        },
+        {
+          "key": "H13",
+          "why": "fill"
+        },
+        {
+          "key": "H12",
+          "why": "fill"
+        },
+        {
+          "key": "H11",
+          "why": "relevant",
+          "score": 17.74,
+          "terms": [
+            "用力",
+            "日期",
+            "力圈",
+            "圈出"
+          ]
+        },
+        {
+          "key": "H10",
+          "why": "fill"
+        },
+        {
+          "key": "H7",
+          "why": "fill"
+        },
+        {
+          "key": "H5",
+          "why": "fill"
+        },
+        {
+          "key": "H2",
+          "why": "fill"
+        }
+      ]
+    },
+    {
+      "name": "scene",
+      "originalChars": 1023,
+      "usedChars": 1023,
+      "truncated": false
+    }
+  ],
+  "check": [
+    {
+      "name": "rules",
+      "originalChars": 70,
+      "usedChars": 70,
+      "truncated": false
+    },
+    {
+      "name": "genre",
+      "originalChars": 62,
+      "usedChars": 62,
+      "truncated": false
+    },
+    {
+      "name": "intent",
+      "originalChars": 0,
+      "usedChars": 0,
+      "truncated": false
+    },
+    {
+      "name": "opening",
+      "originalChars": 399,
+      "usedChars": 399,
+      "truncated": false
+    },
+    {
+      "name": "characters",
+      "originalChars": 254,
+      "usedChars": 254,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "林晚",
+          "why": "pinned"
+        },
+        {
+          "key": "男子",
+          "why": "pinned"
+        },
+        {
+          "key": "那个男人",
+          "why": "newest"
+        },
+        {
+          "key": "周叙",
+          "why": "newest"
+        },
+        {
+          "key": "林晓",
+          "why": "newest"
+        }
+      ]
+    },
+    {
+      "name": "facts",
+      "originalChars": 1038,
+      "usedChars": 595,
+      "truncated": true,
+      "picks": [
+        {
+          "key": "F42",
+          "why": "newest"
+        },
+        {
+          "key": "F41",
+          "why": "newest"
+        },
+        {
+          "key": "F40",
+          "why": "newest"
+        },
+        {
+          "key": "F39",
+          "why": "newest"
+        },
+        {
+          "key": "F38",
+          "why": "newest"
+        },
+        {
+          "key": "F37",
+          "why": "newest"
+        },
+        {
+          "key": "F36",
+          "why": "newest"
+        },
+        {
+          "key": "F35",
+          "why": "newest"
+        },
+        {
+          "key": "F34",
+          "why": "relevant",
+          "score": 28.04,
+          "terms": [
+            "干燥",
+            "踢碎",
+            "碎玻",
+            "玻璃"
+          ]
+        },
+        {
+          "key": "F33",
+          "why": "relevant",
+          "score": 34.06,
+          "terms": [
+            "尖触",
+            "指尖",
+            "触碰",
+            "日期"
+          ]
+        },
+        {
+          "key": "F32",
+          "why": "fill"
+        },
+        {
+          "key": "F31",
+          "why": "relevant",
+          "score": 29.35,
+          "terms": [
+            "数字",
+            "据上",
+            "日期",
+            "收据"
+          ]
+        },
+        {
+          "key": "F30",
+          "why": "fill"
+        },
+        {
+          "key": "F29",
+          "why": "fill"
+        },
+        {
+          "key": "F28",
+          "why": "fill"
+        },
+        {
+          "key": "F27",
+          "why": "fill"
+        },
+        {
+          "key": "F26",
+          "why": "fill"
+        },
+        {
+          "key": "F25",
+          "why": "relevant",
+          "score": 30.47,
+          "terms": [
+            "玻璃",
+            "碎片",
+            "脆响",
+            "瓷砖"
+          ]
+        },
+        {
+          "key": "F24",
+          "why": "relevant",
+          "score": 16.32,
+          "terms": [
+            "砖接",
+            "接缝",
+            "缝处",
+            "林晚"
+          ]
+        },
+        {
+          "key": "F21",
+          "why": "relevant",
+          "score": 29.16,
+          "terms": [
+            "味道",
+            "熟悉",
+            "混合",
+            "收据"
+          ]
+        },
+        {
+          "key": "F20",
+          "why": "relevant",
+          "score": 36.23,
+          "terms": [
+            "并非",
+            "指尖",
+            "圈出",
+            "据上"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "F19",
+          "why": "relevant",
+          "score": 22.8,
+          "terms": [
+            "圈出",
+            "据上",
+            "日期",
+            "收据"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "F12",
+          "why": "relevant",
+          "score": 14.96,
+          "terms": [
+            "刚才",
+            "咔哒",
+            "金属"
+          ],
+          "recovered": true
+        }
+      ]
+    },
+    {
+      "name": "summaries",
+      "originalChars": 1054,
+      "usedChars": 1054,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "S1",
+          "why": "fill"
+        },
+        {
+          "key": "S2",
+          "why": "newest"
+        },
+        {
+          "key": "S3",
+          "why": "newest"
+        },
+        {
+          "key": "S4",
+          "why": "newest"
+        },
+        {
+          "key": "S5",
+          "why": "newest"
+        },
+        {
+          "key": "S6",
+          "why": "newest"
+        },
+        {
+          "key": "S7",
+          "why": "newest"
+        },
+        {
+          "key": "S8",
+          "why": "newest"
+        },
+        {
+          "key": "S9",
+          "why": "newest"
+        },
+        {
+          "key": "S10",
+          "why": "newest"
+        },
+        {
+          "key": "S11",
+          "why": "newest"
+        },
+        {
+          "key": "S12",
+          "why": "newest"
+        }
+      ]
+    },
+    {
+      "name": "passages",
+      "originalChars": 7511,
+      "usedChars": 795,
+      "truncated": true,
+      "picks": [
+        {
+          "key": "P2-6",
+          "why": "relevant",
+          "score": 33.57,
+          "terms": [
+            "干燥",
+            "尖触",
+            "海水",
+            "触碰"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "P2-8",
+          "why": "relevant",
+          "score": 23.97,
+          "terms": [
+            "腥气",
+            "海水",
+            "混合",
+            "指尖"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "P5-7",
+          "why": "relevant",
+          "score": 34.56,
+          "terms": [
+            "力圈",
+            "圈出",
+            "日期",
+            "用力"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "P8-3",
+          "why": "relevant",
+          "score": 38.42,
+          "terms": [
+            "碎片",
+            "刚才",
+            "玻璃",
+            "手指"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "P8-7",
+          "why": "relevant",
+          "score": 34.06,
+          "terms": [
+            "保险",
+            "险丝",
+            "红色",
+            "看见"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "P8-8",
+          "why": "relevant",
+          "score": 61.93,
+          "terms": [
+            "色保",
+            "听觉",
+            "保险",
+            "险丝"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "P9-7",
+          "why": "relevant",
+          "score": 39.18,
+          "terms": [
+            "暗中",
+            "用力",
+            "指尖",
+            "黑暗"
+          ],
+          "recovered": true
+        }
+      ]
+    },
+    {
+      "name": "scene",
+      "originalChars": 1023,
+      "usedChars": 1023,
+      "truncated": false
+    }
+  ]
+}

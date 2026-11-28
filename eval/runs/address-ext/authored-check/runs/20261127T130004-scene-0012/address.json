@@ -1,0 +1,68 @@
+[
+  {
+    "attempt": 1,
+    "issues": [],
+    "candidates": [
+      {
+        "quote": "知秋小姐，你父亲那几年记的损耗，我在复核时发现了一处出入。",
+        "at": 194,
+        "pos": 2,
+        "form": "小姐",
+        "target": "沈知秋",
+        "n": 1
+      },
+      {
+        "quote": "知秋小姐，还有一件事。",
+        "at": 1071,
+        "pos": 2,
+        "form": "小姐",
+        "target": "沈知秋",
+        "n": 2
+      }
+    ],
+    "speakers": {
+      "1": "许平",
+      "2": "许平"
+    },
+    "referents": {},
+    "findings": []
+  },
+  {
+    "attempt": 2,
+    "issues": [],
+    "candidates": [
+      {
+        "quote": "知秋小姐，",
+        "at": 1297,
+        "pos": 2,
+        "form": "小姐",
+        "target": "沈知秋",
+        "n": 1
+      }
+    ],
+    "speakers": {
+      "1": "许平"
+    },
+    "referents": {},
+    "findings": []
+  },
+  {
+    "attempt": 3,
+    "issues": [],
+    "candidates": [
+      {
+        "quote": "知秋小姐，",
+        "at": 159,
+        "pos": 2,
+        "form": "小姐",
+        "target": "沈知秋",
+        "n": 1
+      }
+    ],
+    "speakers": {
+      "1": "许平"
+    },
+    "referents": {},
+    "findings": []
+  }
+]

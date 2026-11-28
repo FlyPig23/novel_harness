@@ -1,0 +1,1181 @@
+{
+  "plan": [
+    {
+      "name": "intent",
+      "originalChars": 92,
+      "usedChars": 92,
+      "truncated": false
+    },
+    {
+      "name": "genre",
+      "originalChars": 63,
+      "usedChars": 63,
+      "truncated": false
+    },
+    {
+      "name": "focus",
+      "originalChars": 0,
+      "usedChars": 0,
+      "truncated": false
+    },
+    {
+      "name": "characters",
+      "originalChars": 560,
+      "usedChars": 560,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "沈知秋",
+          "why": "pinned"
+        },
+        {
+          "key": "沈若溪",
+          "why": "pinned"
+        },
+        {
+          "key": "陆衡",
+          "why": "pinned"
+        },
+        {
+          "key": "沈立言",
+          "why": "newest"
+        },
+        {
+          "key": "周岚",
+          "why": "newest"
+        },
+        {
+          "key": "许平",
+          "why": "newest"
+        },
+        {
+          "key": "沈立梅",
+          "why": "newest"
+        },
+        {
+          "key": "韩舟",
+          "why": "newest"
+        },
+        {
+          "key": "林青",
+          "why": "newest"
+        },
+        {
+          "key": "沈立山",
+          "why": "newest"
+        }
+      ]
+    },
+    {
+      "name": "relations",
+      "originalChars": 118,
+      "usedChars": 118,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "R9",
+          "why": "pinned"
+        },
+        {
+          "key": "R4",
+          "why": "pinned"
+        },
+        {
+          "key": "R3",
+          "why": "pinned"
+        },
+        {
+          "key": "R8",
+          "why": "pinned"
+        },
+        {
+          "key": "R6",
+          "why": "pinned"
+        },
+        {
+          "key": "R7",
+          "why": "fill"
+        },
+        {
+          "key": "R2",
+          "why": "fill"
+        },
+        {
+          "key": "R1",
+          "why": "fill"
+        }
+      ]
+    },
+    {
+      "name": "hooks",
+      "originalChars": 351,
+      "usedChars": 351,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "H11",
+          "why": "newest"
+        },
+        {
+          "key": "H10",
+          "why": "newest"
+        },
+        {
+          "key": "H9",
+          "why": "newest"
+        },
+        {
+          "key": "H8",
+          "why": "newest"
+        },
+        {
+          "key": "H7",
+          "why": "newest"
+        },
+        {
+          "key": "H6",
+          "why": "newest"
+        },
+        {
+          "key": "H5",
+          "why": "relevant",
+          "score": 7.74,
+          "terms": [
+            "爷爷",
+            "沈知",
+            "知秋",
+            "什么"
+          ]
+        },
+        {
+          "key": "H4",
+          "why": "oldest"
+        },
+        {
+          "key": "H2",
+          "why": "oldest"
+        },
+        {
+          "key": "H1",
+          "why": "oldest"
+        }
+      ]
+    },
+    {
+      "name": "facts",
+      "originalChars": 403,
+      "usedChars": 403,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "F18",
+          "why": "newest"
+        },
+        {
+          "key": "F17",
+          "why": "newest"
+        },
+        {
+          "key": "F16",
+          "why": "newest"
+        },
+        {
+          "key": "F15",
+          "why": "newest"
+        },
+        {
+          "key": "F14",
+          "why": "newest"
+        },
+        {
+          "key": "F13",
+          "why": "newest"
+        },
+        {
+          "key": "F12",
+          "why": "newest"
+        },
+        {
+          "key": "F11",
+          "why": "newest"
+        },
+        {
+          "key": "F10",
+          "why": "newest"
+        },
+        {
+          "key": "F9",
+          "why": "relevant",
+          "score": 11.52,
+          "terms": [
+            "老宅"
+          ]
+        },
+        {
+          "key": "F8",
+          "why": "fill"
+        },
+        {
+          "key": "F7",
+          "why": "fill"
+        },
+        {
+          "key": "F6",
+          "why": "fill"
+        },
+        {
+          "key": "F5",
+          "why": "relevant",
+          "score": 8.15,
+          "terms": [
+            "爷爷",
+            "沈知",
+            "知秋"
+          ]
+        },
+        {
+          "key": "F4",
+          "why": "fill"
+        },
+        {
+          "key": "F3",
+          "why": "relevant",
+          "score": 9.07,
+          "terms": [
+            "沈若",
+            "若溪",
+            "沈知",
+            "知秋"
+          ]
+        },
+        {
+          "key": "F2",
+          "why": "relevant",
+          "score": 8.21,
+          "terms": [
+            "陆衡",
+            "若溪",
+            "沈若"
+          ]
+        },
+        {
+          "key": "F1",
+          "why": "fill"
+        },
+        {
+          "key": "F0",
+          "why": "fill"
+        }
+      ]
+    },
+    {
+      "name": "summaries",
+      "originalChars": 422,
+      "usedChars": 422,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "S1",
+          "why": "newest"
+        },
+        {
+          "key": "S2",
+          "why": "newest"
+        },
+        {
+          "key": "S3",
+          "why": "newest"
+        },
+        {
+          "key": "S4",
+          "why": "newest"
+        },
+        {
+          "key": "S5",
+          "why": "newest"
+        }
+      ]
+    },
+    {
+      "name": "recent",
+      "originalChars": 4800,
+      "usedChars": 2348,
+      "truncated": true
+    },
+    {
+      "name": "opening",
+      "originalChars": 830,
+      "usedChars": 602,
+      "truncated": true
+    }
+  ],
+  "write": [
+    {
+      "name": "intent",
+      "originalChars": 92,
+      "usedChars": 92,
+      "truncated": false
+    },
+    {
+      "name": "genre",
+      "originalChars": 63,
+      "usedChars": 63,
+      "truncated": false
+    },
+    {
+      "name": "focus",
+      "originalChars": 0,
+      "usedChars": 0,
+      "truncated": false
+    },
+    {
+      "name": "characters",
+      "originalChars": 560,
+      "usedChars": 560,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "沈知秋",
+          "why": "pinned"
+        },
+        {
+          "key": "沈立言",
+          "why": "pinned"
+        },
+        {
+          "key": "周岚",
+          "why": "pinned"
+        },
+        {
+          "key": "沈若溪",
+          "why": "pinned"
+        },
+        {
+          "key": "陆衡",
+          "why": "pinned"
+        },
+        {
+          "key": "林青",
+          "why": "pinned"
+        },
+        {
+          "key": "沈立梅",
+          "why": "pinned"
+        },
+        {
+          "key": "许平",
+          "why": "newest"
+        },
+        {
+          "key": "韩舟",
+          "why": "newest"
+        },
+        {
+          "key": "沈立山",
+          "why": "newest"
+        }
+      ]
+    },
+    {
+      "name": "relations",
+      "originalChars": 118,
+      "usedChars": 118,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "R9",
+          "why": "pinned"
+        },
+        {
+          "key": "R6",
+          "why": "pinned"
+        },
+        {
+          "key": "R4",
+          "why": "pinned"
+        },
+        {
+          "key": "R3",
+          "why": "pinned"
+        },
+        {
+          "key": "R2",
+          "why": "pinned"
+        },
+        {
+          "key": "R8",
+          "why": "pinned"
+        },
+        {
+          "key": "R7",
+          "why": "pinned"
+        },
+        {
+          "key": "R1",
+          "why": "pinned"
+        }
+      ]
+    },
+    {
+      "name": "hooks",
+      "originalChars": 351,
+      "usedChars": 351,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "H10",
+          "why": "pinned"
+        },
+        {
+          "key": "H4",
+          "why": "pinned"
+        },
+        {
+          "key": "H11",
+          "why": "newest"
+        },
+        {
+          "key": "H9",
+          "why": "newest"
+        },
+        {
+          "key": "H8",
+          "why": "newest"
+        },
+        {
+          "key": "H7",
+          "why": "newest"
+        },
+        {
+          "key": "H6",
+          "why": "newest"
+        },
+        {
+          "key": "H5",
+          "why": "newest"
+        },
+        {
+          "key": "H2",
+          "why": "fill"
+        },
+        {
+          "key": "H1",
+          "why": "relevant",
+          "score": 31.31,
+          "terms": [
+            "沈知",
+            "知秋",
+            "陆衡",
+            "具体"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "facts",
+      "originalChars": 403,
+      "usedChars": 403,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "F18",
+          "why": "newest"
+        },
+        {
+          "key": "F17",
+          "why": "newest"
+        },
+        {
+          "key": "F16",
+          "why": "newest"
+        },
+        {
+          "key": "F15",
+          "why": "newest"
+        },
+        {
+          "key": "F14",
+          "why": "newest"
+        },
+        {
+          "key": "F13",
+          "why": "newest"
+        },
+        {
+          "key": "F12",
+          "why": "newest"
+        },
+        {
+          "key": "F11",
+          "why": "newest"
+        },
+        {
+          "key": "F10",
+          "why": "newest"
+        },
+        {
+          "key": "F9",
+          "why": "relevant",
+          "score": 57.19,
+          "terms": [
+            "立言",
+            "老宅",
+            "沈立",
+            "二叔"
+          ]
+        },
+        {
+          "key": "F8",
+          "why": "relevant",
+          "score": 37.22,
+          "terms": [
+            "沈知",
+            "知秋",
+            "茶庄",
+            "后山"
+          ]
+        },
+        {
+          "key": "F7",
+          "why": "fill"
+        },
+        {
+          "key": "F6",
+          "why": "fill"
+        },
+        {
+          "key": "F5",
+          "why": "relevant",
+          "score": 40.85,
+          "terms": [
+            "沈知",
+            "知秋",
+            "茶庄",
+            "爷爷"
+          ]
+        },
+        {
+          "key": "F4",
+          "why": "relevant",
+          "score": 21.46,
+          "terms": [
+            "立言",
+            "沈立"
+          ]
+        },
+        {
+          "key": "F3",
+          "why": "relevant",
+          "score": 54.43,
+          "terms": [
+            "沈若",
+            "若溪",
+            "沈知",
+            "知秋"
+          ]
+        },
+        {
+          "key": "F2",
+          "why": "relevant",
+          "score": 55.25,
+          "terms": [
+            "陆衡",
+            "若溪",
+            "沈若"
+          ]
+        },
+        {
+          "key": "F1",
+          "why": "fill"
+        },
+        {
+          "key": "F0",
+          "why": "relevant",
+          "score": 24.68,
+          "terms": [
+            "沈知",
+            "知秋"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "summaries",
+      "originalChars": 422,
+      "usedChars": 422,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "S1",
+          "why": "newest"
+        },
+        {
+          "key": "S2",
+          "why": "newest"
+        },
+        {
+          "key": "S3",
+          "why": "newest"
+        },
+        {
+          "key": "S4",
+          "why": "newest"
+        },
+        {
+          "key": "S5",
+          "why": "newest"
+        }
+      ]
+    },
+    {
+      "name": "passages",
+      "originalChars": 1686,
+      "usedChars": 620,
+      "truncated": true,
+      "picks": [
+        {
+          "key": "P1-6",
+          "why": "relevant",
+          "score": 43.06,
+          "terms": [
+            "陆衡",
+            "若溪",
+            "沈若",
+            "沈知"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "P1-7",
+          "why": "relevant",
+          "score": 38.31,
+          "terms": [
+            "陆衡",
+            "沈若",
+            "若溪",
+            "知秋"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "P2-3",
+          "why": "relevant",
+          "score": 33.96,
+          "terms": [
+            "立梅",
+            "些年",
+            "亏钱",
+            "茶庄"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "P3-2",
+          "why": "relevant",
+          "score": 90.65,
+          "terms": [
+            "沈立",
+            "陆衡",
+            "老宅",
+            "立言"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "P3-5",
+          "why": "relevant",
+          "score": 36.77,
+          "terms": [
+            "陆衡",
+            "沈若",
+            "若溪",
+            "爷爷"
+          ],
+          "recovered": true
+        }
+      ]
+    },
+    {
+      "name": "recent",
+      "originalChars": 4800,
+      "usedChars": 2348,
+      "truncated": true
+    },
+    {
+      "name": "opening",
+      "originalChars": 830,
+      "usedChars": 602,
+      "truncated": true
+    }
+  ],
+  "extract": [
+    {
+      "name": "characters",
+      "originalChars": 560,
+      "usedChars": 560,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "沈知秋",
+          "why": "pinned"
+        },
+        {
+          "key": "林青",
+          "why": "pinned"
+        },
+        {
+          "key": "沈立言",
+          "why": "pinned"
+        },
+        {
+          "key": "周岚",
+          "why": "pinned"
+        },
+        {
+          "key": "沈若溪",
+          "why": "pinned"
+        },
+        {
+          "key": "陆衡",
+          "why": "pinned"
+        },
+        {
+          "key": "沈立梅",
+          "why": "pinned"
+        },
+        {
+          "key": "许平",
+          "why": "newest"
+        },
+        {
+          "key": "韩舟",
+          "why": "newest"
+        },
+        {
+          "key": "沈立山",
+          "why": "newest"
+        }
+      ]
+    },
+    {
+      "name": "relations",
+      "originalChars": 118,
+      "usedChars": 118,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "R9",
+          "why": "pinned"
+        },
+        {
+          "key": "R6",
+          "why": "pinned"
+        },
+        {
+          "key": "R4",
+          "why": "pinned"
+        },
+        {
+          "key": "R3",
+          "why": "pinned"
+        },
+        {
+          "key": "R2",
+          "why": "pinned"
+        },
+        {
+          "key": "R8",
+          "why": "pinned"
+        },
+        {
+          "key": "R7",
+          "why": "pinned"
+        },
+        {
+          "key": "R1",
+          "why": "pinned"
+        }
+      ]
+    },
+    {
+      "name": "hooks",
+      "originalChars": 351,
+      "usedChars": 351,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "H11",
+          "why": "newest"
+        },
+        {
+          "key": "H10",
+          "why": "newest"
+        },
+        {
+          "key": "H9",
+          "why": "newest"
+        },
+        {
+          "key": "H8",
+          "why": "newest"
+        },
+        {
+          "key": "H7",
+          "why": "newest"
+        },
+        {
+          "key": "H6",
+          "why": "newest"
+        },
+        {
+          "key": "H5",
+          "why": "relevant",
+          "score": 5.06,
+          "terms": [
+            "爷爷",
+            "沈知",
+            "知秋",
+            "什么"
+          ]
+        },
+        {
+          "key": "H4",
+          "why": "fill"
+        },
+        {
+          "key": "H2",
+          "why": "relevant",
+          "score": 3.72,
+          "terms": [
+            "二叔",
+            "爷爷"
+          ]
+        },
+        {
+          "key": "H1",
+          "why": "relevant",
+          "score": 4.33,
+          "terms": [
+            "沈知",
+            "知秋",
+            "陆衡"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "scene",
+      "originalChars": 1059,
+      "usedChars": 1059,
+      "truncated": false
+    }
+  ],
+  "check": [
+    {
+      "name": "rules",
+      "originalChars": 70,
+      "usedChars": 70,
+      "truncated": false
+    },
+    {
+      "name": "genre",
+      "originalChars": 63,
+      "usedChars": 63,
+      "truncated": false
+    },
+    {
+      "name": "intent",
+      "originalChars": 92,
+      "usedChars": 92,
+      "truncated": false
+    },
+    {
+      "name": "opening",
+      "originalChars": 830,
+      "usedChars": 602,
+      "truncated": true
+    },
+    {
+      "name": "characters",
+      "originalChars": 560,
+      "usedChars": 560,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "沈知秋",
+          "why": "pinned"
+        },
+        {
+          "key": "沈立言",
+          "why": "pinned"
+        },
+        {
+          "key": "周岚",
+          "why": "pinned"
+        },
+        {
+          "key": "沈若溪",
+          "why": "pinned"
+        },
+        {
+          "key": "陆衡",
+          "why": "pinned"
+        },
+        {
+          "key": "林青",
+          "why": "pinned"
+        },
+        {
+          "key": "沈立梅",
+          "why": "pinned"
+        },
+        {
+          "key": "许平",
+          "why": "newest"
+        },
+        {
+          "key": "韩舟",
+          "why": "newest"
+        },
+        {
+          "key": "沈立山",
+          "why": "newest"
+        }
+      ]
+    },
+    {
+      "name": "relations",
+      "originalChars": 118,
+      "usedChars": 118,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "R9",
+          "why": "pinned"
+        },
+        {
+          "key": "R6",
+          "why": "pinned"
+        },
+        {
+          "key": "R4",
+          "why": "pinned"
+        },
+        {
+          "key": "R3",
+          "why": "pinned"
+        },
+        {
+          "key": "R2",
+          "why": "pinned"
+        },
+        {
+          "key": "R8",
+          "why": "pinned"
+        },
+        {
+          "key": "R7",
+          "why": "pinned"
+        },
+        {
+          "key": "R1",
+          "why": "pinned"
+        }
+      ]
+    },
+    {
+      "name": "facts",
+      "originalChars": 403,
+      "usedChars": 403,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "F18",
+          "why": "newest"
+        },
+        {
+          "key": "F17",
+          "why": "newest"
+        },
+        {
+          "key": "F16",
+          "why": "newest"
+        },
+        {
+          "key": "F15",
+          "why": "newest"
+        },
+        {
+          "key": "F14",
+          "why": "newest"
+        },
+        {
+          "key": "F13",
+          "why": "newest"
+        },
+        {
+          "key": "F12",
+          "why": "newest"
+        },
+        {
+          "key": "F11",
+          "why": "newest"
+        },
+        {
+          "key": "F10",
+          "why": "newest"
+        },
+        {
+          "key": "F9",
+          "why": "relevant",
+          "score": 29.79,
+          "terms": [
+            "老宅",
+            "二叔",
+            "立言",
+            "沈立"
+          ]
+        },
+        {
+          "key": "F8",
+          "why": "relevant",
+          "score": 14.95,
+          "terms": [
+            "后山",
+            "沈知",
+            "知秋",
+            "茶庄"
+          ]
+        },
+        {
+          "key": "F7",
+          "why": "fill"
+        },
+        {
+          "key": "F6",
+          "why": "fill"
+        },
+        {
+          "key": "F5",
+          "why": "relevant",
+          "score": 14.89,
+          "terms": [
+            "爷爷",
+            "沈知",
+            "知秋",
+            "秋回"
+          ]
+        },
+        {
+          "key": "F4",
+          "why": "relevant",
+          "score": 8.59,
+          "terms": [
+            "立言",
+            "沈立"
+          ]
+        },
+        {
+          "key": "F3",
+          "why": "relevant",
+          "score": 18.14,
+          "terms": [
+            "沈若",
+            "若溪",
+            "沈知",
+            "知秋"
+          ]
+        },
+        {
+          "key": "F2",
+          "why": "relevant",
+          "score": 16.42,
+          "terms": [
+            "若溪",
+            "陆衡",
+            "沈若"
+          ]
+        },
+        {
+          "key": "F1",
+          "why": "fill"
+        },
+        {
+          "key": "F0",
+          "why": "relevant",
+          "score": 8.23,
+          "terms": [
+            "沈知",
+            "知秋"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "summaries",
+      "originalChars": 422,
+      "usedChars": 422,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "S1",
+          "why": "newest"
+        },
+        {
+          "key": "S2",
+          "why": "newest"
+        },
+        {
+          "key": "S3",
+          "why": "newest"
+        },
+        {
+          "key": "S4",
+          "why": "newest"
+        },
+        {
+          "key": "S5",
+          "why": "newest"
+        }
+      ]
+    },
+    {
+      "name": "passages",
+      "originalChars": 1686,
+      "usedChars": 252,
+      "truncated": true,
+      "picks": [
+        {
+          "key": "P2-1",
+          "why": "relevant",
+          "score": 19.8,
+          "terms": [
+            "今年",
+            "沈立",
+            "姑沈",
+            "立梅"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "P3-2",
+          "why": "relevant",
+          "score": 48.88,
+          "terms": [
+            "沈立",
+            "老宅",
+            "后山",
+            "厨房"
+          ],
+          "recovered": true
+        }
+      ]
+    },
+    {
+      "name": "scene",
+      "originalChars": 1059,
+      "usedChars": 1059,
+      "truncated": false
+    }
+  ]
+}

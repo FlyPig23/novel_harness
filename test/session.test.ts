@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, readFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,6 +11,7 @@ import { parseInput, runAction, type ChatEvent } from '../src/session.js';
 
 const opening = await readFile(new URL('./fixtures/opening.txt', import.meta.url), 'utf8');
 const clean = await readFile(new URL('./fixtures/clean.txt', import.meta.url), 'utf8');
+const GENRE = '写实的悬疑故事，基调冷峻压抑。不出现鬼魂、超能力和违背物理常识的现象，怪事最后都要有现实的解释。';
 const json = (x: unknown) => JSON.stringify(x);
 
 function fake(responses: string[]): Llm {
@@ -35,9 +36,11 @@ async function seededBook(): Promise<Book> {
     characters: [{ name: '林晚', traits: '姐姐', status: '刚收到照片', firstScene: 1, lastScene: 1 }],
     hooks: [{ id: 'H1', text: '照片是谁寄来的', status: 'open', opened: 1 }],
     facts: [],
+    relations: [],
     nextHookId: 2,
   };
   await book.commit(opening, state);
+  await book.setControlDoc('genre', GENRE);
   return book;
 }
 
@@ -73,6 +76,11 @@ describe('撤回', () => {
     expect(await readFile(book.statePath, 'utf8')).toBe(before);
     expect(await readFile(r.trashed, 'utf8')).toBe(clean.trim() + '\n');
     expect(await book.orphanScenes(await book.state())).toEqual([]);
+    // 撤回前的状态和撤回记录也在 trash/ 留了一份
+    const trash = (await readdir(join(book.dir, 'trash'))).sort();
+    expect(trash.map((f) => f.replace(/^\d{8}T\d{6}-/, ''))).toEqual(['0002.history.json', '0002.state.json', '0002.txt']);
+    expect(await readFile(r.backups[0]!, 'utf8')).toBe(r.before);
+    expect(await readFile(r.backups[1]!, 'utf8')).toBe(r.snapshot);
   });
 
   it('没有撤回记录时不动任何文件', async () => {
@@ -90,7 +98,120 @@ describe('撤回', () => {
     expect(llm.calls[0]!.prompt).toContain('翻出旧日记');
     expect((await book.state()).scenes.map((s) => s.index)).toEqual([1, 2]);
     expect(events.find((e) => e.type === 'scene')).toMatchObject({ scene: { index: 2, chosenAttempt: 1 } });
-    expect(await readdir(join(book.dir, 'trash'))).toHaveLength(1);
+    expect((await readdir(join(book.dir, 'trash'))).filter((f) => f.endsWith('.txt'))).toHaveLength(1);
+  });
+
+  it('重写没写成（模型出错）：撤回的那一场放回去，书和重写之前一样，还能正常撤回', async () => {
+    const book = await seededBook();
+    await runAction(book, async () => fake(oneScene), { type: 'next', direction: '翻出旧日记' }, () => {});
+    const before = await readFile(book.statePath, 'utf8');
+    const text = await book.sceneText(2);
+    const events: ChatEvent[] = [];
+    const llm = fake([]);
+    llm.call = async () => {
+      expect((await book.state()).scenes.at(-1)?.index).toBe(1);
+      await expect(book.undo()).rejects.toThrow('这本书正在写入');
+      throw new Error('模型调用中断');
+    };
+    await expect(runAction(book, async () => llm, { type: 'rewrite', direction: '' }, (e) => events.push(e))).rejects.toThrow('模型调用中断');
+    expect(await readFile(book.statePath, 'utf8')).toBe(before);
+    expect(await book.sceneText(2)).toBe(text);
+    expect(await readdir(join(book.dir, 'trash'))).toEqual([]);
+    expect(events.some((e) => e.type === 'info' && e.text === '没有写成，第 2 场已经放回去了')).toBe(true);
+    // 撤回记录也放回去了：再撤回一次正常
+    await runAction(book, async () => fake([]), { type: 'undo' }, () => {});
+    expect((await book.state()).scenes.map((s) => s.index)).toEqual([1]);
+  });
+
+  it('重写时模型都准备不好（比如环境变量没设）：什么都不撤回', async () => {
+    const book = await seededBook();
+    await runAction(book, async () => fake(oneScene), { type: 'next', direction: '翻出旧日记' }, () => {});
+    const before = await readFile(book.statePath, 'utf8');
+    await expect(runAction(book, async () => { throw new Error('环境变量 KEY 没有设置'); }, { type: 'rewrite', direction: '' }, () => {})).rejects.toThrow('环境变量');
+    expect(await readFile(book.statePath, 'utf8')).toBe(before);
+    expect(await readdir(book.dir)).not.toContain('trash');
+  });
+
+  it('撤回以后书又被改过，就不往回放', async () => {
+    const book = await seededBook();
+    await runAction(book, async () => fake(oneScene), { type: 'next', direction: '翻出旧日记' }, () => {});
+    const u = await book.undo();
+    await book.setControlDoc('focus', '无关的改动不影响');
+    const st = await book.state();
+    await writeFile(book.statePath, JSON.stringify({ ...st, nextHookId: st.nextHookId + 1 }), 'utf8');
+    expect(await book.restore(u)).toEqual({ restored: false, reason: '书在撤回以后又被改过' });
+    expect((await book.state()).scenes.map((s) => s.index)).toEqual([1]);
+  });
+
+  it('重写自己没存完（正文写了、状态没写成）：新稿挪进 trash/，原来的一场照样放回去', async () => {
+    const book = await seededBook();
+    await runAction(book, async () => fake(oneScene), { type: 'next', direction: '翻出旧日记' }, () => {});
+    const before = await readFile(book.statePath, 'utf8');
+    const text = await book.sceneText(2);
+    const u = await book.undo();
+    await writeFile(book.scenePath(2), '没存完的新稿\n', 'utf8');
+    const r = await book.restore(u);
+    expect(r.restored).toBe(true);
+    expect(await readFile(r.leftover!, 'utf8')).toBe('没存完的新稿\n');
+    expect(await book.sceneText(2)).toBe(text);
+    expect(await readFile(book.statePath, 'utf8')).toBe(before);
+    expect((await readdir(join(book.dir, 'trash'))).map((f) => f.replace(/^\d{8}T\d{6}-/, ''))).toEqual(['0002.failed.txt']);
+  });
+
+  it('重写已经存好、只是运行记录写不下来：不当成失败，也不去放回旧的那一场', async () => {
+    const book = await seededBook();
+    await runAction(book, async () => fake(oneScene), { type: 'next', direction: '翻出旧日记' }, () => {});
+    const { rm } = await import('node:fs/promises');
+    await rm(join(book.dir, 'runs'), { recursive: true });
+    await writeFile(join(book.dir, 'runs'), '不是文件夹', 'utf8');
+    const events: ChatEvent[] = [];
+    await runAction(book, async () => fake(oneScene), { type: 'rewrite', direction: '' }, (e) => events.push(e));
+    expect(events.some((e) => e.type === 'info' && e.text.startsWith('没有写成'))).toBe(false);
+    expect(events.some((e) => e.type === 'step' && e.text.startsWith('第 2 场已经保存，但这次运行的记录没能写下来'))).toBe(true);
+    expect(events.find((e) => e.type === 'scene')).toMatchObject({ scene: { index: 2 } });
+    expect((await book.state()).scenes.map((s) => s.index)).toEqual([1, 2]);
+  });
+
+  it('/focus 原样保存作者写的字，超出上限时说清楚', async () => {
+    const book = await seededBook();
+    const text = '让林晚去码头找老船工问那年的事。'.repeat(30);
+    const events: ChatEvent[] = [];
+    await runAction(book, async () => fake([]), { type: 'focus', text }, (e) => events.push(e));
+    expect(await book.controlDoc('focus')).toBe(text);
+    expect(events.find((e) => e.type === 'info')).toMatchObject({ text: expect.stringContaining(`有 ${text.length} 字，超过 400 字`) });
+  });
+
+  it('放回去时最后一步（写状态）失败：正文挪回 trash/，书还是“这一场已撤回”的样子', async () => {
+    const book = await seededBook();
+    await runAction(book, async () => fake(oneScene), { type: 'next', direction: '翻出旧日记' }, () => {});
+    const u = await book.undo();
+    const after = await readFile(book.statePath, 'utf8');
+    const { mkdir } = await import('node:fs/promises');
+    await mkdir(`${book.statePath}.${process.pid}.tmp`);          // 让写 state.json 失败
+    await expect(book.restore(u)).rejects.toThrow();
+    expect(await readFile(book.statePath, 'utf8')).toBe(after);
+    expect(await readFile(u.trashed, 'utf8')).toBe(clean.trim() + '\n');
+    expect(await book.orphanScenes(await book.state())).toEqual([]);
+  });
+
+  it('撤回的正文不在 trash/ 了：提示只列还在的文件，不自相矛盾', async () => {
+    const book = await seededBook();
+    await runAction(book, async () => fake(oneScene), { type: 'next', direction: '翻出旧日记' }, () => {});
+    const events: ChatEvent[] = [];
+    const { rm } = await import('node:fs/promises');
+    let removed = false;
+    await expect(runAction(book, async () => fake([]), { type: 'rewrite', direction: '' }, (e) => {
+      events.push(e);
+      // 撤回以后、放回去之前，把 trash/ 里的正文删掉
+      if (!removed && e.type === 'info' && e.text.startsWith('已撤回')) {
+        removed = true;
+        void readdir(join(book.dir, 'trash')).then((fs) => Promise.all(fs.filter((f) => f.endsWith('.txt')).map((f) => rm(join(book.dir, 'trash', f)))));
+      }
+    })).rejects.toThrow();
+    const msg = events.filter((e) => e.type === 'info').map((e) => (e as { text: string }).text).at(-1)!;
+    expect(msg).toContain('撤回的正文已经不在 trash/ 里了');
+    expect(msg).not.toContain('原来的正文在');
+    expect(msg).toContain('撤回前的状态在 trash/');
   });
 
   it('导入的开头不能重写', async () => {
@@ -174,6 +295,35 @@ describe('本地网页的服务', () => {
     expect((await post(`${url}api/doc`, { which: 'focus', text: '先别揭开灯塔的秘密' })).status).toBe(200);
     expect(await book.controlDoc('focus')).toBe('先别揭开灯塔的秘密');
     expect((await post(`${url}api/doc`, { which: 'book.json', text: 'x' })).status).toBe(400);
+  });
+
+  it('在网页里写作者意图：新书是空的，写的每一行都原样保留，并告诉页面字数上限', async () => {
+    const { book, url } = await start([]);
+    const before = await (await fetch(`${url}api/book`)).json();
+    expect(before.intent).toBe('');                       // 模板里的说明行不算作者写的
+    expect(before.limits).toEqual({ intent: 600, genre: 200, focus: 400, relations: 500 });
+    const text = '写实悬疑，基调克制。\n（不要出现超自然的东西）\n# 结局\n揭开真相，但留一点遗憾。';
+    expect((await post(`${url}api/doc`, { which: 'intent', text })).status).toBe(200);
+    expect(await book.controlDoc('intent')).toBe(text);
+    expect((await (await fetch(`${url}api/book`)).json()).intent).toBe(text);
+
+    // 题材约定也在这里改
+    const genre = '民国背景的志怪故事，允许狐仙，但不出现现代科技。';
+    expect((await post(`${url}api/doc`, { which: 'genre', text: genre })).status).toBe(200);
+    expect((await (await fetch(`${url}api/book`)).json()).genre).toBe(genre);
+    expect((await post(`${url}api/doc`, { which: 'state', text: 'x' })).status).toBe(400);
+  });
+
+  it('正在写的时候不能改意图和重点，提示写完再保存', async () => {
+    let release!: () => void;
+    const { book, url } = await start(oneScene, new Promise<void>((r) => { release = r; }));
+    const first = await post(`${url}api/act`, { input: '翻出旧日记' });
+    const doc = await post(`${url}api/doc`, { which: 'focus', text: '改主意了' });
+    expect(doc.status).toBe(409);
+    expect((await doc.json()).error).toContain('处理完再保存');
+    release();
+    await lines(first);
+    expect(await book.controlDoc('focus')).toBe('');
   });
 
   it('挡住跨站请求和非本机地址', async () => {

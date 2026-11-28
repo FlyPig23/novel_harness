@@ -1,0 +1,80 @@
+[
+  {
+    "attempt": 1,
+    "issues": [],
+    "candidates": [
+      {
+        "quote": "姐。",
+        "at": 346,
+        "pos": 0,
+        "form": "姐",
+        "n": 1
+      }
+    ],
+    "speakers": {
+      "1": "沈若溪"
+    },
+    "referents": {
+      "1:姐": "沈知秋"
+    },
+    "findings": []
+  },
+  {
+    "attempt": 2,
+    "issues": [],
+    "candidates": [
+      {
+        "quote": "姐。",
+        "at": 164,
+        "pos": 0,
+        "form": "姐",
+        "n": 1
+      },
+      {
+        "quote": "姐，",
+        "at": 1213,
+        "pos": 0,
+        "form": "姐",
+        "n": 2
+      }
+    ],
+    "speakers": {
+      "1": "沈若溪",
+      "2": "沈若溪"
+    },
+    "referents": {
+      "1:姐": "沈知秋",
+      "2:姐": "沈知秋"
+    },
+    "findings": []
+  },
+  {
+    "attempt": 3,
+    "issues": [],
+    "candidates": [
+      {
+        "quote": "姐。",
+        "at": 136,
+        "pos": 0,
+        "form": "姐",
+        "n": 1
+      },
+      {
+        "quote": "姐……",
+        "at": 1195,
+        "pos": 0,
+        "form": "姐",
+        "n": 2
+      }
+    ],
+    "speakers": {
+      "1": "沈若溪",
+      "2": "沈若溪"
+    },
+    "referents": {
+      "1:姐": "沈知秋",
+      "2:姐": "沈知秋"
+    },
+    "findings": []
+  }
+]

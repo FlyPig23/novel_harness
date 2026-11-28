@@ -1,0 +1,1454 @@
+{
+  "plan": [
+    {
+      "name": "intent",
+      "originalChars": 0,
+      "usedChars": 0,
+      "truncated": false
+    },
+    {
+      "name": "genre",
+      "originalChars": 62,
+      "usedChars": 62,
+      "truncated": false
+    },
+    {
+      "name": "focus",
+      "originalChars": 186,
+      "usedChars": 186,
+      "truncated": false
+    },
+    {
+      "name": "characters",
+      "originalChars": 230,
+      "usedChars": 230,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "林晚",
+          "why": "pinned"
+        },
+        {
+          "key": "周叙",
+          "why": "pinned"
+        },
+        {
+          "key": "林晓",
+          "why": "newest"
+        },
+        {
+          "key": "男声",
+          "why": "newest"
+        }
+      ]
+    },
+    {
+      "name": "hooks",
+      "originalChars": 2107,
+      "usedChars": 669,
+      "truncated": true,
+      "picks": [
+        {
+          "key": "H86",
+          "why": "newest"
+        },
+        {
+          "key": "H85",
+          "why": "newest"
+        },
+        {
+          "key": "H84",
+          "why": "newest"
+        },
+        {
+          "key": "H82",
+          "why": "newest"
+        },
+        {
+          "key": "H81",
+          "why": "newest"
+        },
+        {
+          "key": "H80",
+          "why": "relevant",
+          "score": 20.98,
+          "terms": [
+            "梯口",
+            "楼梯",
+            "擦声",
+            "金属"
+          ]
+        },
+        {
+          "key": "H79",
+          "why": "relevant",
+          "score": 20.21,
+          "terms": [
+            "光环",
+            "清晰",
+            "射出",
+            "冷白"
+          ]
+        },
+        {
+          "key": "H77",
+          "why": "fill"
+        },
+        {
+          "key": "H76",
+          "why": "fill"
+        },
+        {
+          "key": "H75",
+          "why": "fill"
+        },
+        {
+          "key": "H73",
+          "why": "fill"
+        },
+        {
+          "key": "H72",
+          "why": "fill"
+        },
+        {
+          "key": "H70",
+          "why": "fill"
+        },
+        {
+          "key": "H22",
+          "why": "relevant",
+          "score": 14.55,
+          "terms": [
+            "位置",
+            "后传",
+            "仿佛",
+            "传来"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "H5",
+          "why": "oldest",
+          "recovered": true
+        },
+        {
+          "key": "H4",
+          "why": "oldest",
+          "recovered": true
+        },
+        {
+          "key": "H1",
+          "why": "oldest",
+          "recovered": true
+        }
+      ]
+    },
+    {
+      "name": "facts",
+      "originalChars": 2866,
+      "usedChars": 596,
+      "truncated": true,
+      "picks": [
+        {
+          "key": "F114",
+          "why": "newest"
+        },
+        {
+          "key": "F113",
+          "why": "newest"
+        },
+        {
+          "key": "F112",
+          "why": "newest"
+        },
+        {
+          "key": "F111",
+          "why": "newest"
+        },
+        {
+          "key": "F110",
+          "why": "newest"
+        },
+        {
+          "key": "F109",
+          "why": "newest"
+        },
+        {
+          "key": "F108",
+          "why": "newest"
+        },
+        {
+          "key": "F107",
+          "why": "newest"
+        },
+        {
+          "key": "F106",
+          "why": "fill"
+        },
+        {
+          "key": "F105",
+          "why": "fill"
+        },
+        {
+          "key": "F104",
+          "why": "fill"
+        },
+        {
+          "key": "F103",
+          "why": "fill"
+        },
+        {
+          "key": "F102",
+          "why": "fill"
+        },
+        {
+          "key": "F101",
+          "why": "fill"
+        },
+        {
+          "key": "F100",
+          "why": "fill"
+        },
+        {
+          "key": "F99",
+          "why": "fill"
+        },
+        {
+          "key": "F98",
+          "why": "fill"
+        },
+        {
+          "key": "F97",
+          "why": "fill"
+        },
+        {
+          "key": "F96",
+          "why": "fill"
+        },
+        {
+          "key": "F95",
+          "why": "fill"
+        },
+        {
+          "key": "F94",
+          "why": "fill"
+        },
+        {
+          "key": "F93",
+          "why": "fill"
+        }
+      ]
+    },
+    {
+      "name": "summaries",
+      "originalChars": 2998,
+      "usedChars": 1428,
+      "truncated": true,
+      "picks": [
+        {
+          "key": "S10",
+          "why": "relevant",
+          "score": 12.52,
+          "terms": [
+            "干涸",
+            "后传",
+            "逆向",
+            "转动"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "S18",
+          "why": "relevant",
+          "score": 12.31,
+          "terms": [
+            "指尖",
+            "门缝",
+            "声音",
+            "死寂"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "S21",
+          "why": "fill"
+        },
+        {
+          "key": "S22",
+          "why": "fill"
+        },
+        {
+          "key": "S23",
+          "why": "fill"
+        },
+        {
+          "key": "S24",
+          "why": "newest"
+        },
+        {
+          "key": "S25",
+          "why": "newest"
+        },
+        {
+          "key": "S26",
+          "why": "newest"
+        },
+        {
+          "key": "S27",
+          "why": "newest"
+        },
+        {
+          "key": "S28",
+          "why": "newest"
+        },
+        {
+          "key": "S29",
+          "why": "newest"
+        },
+        {
+          "key": "S30",
+          "why": "newest"
+        },
+        {
+          "key": "S31",
+          "why": "newest"
+        },
+        {
+          "key": "S32",
+          "why": "newest"
+        },
+        {
+          "key": "S33",
+          "why": "newest"
+        },
+        {
+          "key": "S34",
+          "why": "newest"
+        }
+      ]
+    },
+    {
+      "name": "recent",
+      "originalChars": 4800,
+      "usedChars": 2384,
+      "truncated": true
+    },
+    {
+      "name": "opening",
+      "originalChars": 399,
+      "usedChars": 399,
+      "truncated": false
+    }
+  ],
+  "write": [
+    {
+      "name": "intent",
+      "originalChars": 0,
+      "usedChars": 0,
+      "truncated": false
+    },
+    {
+      "name": "genre",
+      "originalChars": 62,
+      "usedChars": 62,
+      "truncated": false
+    },
+    {
+      "name": "focus",
+      "originalChars": 186,
+      "usedChars": 186,
+      "truncated": false
+    },
+    {
+      "name": "characters",
+      "originalChars": 230,
+      "usedChars": 230,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "林晚",
+          "why": "pinned"
+        },
+        {
+          "key": "周叙",
+          "why": "pinned"
+        },
+        {
+          "key": "林晓",
+          "why": "newest"
+        },
+        {
+          "key": "男声",
+          "why": "newest"
+        }
+      ]
+    },
+    {
+      "name": "hooks",
+      "originalChars": 2107,
+      "usedChars": 654,
+      "truncated": true,
+      "picks": [
+        {
+          "key": "H86",
+          "why": "pinned"
+        },
+        {
+          "key": "H85",
+          "why": "pinned"
+        },
+        {
+          "key": "H84",
+          "why": "newest"
+        },
+        {
+          "key": "H82",
+          "why": "newest"
+        },
+        {
+          "key": "H81",
+          "why": "newest"
+        },
+        {
+          "key": "H80",
+          "why": "newest"
+        },
+        {
+          "key": "H79",
+          "why": "newest"
+        },
+        {
+          "key": "H77",
+          "why": "newest"
+        },
+        {
+          "key": "H76",
+          "why": "fill"
+        },
+        {
+          "key": "H75",
+          "why": "fill"
+        },
+        {
+          "key": "H73",
+          "why": "fill"
+        },
+        {
+          "key": "H72",
+          "why": "fill"
+        },
+        {
+          "key": "H70",
+          "why": "relevant",
+          "score": 60.18,
+          "terms": [
+            "摩擦",
+            "属碎",
+            "碎屑",
+            "金属"
+          ]
+        },
+        {
+          "key": "H66",
+          "why": "fill"
+        },
+        {
+          "key": "H64",
+          "why": "fill"
+        },
+        {
+          "key": "H41",
+          "why": "relevant",
+          "score": 55.34,
+          "terms": [
+            "周叙",
+            "取而",
+            "而代",
+            "代之"
+          ],
+          "recovered": true
+        }
+      ]
+    },
+    {
+      "name": "facts",
+      "originalChars": 2866,
+      "usedChars": 598,
+      "truncated": true,
+      "picks": [
+        {
+          "key": "F114",
+          "why": "newest"
+        },
+        {
+          "key": "F113",
+          "why": "newest"
+        },
+        {
+          "key": "F112",
+          "why": "newest"
+        },
+        {
+          "key": "F111",
+          "why": "newest"
+        },
+        {
+          "key": "F110",
+          "why": "newest"
+        },
+        {
+          "key": "F109",
+          "why": "newest"
+        },
+        {
+          "key": "F108",
+          "why": "newest"
+        },
+        {
+          "key": "F107",
+          "why": "newest"
+        },
+        {
+          "key": "F106",
+          "why": "fill"
+        },
+        {
+          "key": "F105",
+          "why": "fill"
+        },
+        {
+          "key": "F104",
+          "why": "fill"
+        },
+        {
+          "key": "F103",
+          "why": "fill"
+        },
+        {
+          "key": "F102",
+          "why": "relevant",
+          "score": 46.73,
+          "terms": [
+            "林晚",
+            "周叙",
+            "来源",
+            "梯口"
+          ]
+        },
+        {
+          "key": "F101",
+          "why": "fill"
+        },
+        {
+          "key": "F100",
+          "why": "relevant",
+          "score": 65.49,
+          "terms": [
+            "属碎",
+            "碎屑",
+            "金属",
+            "周叙"
+          ]
+        },
+        {
+          "key": "F91",
+          "why": "relevant",
+          "score": 93.2,
+          "terms": [
+            "属碎",
+            "碎屑",
+            "金属",
+            "周叙"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "F85",
+          "why": "relevant",
+          "score": 48.69,
+          "terms": [
+            "林晚",
+            "物理",
+            "通过",
+            "周叙"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "F84",
+          "why": "relevant",
+          "score": 66.55,
+          "terms": [
+            "震动",
+            "低频",
+            "林晚",
+            "搏动"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "F68",
+          "why": "relevant",
+          "score": 71.53,
+          "terms": [
+            "林晚",
+            "通过",
+            "周叙",
+            "震动"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "F65",
+          "why": "relevant",
+          "score": 42.2,
+          "terms": [
+            "周叙",
+            "金属",
+            "味道",
+            "铁锈"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "F62",
+          "why": "relevant",
+          "score": 54.65,
+          "terms": [
+            "嵌入",
+            "金属",
+            "林晚",
+            "瞬间"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "F16",
+          "why": "relevant",
+          "score": 46.79,
+          "terms": [
+            "齿轮",
+            "机械",
+            "精密",
+            "内部"
+          ],
+          "recovered": true
+        }
+      ]
+    },
+    {
+      "name": "summaries",
+      "originalChars": 2998,
+      "usedChars": 1428,
+      "truncated": true,
+      "picks": [
+        {
+          "key": "S19",
+          "why": "fill"
+        },
+        {
+          "key": "S20",
+          "why": "fill"
+        },
+        {
+          "key": "S21",
+          "why": "fill"
+        },
+        {
+          "key": "S22",
+          "why": "fill"
+        },
+        {
+          "key": "S23",
+          "why": "fill"
+        },
+        {
+          "key": "S24",
+          "why": "newest"
+        },
+        {
+          "key": "S25",
+          "why": "newest"
+        },
+        {
+          "key": "S26",
+          "why": "newest"
+        },
+        {
+          "key": "S27",
+          "why": "newest"
+        },
+        {
+          "key": "S28",
+          "why": "newest"
+        },
+        {
+          "key": "S29",
+          "why": "newest"
+        },
+        {
+          "key": "S30",
+          "why": "newest"
+        },
+        {
+          "key": "S31",
+          "why": "newest"
+        },
+        {
+          "key": "S32",
+          "why": "newest"
+        },
+        {
+          "key": "S33",
+          "why": "newest"
+        },
+        {
+          "key": "S34",
+          "why": "newest"
+        }
+      ]
+    },
+    {
+      "name": "passages",
+      "originalChars": 28870,
+      "usedChars": 797,
+      "truncated": true,
+      "picks": [
+        {
+          "key": "P12-3",
+          "why": "relevant",
+          "score": 88.99,
+          "terms": [
+            "含义",
+            "通过",
+            "终于",
+            "来源"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "P19-4",
+          "why": "relevant",
+          "score": 99.86,
+          "terms": [
+            "擦声",
+            "摩擦",
+            "金属",
+            "形成"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "P25-7",
+          "why": "relevant",
+          "score": 91.65,
+          "terms": [
+            "震动",
+            "通过",
+            "频震",
+            "物理"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "P26-3",
+          "why": "relevant",
+          "score": 98.68,
+          "terms": [
+            "属碎",
+            "碎屑",
+            "通过",
+            "形成"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "P28-5",
+          "why": "relevant",
+          "score": 61.69,
+          "terms": [
+            "金属",
+            "震动",
+            "低频",
+            "搏动"
+          ],
+          "recovered": true
+        }
+      ]
+    },
+    {
+      "name": "recent",
+      "originalChars": 4800,
+      "usedChars": 2384,
+      "truncated": true
+    },
+    {
+      "name": "opening",
+      "originalChars": 399,
+      "usedChars": 399,
+      "truncated": false
+    }
+  ],
+  "extract": [
+    {
+      "name": "characters",
+      "originalChars": 230,
+      "usedChars": 230,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "林晚",
+          "why": "pinned"
+        },
+        {
+          "key": "周叙",
+          "why": "pinned"
+        },
+        {
+          "key": "林晓",
+          "why": "newest"
+        },
+        {
+          "key": "男声",
+          "why": "newest"
+        }
+      ]
+    },
+    {
+      "name": "hooks",
+      "originalChars": 2107,
+      "usedChars": 693,
+      "truncated": true,
+      "picks": [
+        {
+          "key": "H86",
+          "why": "newest"
+        },
+        {
+          "key": "H85",
+          "why": "newest"
+        },
+        {
+          "key": "H84",
+          "why": "newest"
+        },
+        {
+          "key": "H82",
+          "why": "newest"
+        },
+        {
+          "key": "H81",
+          "why": "newest"
+        },
+        {
+          "key": "H80",
+          "why": "relevant",
+          "score": 17.48,
+          "terms": [
+            "属刮",
+            "刮擦",
+            "擦声",
+            "金属"
+          ]
+        },
+        {
+          "key": "H79",
+          "why": "relevant",
+          "score": 25.34,
+          "terms": [
+            "光环",
+            "清晰",
+            "微弱",
+            "射出"
+          ]
+        },
+        {
+          "key": "H77",
+          "why": "relevant",
+          "score": 17.07,
+          "terms": [
+            "作为",
+            "身上",
+            "球体",
+            "钥匙"
+          ]
+        },
+        {
+          "key": "H70",
+          "why": "relevant",
+          "score": 16.14,
+          "terms": [
+            "摩擦",
+            "属碎",
+            "碎屑",
+            "呼吸"
+          ]
+        },
+        {
+          "key": "H61",
+          "why": "relevant",
+          "score": 13.55,
+          "terms": [
+            "规律",
+            "属刮",
+            "刮擦",
+            "擦声"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "H60",
+          "why": "relevant",
+          "score": 13.04,
+          "terms": [
+            "沉睡",
+            "内部",
+            "仿佛",
+            "类似"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "H56",
+          "why": "relevant",
+          "score": 12.02,
+          "terms": [
+            "底下",
+            "露出",
+            "皮肤"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "H47",
+          "why": "relevant",
+          "score": 12.62,
+          "terms": [
+            "呈现",
+            "门缝",
+            "缓缓",
+            "现出"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "H41",
+          "why": "relevant",
+          "score": 15.36,
+          "terms": [
+            "取而",
+            "而代",
+            "代之",
+            "右眼"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "H19",
+          "why": "relevant",
+          "score": 11.51,
+          "terms": [
+            "缝隙",
+            "隙中",
+            "出来",
+            "深处"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "H17",
+          "why": "relevant",
+          "score": 13.91,
+          "terms": [
+            "规律",
+            "排列",
+            "隐藏",
+            "类似"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "H15",
+          "why": "relevant",
+          "score": 14.31,
+          "terms": [
+            "几乎",
+            "乎要",
+            "晚心",
+            "震动"
+          ],
+          "recovered": true
+        }
+      ]
+    },
+    {
+      "name": "scene",
+      "originalChars": 945,
+      "usedChars": 945,
+      "truncated": false
+    }
+  ],
+  "check": [
+    {
+      "name": "rules",
+      "originalChars": 70,
+      "usedChars": 70,
+      "truncated": false
+    },
+    {
+      "name": "genre",
+      "originalChars": 62,
+      "usedChars": 62,
+      "truncated": false
+    },
+    {
+      "name": "intent",
+      "originalChars": 0,
+      "usedChars": 0,
+      "truncated": false
+    },
+    {
+      "name": "opening",
+      "originalChars": 399,
+      "usedChars": 399,
+      "truncated": false
+    },
+    {
+      "name": "characters",
+      "originalChars": 230,
+      "usedChars": 230,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "林晚",
+          "why": "pinned"
+        },
+        {
+          "key": "周叙",
+          "why": "pinned"
+        },
+        {
+          "key": "林晓",
+          "why": "newest"
+        },
+        {
+          "key": "男声",
+          "why": "newest"
+        }
+      ]
+    },
+    {
+      "name": "facts",
+      "originalChars": 2866,
+      "usedChars": 588,
+      "truncated": true,
+      "picks": [
+        {
+          "key": "F114",
+          "why": "newest"
+        },
+        {
+          "key": "F113",
+          "why": "newest"
+        },
+        {
+          "key": "F112",
+          "why": "newest"
+        },
+        {
+          "key": "F111",
+          "why": "newest"
+        },
+        {
+          "key": "F110",
+          "why": "newest"
+        },
+        {
+          "key": "F109",
+          "why": "newest"
+        },
+        {
+          "key": "F108",
+          "why": "newest"
+        },
+        {
+          "key": "F107",
+          "why": "newest"
+        },
+        {
+          "key": "F104",
+          "why": "relevant",
+          "score": 31.11,
+          "terms": [
+            "射出",
+            "光环",
+            "微弱",
+            "冷白"
+          ]
+        },
+        {
+          "key": "F102",
+          "why": "relevant",
+          "score": 25.46,
+          "terms": [
+            "稳稳",
+            "稳地",
+            "来源",
+            "传来"
+          ]
+        },
+        {
+          "key": "F101",
+          "why": "relevant",
+          "score": 35.44,
+          "terms": [
+            "生物",
+            "产生",
+            "内部",
+            "体内"
+          ]
+        },
+        {
+          "key": "F100",
+          "why": "relevant",
+          "score": 43.27,
+          "terms": [
+            "叙腹",
+            "腹部",
+            "属碎",
+            "碎屑"
+          ]
+        },
+        {
+          "key": "F91",
+          "why": "relevant",
+          "score": 51.82,
+          "terms": [
+            "叙腹",
+            "腹部",
+            "产生",
+            "属碎"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "F84",
+          "why": "relevant",
+          "score": 41.85,
+          "terms": [
+            "低频",
+            "震动",
+            "频震",
+            "搏动"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "F68",
+          "why": "relevant",
+          "score": 39.38,
+          "terms": [
+            "巨大",
+            "产生",
+            "频率",
+            "震动"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "F65",
+          "why": "relevant",
+          "score": 27.09,
+          "terms": [
+            "金属",
+            "叙身",
+            "身上",
+            "周叙"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "F62",
+          "why": "relevant",
+          "score": 33.77,
+          "terms": [
+            "瞬间",
+            "金属",
+            "嵌入",
+            "引发"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "F61",
+          "why": "relevant",
+          "score": 27.93,
+          "terms": [
+            "令人",
+            "缝隙",
+            "紧贴",
+            "人作"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "F35",
+          "why": "relevant",
+          "score": 33.5,
+          "terms": [
+            "齿轮",
+            "咬合",
+            "内部",
+            "钥匙"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "F30",
+          "why": "relevant",
+          "score": 28.44,
+          "terms": [
+            "咬合",
+            "钥匙",
+            "松动",
+            "侧面"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "F18",
+          "why": "relevant",
+          "score": 25.16,
+          "terms": [
+            "旋转",
+            "钥匙",
+            "屏住",
+            "住呼"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "F16",
+          "why": "relevant",
+          "score": 36.32,
+          "terms": [
+            "机械",
+            "精密",
+            "齿轮",
+            "内部"
+          ],
+          "recovered": true
+        }
+      ]
+    },
+    {
+      "name": "summaries",
+      "originalChars": 2998,
+      "usedChars": 1486,
+      "truncated": true,
+      "picks": [
+        {
+          "key": "S5",
+          "why": "relevant",
+          "score": 27.93,
+          "terms": [
+            "结构",
+            "内部",
+            "旋转",
+            "钥匙"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "S6",
+          "why": "relevant",
+          "score": 23.38,
+          "terms": [
+            "随机",
+            "震动",
+            "机器",
+            "心跳"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "S10",
+          "why": "relevant",
+          "score": 26.62,
+          "terms": [
+            "机械",
+            "部机",
+            "内部",
+            "干涸"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "S15",
+          "why": "relevant",
+          "score": 26.09,
+          "terms": [
+            "金属",
+            "内部",
+            "屑嵌",
+            "嵌入"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "S18",
+          "why": "relevant",
+          "score": 36.44,
+          "terms": [
+            "取而",
+            "而代",
+            "代之",
+            "门缝"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "S20",
+          "why": "relevant",
+          "score": 25.2,
+          "terms": [
+            "共振",
+            "蔓延",
+            "收缩",
+            "意识"
+          ]
+        },
+        {
+          "key": "S24",
+          "why": "newest"
+        },
+        {
+          "key": "S25",
+          "why": "newest"
+        },
+        {
+          "key": "S26",
+          "why": "newest"
+        },
+        {
+          "key": "S27",
+          "why": "newest"
+        },
+        {
+          "key": "S28",
+          "why": "newest"
+        },
+        {
+          "key": "S29",
+          "why": "newest"
+        },
+        {
+          "key": "S30",
+          "why": "newest"
+        },
+        {
+          "key": "S31",
+          "why": "newest"
+        },
+        {
+          "key": "S32",
+          "why": "newest"
+        },
+        {
+          "key": "S33",
+          "why": "newest"
+        },
+        {
+          "key": "S34",
+          "why": "newest"
+        }
+      ]
+    },
+    {
+      "name": "passages",
+      "originalChars": 28870,
+      "usedChars": 787,
+      "truncated": true,
+      "picks": [
+        {
+          "key": "P4-5",
+          "why": "relevant",
+          "score": 60.26,
+          "terms": [
+            "钥匙",
+            "咬合",
+            "齿轮",
+            "完美"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "P6-1",
+          "why": "relevant",
+          "score": 58.35,
+          "terms": [
+            "人牙",
+            "咬合",
+            "齿轮",
+            "结构"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "P19-6",
+          "why": "relevant",
+          "score": 39.48,
+          "terms": [
+            "取而",
+            "而代",
+            "代之",
+            "晚心"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "P27-7",
+          "why": "relevant",
+          "score": 65.76,
+          "terms": [
+            "叙腹",
+            "属碎",
+            "碎屑",
+            "腹部"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "P29-5",
+          "why": "relevant",
+          "score": 73.56,
+          "terms": [
+            "巨大",
+            "低频",
+            "咬合",
+            "齿轮"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "P31-1",
+          "why": "relevant",
+          "score": 65.79,
+          "terms": [
+            "结构",
+            "光环",
+            "到周",
+            "折射"
+          ],
+          "recovered": true
+        }
+      ]
+    },
+    {
+      "name": "scene",
+      "originalChars": 945,
+      "usedChars": 945,
+      "truncated": false
+    }
+  ]
+}

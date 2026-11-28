@@ -1,0 +1,14 @@
+{
+  "title": "eval",
+  "model": "qwen3.8-novel",
+  "baseUrl": "http://127.0.0.1:11434/v1",
+  "disableThinking": true,
+  "sceneChars": 800,
+  "recentChars": 2400,
+  "importChunk": 3000,
+  "maxRetries": 2,
+  "selfRepeatMax": 0.05,
+  "overlapPrevMax": 0.06,
+  "consistencyCheck": true,
+  "retrieval": true
+}

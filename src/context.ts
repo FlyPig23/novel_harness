@@ -6,33 +6,43 @@ import { readFile, access } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Book, State } from './book.js';
+import { pick, type Index, type Pick, type PickOptions } from './retrieve.js';
 import { clip, tailParagraphs } from './text.js';
 
-/** 各段落的字数上限。合计约 8 千字，加上模板约 5 千多 token，远低于 32K。 */
+/** 各段落的字数上限。单次调用最多一万两千字左右（约 7.5K token），远低于 32K。 */
 export const LIMITS = {
   intent: 600,
+  /** 题材约定：这本书是什么题材、不能出现什么 */
+  genre: 200,
   /** 书的开头片段：题材、基调和文风的固定参考 */
   opening: 600,
   focus: 400,
   characters: 1200,
+  /** 人物关系：出场人物之间的、和出场人物有关的放在前面 */
+  relations: 500,
   hooks: 700,
   facts: 600,
   summaries: 1500,
   recent: 2400,
-  /** 规划的各项（目标、情节点、出场人物、结尾、需要避免的）合计 */
-  plan: 1200,
+  /** 检索出来的旧场次原文段落：最近的原文以外，和这一场有关的几段 */
+  passages: 800,
+  /** 规划的各项（目标 120、情节点 5×150、出场人物 160、结尾 150、需要避免的 6×60）合计，加上编号和换行 */
+  plan: 1600,
   scene: 6000,
-  /** 用户给的本次方向、重写时附带的问题说明 */
-  direction: 200,
-  retryNote: 400,
+  /** 作者给的本次方向：只进规划。超出时会告诉作者 */
+  direction: 500,
+  /** 没过检查、自动重写时附带的上一版问题。称呼问题后面要写各人该怎么叫，多给 100 字，免得后面的矛盾列表被截掉 */
+  retryNote: 500,
   /** 一致性检查里的固定规则 */
   rules: 200,
   /** 对话里向书提的问题 */
   question: 200,
+  /** 题材检查时一批悬念和事实合计。一批大约 30 条；一次放 50 条左右时，模型只挑出一半明显超出约定的悬念 */
+  threads: 1200,
 } as const;
 
 /** 一致性检查的固定规则。也是裁判可以引用的“资料”之一，所以放在代码里，核对引用时一起算。 */
-export const CHECK_RULES = '- 题材和基调以【开头片段】为准：前文没有铺垫过的题材元素都算矛盾，比如写实故事里突然出现的超自然现象。';
+export const CHECK_RULES = '- 题材以【题材约定】为准：超出它允许范围的描写都算矛盾，前文已经出现过类似描写的也算（那是前文跑偏了），比如写实故事里违背物理常识的现象。';
 
 const PLAN_VARS = ['goal', 'beats', 'planCharacters', 'ending', 'mustAvoid'];
 
@@ -48,16 +58,46 @@ export function promptCap(template: string): number {
   return n;
 }
 
-export interface SectionTrace { name: string; originalChars: number; usedChars: number; truncated: boolean }
+export interface SectionTrace {
+  name: string;
+  originalChars: number;
+  usedChars: number;
+  truncated: boolean;
+  /** 检索段：每条为什么被选中 */
+  picks?: Pick[];
+}
 
 export class Sections {
   readonly vars: Record<string, string> = {};
   readonly trace: SectionTrace[] = [];
 
-  add(name: string, original: string, used: string): this {
+  /** original 可以直接给字数：检索段的“全部内容”可能是整本书，没必要拼成一个字符串。 */
+  add(name: string, original: string | number, used: string): this {
+    const originalChars = typeof original === 'number' ? original : original.length;
     this.vars[name] = used.trim() || '（暂无）';
-    this.trace.push({ name, originalChars: original.length, usedChars: used.length, truncated: used.length < original.length });
+    // 截断时 clip 会补上“……”，字数可能反而多一两个：给的是原文就直接比内容
+    const truncated = typeof original === 'number' ? used.length < original : used.trim() !== original.trim();
+    this.trace.push({ name, originalChars, usedChars: used.length, truncated });
     return this;
+  }
+
+  /** 检索段：由 pick 在上限内挑选，并记下每条被选中的原因。 */
+  picked(name: string, index: Index, o: PickOptions): this {
+    const r = pick(index, o);
+    const all = index.items.reduce((n, c) => n + c.line.length + 1, 0) - (index.items.length ? 1 : 0);
+    this.add(name, all, r.lines.join('\n'));
+    this.trace.at(-1)!.picks = r.picks;
+    return this;
+  }
+
+  /** 检索找回来的条数（只按新旧挑的话放不进来的），按段落分别统计。 */
+  recovered(): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const t of this.trace) {
+      const n = t.picks?.filter((p) => p.recovered).length ?? 0;
+      if (n) out[t.name] = n;
+    }
+    return out;
   }
 
   /** 普通文本段：超出上限就截断。 */
@@ -77,35 +117,6 @@ export class Sections {
     }
     return this.add(name, all, used.join('\n'));
   }
-}
-
-export function characterLines(state: State, prefer: string[] = []): string[] {
-  const rank = (name: string) => (prefer.includes(name) ? 0 : 1);
-  return [...state.characters]
-    .sort((a, b) => rank(a.name) - rank(b.name) || b.lastScene - a.lastScene)
-    .map((c) => `- ${c.name}：${[c.traits, c.status && `现状：${c.status}`].filter(Boolean).join('；')}`);
-}
-
-export function hookLines(state: State, prefer: string[] = []): string[] {
-  return state.hooks
-    .filter((h) => h.status === 'open')
-    .sort((a, b) => Number(prefer.includes(b.id)) - Number(prefer.includes(a.id)) || b.opened - a.opened)
-    .map((h) => `- ${h.id}（第 ${h.opened} 场埋下）：${h.text}`);
-}
-
-export const factLines = (state: State): string[] => [...state.facts].reverse().map((f) => `- ${f.text}`);
-
-/** 最近的摘要放在最后，模型读起来是按时间顺序的；装不下时先丢最早的。 */
-export function summaryText(state: State, max: number): { original: string; used: string } {
-  const lines = state.scenes.map((s) => `第 ${s.index} 场：${s.summary}`);
-  const used: string[] = [];
-  let n = 0;
-  for (let i = lines.length - 1; i >= 0; i--) {
-    if (n + lines[i]!.length + 1 > max) break;
-    used.unshift(lines[i]!);
-    n += lines[i]!.length + 1;
-  }
-  return { original: lines.join('\n'), used: used.join('\n') };
 }
 
 export const recentSection = (recent: string) => ({ original: recent, used: tailParagraphs(recent, LIMITS.recent) });

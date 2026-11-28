@@ -1,0 +1,1665 @@
+{
+  "plan": [
+    {
+      "name": "intent",
+      "originalChars": 92,
+      "usedChars": 92,
+      "truncated": false
+    },
+    {
+      "name": "genre",
+      "originalChars": 63,
+      "usedChars": 63,
+      "truncated": false
+    },
+    {
+      "name": "focus",
+      "originalChars": 0,
+      "usedChars": 0,
+      "truncated": false
+    },
+    {
+      "name": "characters",
+      "originalChars": 717,
+      "usedChars": 717,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "沈知秋",
+          "why": "pinned"
+        },
+        {
+          "key": "林青",
+          "why": "pinned"
+        },
+        {
+          "key": "沈立山",
+          "why": "pinned"
+        },
+        {
+          "key": "沈立言",
+          "why": "pinned"
+        },
+        {
+          "key": "沈立梅",
+          "why": "pinned"
+        },
+        {
+          "key": "许平",
+          "why": "pinned"
+        },
+        {
+          "key": "老周",
+          "why": "pinned"
+        },
+        {
+          "key": "陆衡",
+          "why": "newest"
+        },
+        {
+          "key": "周岚",
+          "why": "newest"
+        },
+        {
+          "key": "韩舟",
+          "why": "newest"
+        },
+        {
+          "key": "沈若溪",
+          "why": "newest"
+        },
+        {
+          "key": "若溪",
+          "why": "newest"
+        }
+      ]
+    },
+    {
+      "name": "relations",
+      "originalChars": 103,
+      "usedChars": 103,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "R8",
+          "why": "pinned"
+        },
+        {
+          "key": "R6",
+          "why": "pinned"
+        },
+        {
+          "key": "R1",
+          "why": "pinned"
+        },
+        {
+          "key": "R7",
+          "why": "pinned"
+        },
+        {
+          "key": "R4",
+          "why": "pinned"
+        },
+        {
+          "key": "R3",
+          "why": "pinned"
+        },
+        {
+          "key": "R2",
+          "why": "pinned"
+        },
+        {
+          "key": "R5",
+          "why": "fill"
+        }
+      ]
+    },
+    {
+      "name": "hooks",
+      "originalChars": 642,
+      "usedChars": 642,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "H24",
+          "why": "newest"
+        },
+        {
+          "key": "H23",
+          "why": "newest"
+        },
+        {
+          "key": "H22",
+          "why": "newest"
+        },
+        {
+          "key": "H21",
+          "why": "newest"
+        },
+        {
+          "key": "H20",
+          "why": "newest"
+        },
+        {
+          "key": "H19",
+          "why": "newest"
+        },
+        {
+          "key": "H18",
+          "why": "relevant",
+          "score": 10.76,
+          "terms": [
+            "铜扣",
+            "特定",
+            "角度",
+            "黄铜"
+          ]
+        },
+        {
+          "key": "H17",
+          "why": "fill"
+        },
+        {
+          "key": "H16",
+          "why": "fill"
+        },
+        {
+          "key": "H14",
+          "why": "fill"
+        },
+        {
+          "key": "H12",
+          "why": "fill"
+        },
+        {
+          "key": "H11",
+          "why": "fill"
+        },
+        {
+          "key": "H8",
+          "why": "fill"
+        },
+        {
+          "key": "H6",
+          "why": "fill"
+        },
+        {
+          "key": "H4",
+          "why": "oldest"
+        },
+        {
+          "key": "H2",
+          "why": "oldest"
+        },
+        {
+          "key": "H1",
+          "why": "oldest"
+        }
+      ]
+    },
+    {
+      "name": "facts",
+      "originalChars": 987,
+      "usedChars": 588,
+      "truncated": true,
+      "picks": [
+        {
+          "key": "F41",
+          "why": "newest"
+        },
+        {
+          "key": "F40",
+          "why": "newest"
+        },
+        {
+          "key": "F39",
+          "why": "newest"
+        },
+        {
+          "key": "F38",
+          "why": "newest"
+        },
+        {
+          "key": "F37",
+          "why": "newest"
+        },
+        {
+          "key": "F36",
+          "why": "newest"
+        },
+        {
+          "key": "F35",
+          "why": "newest"
+        },
+        {
+          "key": "F34",
+          "why": "newest"
+        },
+        {
+          "key": "F33",
+          "why": "relevant",
+          "score": 23.28,
+          "terms": [
+            "微微",
+            "微发",
+            "手中",
+            "铜扣"
+          ]
+        },
+        {
+          "key": "F32",
+          "why": "fill"
+        },
+        {
+          "key": "F31",
+          "why": "fill"
+        },
+        {
+          "key": "F30",
+          "why": "fill"
+        },
+        {
+          "key": "F29",
+          "why": "fill"
+        },
+        {
+          "key": "F28",
+          "why": "fill"
+        },
+        {
+          "key": "F27",
+          "why": "fill"
+        },
+        {
+          "key": "F26",
+          "why": "fill"
+        },
+        {
+          "key": "F25",
+          "why": "fill"
+        },
+        {
+          "key": "F24",
+          "why": "fill"
+        },
+        {
+          "key": "F18",
+          "why": "relevant",
+          "score": 19.57,
+          "terms": [
+            "茶庄",
+            "钥匙",
+            "黄铜",
+            "沈知"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "F11",
+          "why": "relevant",
+          "score": 17.85,
+          "terms": [
+            "许平",
+            "年前",
+            "爷爷"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "F8",
+          "why": "relevant",
+          "score": 16.45,
+          "terms": [
+            "茶庄",
+            "沈知",
+            "知秋"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "F5",
+          "why": "relevant",
+          "score": 16.52,
+          "terms": [
+            "茶庄",
+            "爷爷",
+            "沈知",
+            "知秋"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "F1",
+          "why": "relevant",
+          "score": 28.24,
+          "terms": [
+            "十二",
+            "二年",
+            "车祸",
+            "年前"
+          ],
+          "recovered": true
+        }
+      ]
+    },
+    {
+      "name": "summaries",
+      "originalChars": 947,
+      "usedChars": 947,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "S1",
+          "why": "newest"
+        },
+        {
+          "key": "S2",
+          "why": "newest"
+        },
+        {
+          "key": "S3",
+          "why": "newest"
+        },
+        {
+          "key": "S4",
+          "why": "newest"
+        },
+        {
+          "key": "S5",
+          "why": "newest"
+        },
+        {
+          "key": "S6",
+          "why": "newest"
+        },
+        {
+          "key": "S7",
+          "why": "newest"
+        },
+        {
+          "key": "S8",
+          "why": "newest"
+        },
+        {
+          "key": "S9",
+          "why": "newest"
+        },
+        {
+          "key": "S10",
+          "why": "newest"
+        },
+        {
+          "key": "S11",
+          "why": "newest"
+        }
+      ]
+    },
+    {
+      "name": "recent",
+      "originalChars": 4800,
+      "usedChars": 2383,
+      "truncated": true
+    },
+    {
+      "name": "opening",
+      "originalChars": 830,
+      "usedChars": 602,
+      "truncated": true
+    }
+  ],
+  "write": [
+    {
+      "name": "intent",
+      "originalChars": 92,
+      "usedChars": 92,
+      "truncated": false
+    },
+    {
+      "name": "genre",
+      "originalChars": 63,
+      "usedChars": 63,
+      "truncated": false
+    },
+    {
+      "name": "focus",
+      "originalChars": 0,
+      "usedChars": 0,
+      "truncated": false
+    },
+    {
+      "name": "characters",
+      "originalChars": 717,
+      "usedChars": 717,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "沈知秋",
+          "why": "pinned"
+        },
+        {
+          "key": "许平",
+          "why": "pinned"
+        },
+        {
+          "key": "林青",
+          "why": "pinned"
+        },
+        {
+          "key": "老周",
+          "why": "newest"
+        },
+        {
+          "key": "沈立山",
+          "why": "newest"
+        },
+        {
+          "key": "陆衡",
+          "why": "newest"
+        },
+        {
+          "key": "周岚",
+          "why": "newest"
+        },
+        {
+          "key": "韩舟",
+          "why": "newest"
+        },
+        {
+          "key": "沈立梅",
+          "why": "newest"
+        },
+        {
+          "key": "沈立言",
+          "why": "newest"
+        },
+        {
+          "key": "沈若溪",
+          "why": "newest"
+        },
+        {
+          "key": "若溪",
+          "why": "fill"
+        }
+      ]
+    },
+    {
+      "name": "relations",
+      "originalChars": 103,
+      "usedChars": 103,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "R8",
+          "why": "pinned"
+        },
+        {
+          "key": "R6",
+          "why": "pinned"
+        },
+        {
+          "key": "R4",
+          "why": "pinned"
+        },
+        {
+          "key": "R3",
+          "why": "pinned"
+        },
+        {
+          "key": "R2",
+          "why": "pinned"
+        },
+        {
+          "key": "R1",
+          "why": "pinned"
+        },
+        {
+          "key": "R7",
+          "why": "fill"
+        },
+        {
+          "key": "R5",
+          "why": "fill"
+        }
+      ]
+    },
+    {
+      "name": "hooks",
+      "originalChars": 642,
+      "usedChars": 642,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "H6",
+          "why": "pinned"
+        },
+        {
+          "key": "H24",
+          "why": "pinned"
+        },
+        {
+          "key": "H23",
+          "why": "newest"
+        },
+        {
+          "key": "H22",
+          "why": "newest"
+        },
+        {
+          "key": "H21",
+          "why": "newest"
+        },
+        {
+          "key": "H20",
+          "why": "newest"
+        },
+        {
+          "key": "H19",
+          "why": "newest"
+        },
+        {
+          "key": "H18",
+          "why": "newest"
+        },
+        {
+          "key": "H17",
+          "why": "relevant",
+          "score": 25.59,
+          "terms": [
+            "暗示",
+            "台上",
+            "刮痕",
+            "体指"
+          ]
+        },
+        {
+          "key": "H16",
+          "why": "fill"
+        },
+        {
+          "key": "H14",
+          "why": "fill"
+        },
+        {
+          "key": "H12",
+          "why": "fill"
+        },
+        {
+          "key": "H11",
+          "why": "relevant",
+          "score": 25.86,
+          "terms": [
+            "等待",
+            "陈年",
+            "二叔",
+            "以及"
+          ]
+        },
+        {
+          "key": "H8",
+          "why": "fill"
+        },
+        {
+          "key": "H4",
+          "why": "fill"
+        },
+        {
+          "key": "H2",
+          "why": "fill"
+        },
+        {
+          "key": "H1",
+          "why": "relevant",
+          "score": 46.69,
+          "terms": [
+            "沈知",
+            "知秋",
+            "原因",
+            "年前"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "facts",
+      "originalChars": 987,
+      "usedChars": 598,
+      "truncated": true,
+      "picks": [
+        {
+          "key": "F41",
+          "why": "newest"
+        },
+        {
+          "key": "F40",
+          "why": "newest"
+        },
+        {
+          "key": "F39",
+          "why": "newest"
+        },
+        {
+          "key": "F38",
+          "why": "newest"
+        },
+        {
+          "key": "F37",
+          "why": "newest"
+        },
+        {
+          "key": "F36",
+          "why": "newest"
+        },
+        {
+          "key": "F35",
+          "why": "newest"
+        },
+        {
+          "key": "F34",
+          "why": "newest"
+        },
+        {
+          "key": "F33",
+          "why": "relevant",
+          "score": 41.47,
+          "terms": [
+            "沈知",
+            "知秋",
+            "头看",
+            "微微"
+          ]
+        },
+        {
+          "key": "F32",
+          "why": "fill"
+        },
+        {
+          "key": "F31",
+          "why": "fill"
+        },
+        {
+          "key": "F30",
+          "why": "fill"
+        },
+        {
+          "key": "F29",
+          "why": "relevant",
+          "score": 21.94,
+          "terms": [
+            "刮痕",
+            "石台",
+            "上面"
+          ]
+        },
+        {
+          "key": "F26",
+          "why": "relevant",
+          "score": 50.77,
+          "terms": [
+            "特定",
+            "东西",
+            "老周",
+            "沈知"
+          ]
+        },
+        {
+          "key": "F23",
+          "why": "relevant",
+          "score": 38.99,
+          "terms": [
+            "井旁",
+            "枯井",
+            "二叔",
+            "后院"
+          ]
+        },
+        {
+          "key": "F18",
+          "why": "relevant",
+          "score": 42.86,
+          "terms": [
+            "茶庄",
+            "沈知",
+            "知秋",
+            "老师"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "F17",
+          "why": "relevant",
+          "score": 24.34,
+          "terms": [
+            "拆信",
+            "二叔"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "F12",
+          "why": "relevant",
+          "score": 26.77,
+          "terms": [
+            "沈知",
+            "知秋",
+            "深处"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "F11",
+          "why": "relevant",
+          "score": 46.15,
+          "terms": [
+            "许平",
+            "遗嘱",
+            "爷爷",
+            "年前"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "F8",
+          "why": "relevant",
+          "score": 37.7,
+          "terms": [
+            "茶庄",
+            "沈知",
+            "知秋"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "F6",
+          "why": "relevant",
+          "score": 29.82,
+          "terms": [
+            "许平",
+            "遗嘱"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "F5",
+          "why": "relevant",
+          "score": 46.82,
+          "terms": [
+            "茶庄",
+            "沈知",
+            "知秋",
+            "月曾"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "F3",
+          "why": "relevant",
+          "score": 25.77,
+          "terms": [
+            "沈知",
+            "知秋"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "F1",
+          "why": "relevant",
+          "score": 34.22,
+          "terms": [
+            "父亲",
+            "十二",
+            "二年",
+            "车祸"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "F0",
+          "why": "relevant",
+          "score": 24.13,
+          "terms": [
+            "沈知",
+            "知秋"
+          ],
+          "recovered": true
+        }
+      ]
+    },
+    {
+      "name": "summaries",
+      "originalChars": 947,
+      "usedChars": 947,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "S1",
+          "why": "newest"
+        },
+        {
+          "key": "S2",
+          "why": "newest"
+        },
+        {
+          "key": "S3",
+          "why": "newest"
+        },
+        {
+          "key": "S4",
+          "why": "newest"
+        },
+        {
+          "key": "S5",
+          "why": "newest"
+        },
+        {
+          "key": "S6",
+          "why": "newest"
+        },
+        {
+          "key": "S7",
+          "why": "newest"
+        },
+        {
+          "key": "S8",
+          "why": "newest"
+        },
+        {
+          "key": "S9",
+          "why": "newest"
+        },
+        {
+          "key": "S10",
+          "why": "newest"
+        },
+        {
+          "key": "S11",
+          "why": "newest"
+        }
+      ]
+    },
+    {
+      "name": "passages",
+      "originalChars": 10578,
+      "usedChars": 760,
+      "truncated": true,
+      "picks": [
+        {
+          "key": "P3-3",
+          "why": "relevant",
+          "score": 76.81,
+          "terms": [
+            "许平",
+            "学生",
+            "茶庄",
+            "遗嘱"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "P5-5",
+          "why": "relevant",
+          "score": 71.21,
+          "terms": [
+            "提前",
+            "拆信",
+            "如果",
+            "时候"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "P7-4",
+          "why": "relevant",
+          "score": 105.68,
+          "terms": [
+            "提前",
+            "拆信",
+            "特定",
+            "井旁"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "P7-5",
+          "why": "relevant",
+          "score": 72.65,
+          "terms": [
+            "记号",
+            "如果",
+            "爷生",
+            "生前"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "P8-9",
+          "why": "relevant",
+          "score": 81.76,
+          "terms": [
+            "特定",
+            "井旁",
+            "枯井",
+            "以及"
+          ],
+          "recovered": true
+        }
+      ]
+    },
+    {
+      "name": "recent",
+      "originalChars": 4800,
+      "usedChars": 2383,
+      "truncated": true
+    },
+    {
+      "name": "opening",
+      "originalChars": 830,
+      "usedChars": 602,
+      "truncated": true
+    }
+  ],
+  "extract": [
+    {
+      "name": "characters",
+      "originalChars": 717,
+      "usedChars": 717,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "沈知秋",
+          "why": "pinned"
+        },
+        {
+          "key": "林青",
+          "why": "pinned"
+        },
+        {
+          "key": "沈立言",
+          "why": "pinned"
+        },
+        {
+          "key": "许平",
+          "why": "pinned"
+        },
+        {
+          "key": "老周",
+          "why": "pinned"
+        },
+        {
+          "key": "沈立山",
+          "why": "newest"
+        },
+        {
+          "key": "陆衡",
+          "why": "newest"
+        },
+        {
+          "key": "周岚",
+          "why": "newest"
+        },
+        {
+          "key": "韩舟",
+          "why": "newest"
+        },
+        {
+          "key": "沈立梅",
+          "why": "newest"
+        },
+        {
+          "key": "沈若溪",
+          "why": "newest"
+        },
+        {
+          "key": "若溪",
+          "why": "newest"
+        }
+      ]
+    },
+    {
+      "name": "relations",
+      "originalChars": 103,
+      "usedChars": 103,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "R8",
+          "why": "pinned"
+        },
+        {
+          "key": "R6",
+          "why": "pinned"
+        },
+        {
+          "key": "R4",
+          "why": "pinned"
+        },
+        {
+          "key": "R3",
+          "why": "pinned"
+        },
+        {
+          "key": "R2",
+          "why": "pinned"
+        },
+        {
+          "key": "R1",
+          "why": "pinned"
+        },
+        {
+          "key": "R7",
+          "why": "fill"
+        },
+        {
+          "key": "R5",
+          "why": "fill"
+        }
+      ]
+    },
+    {
+      "name": "hooks",
+      "originalChars": 642,
+      "usedChars": 642,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "H24",
+          "why": "newest"
+        },
+        {
+          "key": "H23",
+          "why": "newest"
+        },
+        {
+          "key": "H22",
+          "why": "newest"
+        },
+        {
+          "key": "H21",
+          "why": "newest"
+        },
+        {
+          "key": "H20",
+          "why": "newest"
+        },
+        {
+          "key": "H19",
+          "why": "newest"
+        },
+        {
+          "key": "H18",
+          "why": "relevant",
+          "score": 5.5,
+          "terms": [
+            "特定",
+            "痕迹",
+            "石台"
+          ]
+        },
+        {
+          "key": "H17",
+          "why": "relevant",
+          "score": 7.19,
+          "terms": [
+            "刮痕",
+            "台上",
+            "石台",
+            "什么"
+          ]
+        },
+        {
+          "key": "H16",
+          "why": "relevant",
+          "score": 5.5,
+          "terms": [
+            "起来",
+            "老周",
+            "二叔"
+          ]
+        },
+        {
+          "key": "H14",
+          "why": "relevant",
+          "score": 4.22,
+          "terms": [
+            "父亲",
+            "老周",
+            "什么"
+          ]
+        },
+        {
+          "key": "H12",
+          "why": "fill"
+        },
+        {
+          "key": "H11",
+          "why": "relevant",
+          "score": 7.32,
+          "terms": [
+            "陈年",
+            "等待",
+            "二叔",
+            "什么"
+          ]
+        },
+        {
+          "key": "H8",
+          "why": "fill"
+        },
+        {
+          "key": "H6",
+          "why": "relevant",
+          "score": 7.48,
+          "terms": [
+            "如果",
+            "拆信",
+            "什么"
+          ]
+        },
+        {
+          "key": "H4",
+          "why": "relevant",
+          "score": 4.13,
+          "terms": [
+            "茶庄"
+          ]
+        },
+        {
+          "key": "H2",
+          "why": "relevant",
+          "score": 9.94,
+          "terms": [
+            "爷爷",
+            "去世",
+            "世前",
+            "二叔"
+          ]
+        },
+        {
+          "key": "H1",
+          "why": "relevant",
+          "score": 8.58,
+          "terms": [
+            "沈知",
+            "知秋",
+            "年前"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "scene",
+      "originalChars": 1498,
+      "usedChars": 1498,
+      "truncated": false
+    }
+  ],
+  "check": [
+    {
+      "name": "rules",
+      "originalChars": 70,
+      "usedChars": 70,
+      "truncated": false
+    },
+    {
+      "name": "genre",
+      "originalChars": 63,
+      "usedChars": 63,
+      "truncated": false
+    },
+    {
+      "name": "intent",
+      "originalChars": 92,
+      "usedChars": 92,
+      "truncated": false
+    },
+    {
+      "name": "opening",
+      "originalChars": 830,
+      "usedChars": 602,
+      "truncated": true
+    },
+    {
+      "name": "characters",
+      "originalChars": 717,
+      "usedChars": 717,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "沈知秋",
+          "why": "pinned"
+        },
+        {
+          "key": "许平",
+          "why": "pinned"
+        },
+        {
+          "key": "林青",
+          "why": "pinned"
+        },
+        {
+          "key": "沈立言",
+          "why": "pinned"
+        },
+        {
+          "key": "老周",
+          "why": "pinned"
+        },
+        {
+          "key": "沈立山",
+          "why": "newest"
+        },
+        {
+          "key": "陆衡",
+          "why": "newest"
+        },
+        {
+          "key": "周岚",
+          "why": "newest"
+        },
+        {
+          "key": "韩舟",
+          "why": "newest"
+        },
+        {
+          "key": "沈立梅",
+          "why": "newest"
+        },
+        {
+          "key": "沈若溪",
+          "why": "newest"
+        },
+        {
+          "key": "若溪",
+          "why": "newest"
+        }
+      ]
+    },
+    {
+      "name": "relations",
+      "originalChars": 103,
+      "usedChars": 103,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "R8",
+          "why": "pinned"
+        },
+        {
+          "key": "R6",
+          "why": "pinned"
+        },
+        {
+          "key": "R4",
+          "why": "pinned"
+        },
+        {
+          "key": "R3",
+          "why": "pinned"
+        },
+        {
+          "key": "R2",
+          "why": "pinned"
+        },
+        {
+          "key": "R1",
+          "why": "pinned"
+        },
+        {
+          "key": "R7",
+          "why": "fill"
+        },
+        {
+          "key": "R5",
+          "why": "fill"
+        }
+      ]
+    },
+    {
+      "name": "facts",
+      "originalChars": 987,
+      "usedChars": 596,
+      "truncated": true,
+      "picks": [
+        {
+          "key": "F41",
+          "why": "newest"
+        },
+        {
+          "key": "F40",
+          "why": "newest"
+        },
+        {
+          "key": "F39",
+          "why": "newest"
+        },
+        {
+          "key": "F38",
+          "why": "newest"
+        },
+        {
+          "key": "F37",
+          "why": "newest"
+        },
+        {
+          "key": "F36",
+          "why": "newest"
+        },
+        {
+          "key": "F35",
+          "why": "newest"
+        },
+        {
+          "key": "F34",
+          "why": "newest"
+        },
+        {
+          "key": "F33",
+          "why": "relevant",
+          "score": 23.39,
+          "terms": [
+            "手中",
+            "微微",
+            "微发",
+            "低头"
+          ]
+        },
+        {
+          "key": "F32",
+          "why": "fill"
+        },
+        {
+          "key": "F31",
+          "why": "fill"
+        },
+        {
+          "key": "F29",
+          "why": "relevant",
+          "score": 30.54,
+          "terms": [
+            "刮痕",
+            "石台",
+            "平行",
+            "台表"
+          ]
+        },
+        {
+          "key": "F26",
+          "why": "relevant",
+          "score": 28.26,
+          "terms": [
+            "特定",
+            "老周",
+            "东西",
+            "之前"
+          ]
+        },
+        {
+          "key": "F23",
+          "why": "relevant",
+          "score": 32.95,
+          "terms": [
+            "后院",
+            "井旁",
+            "枯井",
+            "二叔"
+          ]
+        },
+        {
+          "key": "F21",
+          "why": "relevant",
+          "score": 16.44,
+          "terms": [
+            "茶叶",
+            "世前",
+            "去世",
+            "镇上"
+          ]
+        },
+        {
+          "key": "F19",
+          "why": "relevant",
+          "score": 13.17,
+          "terms": [
+            "照片",
+            "公文",
+            "文包",
+            "已经"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "F18",
+          "why": "relevant",
+          "score": 17.35,
+          "terms": [
+            "老师",
+            "茶庄",
+            "沈知",
+            "知秋"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "F17",
+          "why": "relevant",
+          "score": 24.06,
+          "terms": [
+            "拆信",
+            "二叔",
+            "过去",
+            "时间"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "F14",
+          "why": "relevant",
+          "score": 24.72,
+          "terms": [
+            "茶样",
+            "龙井",
+            "箱子",
+            "仓里"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "F13",
+          "why": "relevant",
+          "score": 16.97,
+          "terms": [
+            "记录",
+            "时间",
+            "爷爷",
+            "茶叶"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "F11",
+          "why": "relevant",
+          "score": 20.91,
+          "terms": [
+            "许平",
+            "年前",
+            "遗嘱",
+            "爷爷"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "F8",
+          "why": "relevant",
+          "score": 17.28,
+          "terms": [
+            "茶庄",
+            "后山",
+            "沈知",
+            "知秋"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "F6",
+          "why": "relevant",
+          "score": 15.05,
+          "terms": [
+            "许平",
+            "过来",
+            "遗嘱"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "F5",
+          "why": "relevant",
+          "score": 29.63,
+          "terms": [
+            "茶庄",
+            "秋回",
+            "月曾",
+            "爷爷"
+          ],
+          "recovered": true
+        }
+      ]
+    },
+    {
+      "name": "summaries",
+      "originalChars": 947,
+      "usedChars": 947,
+      "truncated": false,
+      "picks": [
+        {
+          "key": "S1",
+          "why": "newest"
+        },
+        {
+          "key": "S2",
+          "why": "newest"
+        },
+        {
+          "key": "S3",
+          "why": "newest"
+        },
+        {
+          "key": "S4",
+          "why": "newest"
+        },
+        {
+          "key": "S5",
+          "why": "newest"
+        },
+        {
+          "key": "S6",
+          "why": "newest"
+        },
+        {
+          "key": "S7",
+          "why": "newest"
+        },
+        {
+          "key": "S8",
+          "why": "newest"
+        },
+        {
+          "key": "S9",
+          "why": "newest"
+        },
+        {
+          "key": "S10",
+          "why": "newest"
+        },
+        {
+          "key": "S11",
+          "why": "newest"
+        }
+      ]
+    },
+    {
+      "name": "passages",
+      "originalChars": 10578,
+      "usedChars": 785,
+      "truncated": true,
+      "picks": [
+        {
+          "key": "P3-1",
+          "why": "relevant",
+          "score": 45.28,
+          "terms": [
+            "许平",
+            "五十",
+            "十出",
+            "出头"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "P3-3",
+          "why": "relevant",
+          "score": 36.76,
+          "terms": [
+            "许平",
+            "堂屋",
+            "可能",
+            "茶庄"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "P3-6",
+          "why": "relevant",
+          "score": 22.4,
+          "terms": [
+            "老师",
+            "许平",
+            "茶庄",
+            "什么"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "P5-5",
+          "why": "relevant",
+          "score": 35.94,
+          "terms": [
+            "拆信",
+            "时候",
+            "提前",
+            "二叔"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "P7-4",
+          "why": "relevant",
+          "score": 58.52,
+          "terms": [
+            "特定",
+            "口枯",
+            "井旁",
+            "拆信"
+          ],
+          "recovered": true
+        },
+        {
+          "key": "P8-9",
+          "why": "relevant",
+          "score": 52.08,
+          "terms": [
+            "特定",
+            "石台",
+            "口枯",
+            "井旁"
+          ],
+          "recovered": true
+        }
+      ]
+    },
+    {
+      "name": "scene",
+      "originalChars": 1498,
+      "usedChars": 1498,
+      "truncated": false
+    }
+  ]
+}

@@ -1,0 +1,142 @@
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createModels, fauxAssistantMessage, fauxProvider } from '@earendil-works/pi-ai';
+import { describe, expect, it } from 'vitest';
+import { LIMITS } from '../src/context.js';
+import { Llm } from '../src/llm.js';
+import { writeNextScene } from '../src/pipeline.js';
+import { Index, Memory, buildQuery, chunkParagraphs, pick, recentStart, type Candidate } from '../src/retrieve.js';
+import { askBook } from '../src/session.js';
+import { NEEDLES, longBook } from './helpers/longbook.js';
+
+const clean = await readFile(new URL('./fixtures/clean.txt', import.meta.url), 'utf8');
+const json = (x: unknown) => JSON.stringify(x);
+
+function fake(responses: string[]): Llm {
+  const faux = fauxProvider();
+  const models = createModels();
+  models.setProvider(faux.provider);
+  faux.setResponses(responses.map((r) => fauxAssistantMessage(r)));
+  return new Llm(models, faux.getModel(), true);
+}
+
+const cand = (i: number, text: string): Candidate => ({ key: `F${i}`, line: `- ${text}`, text, order: i });
+
+describe('pick：在字数上限内挑选', () => {
+  const items = Array.from({ length: 40 }, (_, i) => cand(i, `第${i}条普通的事情发生在码头`));
+  items[2] = cand(2, '林晓左手腕上有一道月牙形的疤');
+  const index = new Index(items);
+
+  it('不给查询时，和以前一样：从新到旧放到满为止', () => {
+    const r = pick(index, { max: 100, newestShare: 0.3 });
+    const keys = r.picks.map((p) => p.key);
+    expect(keys[0]).toBe('F39');
+    expect(keys).not.toContain('F2');
+    expect(r.lines.join('\n').length).toBeLessThanOrEqual(100);
+  });
+
+  it('给了查询：最新的几条照样在，和查询有关的旧条目被找回来，并标明原因', () => {
+    const r = pick(index, { max: 100, newestShare: 0.3, query: buildQuery([{ text: '妹妹手腕上的疤', weight: 1 }]) });
+    const scar = r.picks.find((p) => p.key === 'F2');
+    expect(scar).toMatchObject({ why: 'relevant', recovered: true });
+    expect(scar!.terms).toContain('手腕');
+    expect(r.picks.map((p) => p.key)).toContain('F39');
+    expect(r.lines.join('\n').length).toBeLessThanOrEqual(100);
+  });
+
+  it('只沾上常见片段的不算有关', () => {
+    // 除了第 2 条，每条都有“码头”；只靠“码头”沾边的分数太低，不该被当成有关的放进来
+    const r = pick(index, { max: 400, query: buildQuery([{ text: '在码头想起妹妹手腕上的疤', weight: 1 }]), fill: false, minRelative: 0.35 });
+    expect(r.picks.map((p) => p.key)).toEqual(['F2']);
+  });
+
+  it('必须有的排最前，规划时可以另外放最早的几条', () => {
+    const r = pick(index, { max: 200, pinned: ['F10'], newestShare: 0.3, oldest: 2 });
+    expect(r.picks[0]).toMatchObject({ key: 'F10', why: 'pinned' });
+    expect(r.picks.filter((p) => p.why === 'oldest').map((p) => p.key).sort()).toEqual(['F0', 'F1']);
+  });
+});
+
+describe('原文切块', () => {
+  it('短段落拼在一起，块的长度在 100–200 字左右', () => {
+    const chunks = chunkParagraphs(clean);
+    expect(chunks.length).toBeGreaterThan(3);
+    for (const c of chunks.slice(0, -1)) expect(c.length).toBeGreaterThanOrEqual(100);
+    for (const c of chunks) expect(c.length).toBeLessThanOrEqual(260);
+  });
+});
+
+describe('长篇：前面埋下的细节，写到第 200 场还能找回来', () => {
+  const needle = NEEDLES[0]!;   // 第 3 场：林晓左手腕上有一道月牙形的疤
+
+  it('最近的原文已经有的场次，不再作为“相关原文”重复放进去', async () => {
+    const book = await longBook(await mkdtemp(join(tmpdir(), 'nh-long-')), 30);
+    const state = await book.state();
+    const from = recentStart(state, LIMITS.recent);
+    const mem = await Memory.load(book, state, { passages: true, passagesBefore: from });
+    expect(from).toBeGreaterThan(20);
+    expect(mem.passages.items.every((c) => Number(c.key.slice(1).split('-')[0]) < from)).toBe(true);
+  });
+
+  it('规划、写作和一致性检查的提示词里都有第 3 场埋下的事实和原文', async () => {
+    const book = await longBook(await mkdtemp(join(tmpdir(), 'nh-long-')), 200);
+    const plan = json({ goal: needle.lexical, beats: [needle.lexical, '她把照片收进抽屉'], characters: ['林晚'], newCharacter: '', advanceHooks: [], mustAvoid: [], ending: '她关了灯' });
+    const extract = json({ summary: '林晚翻看照片。', characters: [], newHooks: [], resolvedHooks: [], facts: [] });
+    const llm = fake([plan, clean, json({ checks: [] }), extract]);
+    const events: string[] = [];
+    const report = await writeNextScene(book, llm, {
+      direction: needle.lexical, sceneChars: 500, onEvent: (e) => { if (e.type === 'step') events.push(e.text); },
+    });
+    const prompt = (step: string) => llm.calls.find((c) => c.step === step)!.prompt;
+    expect(prompt('plan')).toContain(needle.fact);
+    expect(prompt('write-1')).toContain(needle.fact);
+    expect(prompt('write-1')).toContain(needle.passage);
+    expect(events.some((t) => t.startsWith('从前文找回：'))).toBe(true);
+
+    // 运行记录里写明是检索找回来的，以及命中了哪些片段
+    const trace = JSON.parse(await readFile(join(report.runDir, 'context.json'), 'utf8'));
+    const facts = trace.write.find((s: { name: string }) => s.name === 'facts');
+    const hit = facts.picks.find((p: { key: string }) => p.key === 'F7');   // 第 3 场的第 2 条事实
+    expect(hit).toMatchObject({ why: 'relevant', recovered: true });
+    // 单次输入仍然在上限以内（上限的算法见 context.ts 的 promptCap）
+    for (const c of llm.calls) expect(c.prompt.length).toBeLessThan(13000);
+  });
+
+  it('关掉检索：和以前一样只按新旧挑，第 3 场的事实和原文都进不来', async () => {
+    const book = await longBook(await mkdtemp(join(tmpdir(), 'nh-long-')), 200);
+    const cfg = JSON.parse(await readFile(book.configPath, 'utf8'));
+    await writeFile(book.configPath, JSON.stringify({ ...cfg, retrieval: false }), 'utf8');
+    const plan = json({ goal: needle.lexical, beats: [needle.lexical], characters: ['林晚'], newCharacter: '', advanceHooks: [], mustAvoid: [], ending: '她关了灯' });
+    const extract = json({ summary: '林晚翻看照片。', characters: [], newHooks: [], resolvedHooks: [], facts: [] });
+    const llm = fake([plan, clean, json({ checks: [] }), extract]);
+    const events: string[] = [];
+    await writeNextScene(book, llm, { direction: needle.lexical, sceneChars: 500, onEvent: (e) => { if (e.type === 'step') events.push(e.text); } });
+    for (const c of llm.calls) {
+      expect(c.prompt).not.toContain(needle.fact);
+      expect(c.prompt).not.toContain(needle.passage);
+    }
+    expect(events.some((t) => t.startsWith('从前文找回：'))).toBe(false);
+  });
+
+  it('提取时能看到被这一场回答的老悬念，才能标成已解决', async () => {
+    const book = await longBook(await mkdtemp(join(tmpdir(), 'nh-long-')), 200);
+    const state = await book.state();
+    state.hooks.push({ id: `H${state.nextHookId++}`, text: '灯塔守夜人老周去了哪里', status: 'open', opened: 4 });
+    await book.commit((await book.sceneText(200)).trim(), state);
+    const scene = clean.replace('她转身回到客厅。', '她转身回到客厅。她终于知道灯塔守夜人老周去了哪里。');
+    const plan = json({ goal: '林晚回想往事', beats: ['翻看照片'], characters: ['林晚'], newCharacter: '', advanceHooks: [], mustAvoid: [], ending: '她关了灯' });
+    const extract = json({ summary: '林晚想起老周的去向。', characters: [], newHooks: [], resolvedHooks: [`H${state.nextHookId - 1}`], facts: [] });
+    const llm = fake([plan, scene, json({ checks: [] }), extract]);
+    await writeNextScene(book, llm, { sceneChars: 500 });
+    expect(llm.calls.find((c) => c.step === 'extract')!.prompt).toContain('灯塔守夜人老周去了哪里');
+    expect((await book.state()).hooks.find((h) => h.text === '灯塔守夜人老周去了哪里')!.status).toBe('resolved');
+  });
+
+  it('提问时也按问题去找', async () => {
+    const book = await longBook(await mkdtemp(join(tmpdir(), 'nh-long-')), 200);
+    const llm = fake(['第 3 场写过：左手腕上有一道月牙形的疤。']);
+    await askBook(book, llm, '林晓手腕上的疤是什么样的？');
+    expect(llm.calls[0]!.prompt).toContain(needle.fact);
+  });
+});

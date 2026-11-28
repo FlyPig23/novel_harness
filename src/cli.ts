@@ -7,7 +7,8 @@ import { Book } from './book.js';
 import { Llm } from './llm.js';
 import { readMeta, readRounds, rejudge, runEval, type Arm } from './eval.js';
 import { importText, writeNextScene, type PipelineEvent } from './pipeline.js';
-import { describeAction, parseInput, runAction, statusText, type ChatEvent } from './session.js';
+import { checkGenre, genreCheckText } from './genre-check.js';
+import { describeAction, parseInput, parseRange, runAction, statusText, type ChatEvent } from './session.js';
 import { serve } from './server.js';
 import { writeReport } from './report.js';
 import { countChars, repetition } from './text.js';
@@ -20,6 +21,7 @@ const HELP = `novel-harness：给本地小模型用的长篇写作工具
   chat   <书的文件夹> [--model 模型]                                  在终端里对话：输入方向就写一场，/help 看命令
   serve  <书的文件夹> [--port 4321] [--model 模型]                     打开本地网页：左边对话，右边人物、悬念、事实和各场
   status <书的文件夹>                                                 查看人物、悬念、事实和各场情况
+  genre-check <书的文件夹> [起-止]                                    按题材约定检查已经写好的场次、悬念和事实（比如 14-22）
   undo   <书的文件夹>                                                 撤回最后一场（状态恢复，正文移到 trash/）
   export <书的文件夹> [-o 输出.txt]                                   把各场正文拼成一个文件
   check  <文本.txt> [--prev 前文.txt]                                 只做重复检测，不调用模型
@@ -86,7 +88,7 @@ async function main(argv: string[]): Promise<number> {
   switch (cmd) {
     case 'init': {
       await Book.create(book.dir, v.title ?? 'untitled', v.model ? { model: v.model } : {});
-      err(`已创建：${book.dir}\n先改 intent.md（作者意图）和 focus.md（当前重点），再运行 next。`);
+      err(`已创建：${book.dir}\n建议先写作者意图和当前重点，规划会更贴近你的想法：直接改 intent.md、focus.md，\n或者运行 bin/nh serve ${book.dir}，在网页右边的“意图与重点”里写。\n题材约定（genre.md）可以自己写；留空的话，写第一场之前会根据作者意图和开头自动写一句。`);
       if (v.from) {
         const r = await importText(book, await llmFor(book, v.model), await readFile(resolveUserPath(v.from), 'utf8'), printer());
         err(`导入完成：${r.scenes} 块，丢弃 ${r.rejected.length} 条没通过核对的提取结果。`);
@@ -109,14 +111,26 @@ async function main(argv: string[]): Promise<number> {
           onEvent: printer(),
         });
         err(`✓ 第 ${r.index} 场已保存：${r.chars} 字，用了第 ${r.chosenAttempt} 版（共写 ${r.attempts.length} 版），`
-          + `${(r.ms / 1000).toFixed(0)} 秒，输入 ${r.inputTokens} / 输出 ${r.outputTokens} token。记录：${r.runDir}`);
-        if (r.issues?.length) err(`  注意：保存的这一版仍有 ${r.issues.length} 处可能的矛盾，详见记录里的 check.json。`);
+          + `${(r.ms / 1000).toFixed(0)} 秒，输入 ${r.inputTokens} / 输出 ${r.outputTokens} token。${r.runDir ? `记录：${r.runDir}` : '运行记录没能保存'}`);
+        if (r.issues?.length) err(`  注意：保存的这一版仍有 ${r.issues.length} 处可能的矛盾${r.runDir ? '，详见记录里的 check.json' : ''}。`);
       }
       return 0;
     }
     case 'status':
       err(await statusText(book));
       return 0;
+    case 'genre-check': {
+      const range = parseRange(extra ?? '');
+      if (range.type !== 'genreCheck') { err(range.type === 'error' ? range.message : '范围不对'); return 1; }
+      const r = await checkGenre(book, await llmFor(book, v.model), {
+        ...(range.from !== undefined ? { from: range.from } : {}),
+        ...(range.to !== undefined ? { to: range.to } : {}),
+        emit: printer(),
+      });
+      err('');
+      err(genreCheckText(r, await book.controlDoc('genre')));
+      return 0;
+    }
     case 'chat': {
       const cfg = await book.config();
       const state = await book.state();

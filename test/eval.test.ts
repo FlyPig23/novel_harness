@@ -20,6 +20,7 @@ function fake(responses: string[]): Llm {
 }
 
 const json = (x: unknown) => JSON.stringify(x);
+const GENRE = '写实的悬疑故事，基调冷峻压抑。不出现鬼魂、超能力和违背物理常识的现象。';
 const importExtract = json({
   summary: '林晚收到失踪妹妹的照片，给周叙打电话。',
   characters: [{ name: '林晚', status: '刚收到照片', traits: '姐姐' }, { name: '周叙', status: '接起电话', traits: '当年的警察' }],
@@ -62,7 +63,7 @@ describe('runEval', () => {
     const outDir = await mkdtemp(join(tmpdir(), 'nh-eval-'));
     const make = () => {
       const llms = {
-        harness: fake([importExtract, plan, clean, json({ checks: [] }), sceneExtract]),
+        harness: fake([importExtract, GENRE, plan, clean, json({ checks: [] }), sceneExtract]),
         baseline: fake([`好的，以下是续写：\n${clean}`]),
         judge: fake([
           json({ checks: [
@@ -77,7 +78,7 @@ describe('runEval', () => {
     const opts = { outDir, seed: opening, facts: '- 林晓十二年前失踪', rounds: 1, sceneChars: 500, arms: ['baseline', 'harness'] as Arm[] };
 
     const { meta, results } = await runEval({ ...opts, makeLlm: make() });
-    expect(meta.harnessImport?.calls).toBe(1);
+    expect(meta.harnessImport?.calls).toBe(2);   // 导入一块、写题材约定
     const base = results.find((r) => r.arm === 'baseline')!;
     const harness = results.find((r) => r.arm === 'harness')!;
     expect(base.metaText).toBe(true);
@@ -116,7 +117,7 @@ describe('runEval：写作中的一致性检查', () => {
     const wrong = clean.replace('思绪飘回了十二年前。', '思绪飘回了十年前。');
     const checkIssue = { fact: '那是十二年前失踪的妹妹，林晓', evidence: '思绪飘回了十年前', reason: '年数不对', verdict: '矛盾' };
     const judgeIssue = { fact: '林晓十二年前失踪', evidence: '思绪飘回了十年前', reason: '年数不对', verdict: '矛盾' };
-    const harness = fake([importExtract, plan, wrong, json({ checks: [checkIssue] }), clean, json({ checks: [] }), sceneExtract]);
+    const harness = fake([importExtract, GENRE, plan, wrong, json({ checks: [checkIssue] }), clean, json({ checks: [] }), sceneExtract]);
     // 裁判的调用顺序：先第一版，再最终稿
     const judge = fake([json({ checks: [judgeIssue] }), json({ checks: [] })]);
     const opts = { outDir, seed: opening, facts: '- 林晓十二年前失踪', rounds: 1, sceneChars: 500, arms: ['harness'] as Arm[] };

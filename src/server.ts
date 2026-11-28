@@ -7,7 +7,9 @@ import { readFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { Book } from './book.js';
+import { SceneTargetSchema, type Book } from './book.js';
+import { LIMITS } from './context.js';
+import { readGenreCheck } from './genre-check.js';
 import type { Llm } from './llm.js';
 import { describeAction, parseInput, runAction } from './session.js';
 import { countChars } from './text.js';
@@ -43,7 +45,15 @@ async function bookInfo(book: Book, busy: string | null) {
     sceneChars: cfg.sceneChars,
     consistencyCheck: cfg.consistencyCheck,
     intent: await book.controlDoc('intent'),
+    genre: await book.controlDoc('genre'),
     focus: await book.controlDoc('focus'),
+    relations: await book.controlDoc('relations'),
+    /** 关掉人物关系时，写作不记也不用 */
+    relationsOn: cfg.relations,
+    /** 最近一次题材检查的结果；没查过是 null */
+    genreCheck: await readGenreCheck(book, state),
+    /** 写作时每份控制文档最多用多少字，超出的部分会被截掉 */
+    limits: { intent: LIMITS.intent, genre: LIMITS.genre, focus: LIMITS.focus, relations: LIMITS.relations },
     totalChars: state.scenes.reduce((n, s) => n + s.chars, 0),
     orphans: await book.orphanScenes(state),
     busy,
@@ -88,9 +98,9 @@ export function createBookServer(book: Book, opts: ServeOptions): Server {
       const body = await readJson(req);
 
       if (url.pathname === '/api/doc') {
-        if (busy) return send(res, 409, { error: `正在处理：${busy}` });
+        if (busy) return send(res, 409, { error: `正在处理“${busy}”，处理完再保存` });
         const which = body.which;
-        if (which !== 'intent' && which !== 'focus') return send(res, 400, { error: 'which 只能是 intent 或 focus' });
+        if (which !== 'intent' && which !== 'genre' && which !== 'focus' && which !== 'relations') return send(res, 400, { error: 'which 只能是 intent、genre、focus 或 relations' });
         await book.setControlDoc(which, String(body.text ?? ''));
         return send(res, 200, { ok: true });
       }
@@ -98,6 +108,13 @@ export function createBookServer(book: Book, opts: ServeOptions): Server {
       if (url.pathname === '/api/act') {
         const action = parseInput(String(body.input ?? ''));
         if (action.type === 'error') return send(res, 400, { error: action.message });
+        if ('expectedScene' in body) {
+          const target = SceneTargetSchema.safeParse(body.expectedScene);
+          if (!target.success || (action.type !== 'undo' && action.type !== 'rewrite')) {
+            return send(res, 400, { error: '场次操作需要场号和版本。' });
+          }
+          action.expectedScene = target.data;
+        }
         if (busy) return send(res, 409, { error: `正在处理：${busy}` });
         busy = describeAction(action);
         res.writeHead(200, {

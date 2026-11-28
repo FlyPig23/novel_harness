@@ -9,6 +9,9 @@
 【人物】
 {{characters}}
 
+【人物关系】
+{{relations}}
+
 【还没解决的悬念】
 {{hooks}}
 
@@ -17,6 +20,9 @@
 
 【前情摘要】
 {{summaries}}
+
+【较早场次里相关的原文】
+{{passages}}
 
 【最近的原文】
 {{recent}}

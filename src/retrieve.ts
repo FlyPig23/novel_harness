@@ -1,0 +1,330 @@
+/**
+ * 检索：从书的状态和旧场次里，挑出和这一场有关的内容放进提示词。
+ *
+ * 只用代码，不调用模型：把文字切成两个字一组的片段，用 BM25 打分。
+ * 每一段的字数上限不变，所以单次调用的输入仍然有固定上限；变的只是“上限以内放什么”：
+ * 以前只放最新的，放满为止；现在先放必须有的和最新的几条，剩下的名额给和这一场有关的旧内容。
+ */
+import type { Book, Character, Hook, State } from './book.js';
+import { authoredLines, formsOf, relationItems, relationPins, type RelationItem } from './relations.js';
+import { clip, normalize } from './text.js';
+
+// ---------- 打分 ----------
+
+const K1 = 1.2;
+const B = 0.75;
+
+/**
+ * 最常见的虚字。含有它们的两字片段（“的手”“着一”“一个”）几乎每段都有，不说明内容有关；
+ * 书还短的时候 BM25 的逆文档频率也压不住它们，所以直接不算。
+ * 也常作实字的不在里面：“地”（地方）、“得”（得知）、“上、下、里、来”（塔下、信封里）。
+ */
+const FUNCTION_CHARS = new Set('的了着是一个在不有这那她他我你们也就都和把被吗呢吧啊很还又');
+
+/**
+ * 两字片段只在标点和空白之间切：“诊所。林晚”不能切出“所林”，
+ * 人名列表“林晚\n许医生”也不能切出“晚许”。这种跨句的片段很少见，分数反而很高，会把无关的段落顶上来。
+ */
+export function bigrams(s: string): string[] {
+  const out: string[] = [];
+  for (const seg of s.split(/[\s\p{P}\p{S}]+/u)) {
+    for (let i = 0; i + 2 <= seg.length; i++) {
+      if (FUNCTION_CHARS.has(seg[i]!) || FUNCTION_CHARS.has(seg[i + 1]!)) continue;
+      out.push(seg.slice(i, i + 2));
+    }
+  }
+  return out;
+}
+
+/** 查询：每个两字片段的权重。 */
+export type Query = Map<string, number>;
+
+/**
+ * 把几段文字合成一个查询，weight 越大，这段里的片段越重要。
+ * 同一段里重复出现的片段只算一次，免得长段落靠重复压过短段落。
+ */
+export function buildQuery(parts: { text: string; weight: number }[]): Query {
+  const q: Query = new Map();
+  for (const { text, weight } of parts) {
+    if (!text || weight <= 0) continue;
+    for (const g of new Set(bigrams(text))) q.set(g, (q.get(g) ?? 0) + weight);
+  }
+  return q;
+}
+
+/** 一条可以放进提示词的内容。 */
+export interface Candidate {
+  /** 稳定的编号，用来记录和比较 */
+  key: string;
+  /** 放进提示词的那一行 */
+  line: string;
+  /** 用来打分的文字（可以比 line 多，比如附上原文依据） */
+  text: string;
+  /** 越大越新 */
+  order: number;
+}
+
+/** 一组候选内容的索引：分词和词频只算一次，之后每个查询都能复用。 */
+export class Index {
+  private readonly tfs: Map<string, number>[];
+  private readonly lens: number[];
+  private readonly df = new Map<string, number>();
+  private readonly avg: number;
+
+  constructor(readonly items: Candidate[]) {
+    this.tfs = items.map((c) => {
+      const tf = new Map<string, number>();
+      for (const g of bigrams(c.text)) tf.set(g, (tf.get(g) ?? 0) + 1);
+      for (const g of tf.keys()) this.df.set(g, (this.df.get(g) ?? 0) + 1);
+      return tf;
+    });
+    this.lens = this.tfs.map((tf) => [...tf.values()].reduce((a, b) => a + b, 0));
+    this.avg = this.lens.reduce((a, b) => a + b, 0) / Math.max(items.length, 1) || 1;
+  }
+
+  /** 每条候选的 BM25 分数，以及贡献最大的几个片段（写进运行记录，方便查看为什么选中）。 */
+  score(q: Query): { score: number; terms: string[] }[] {
+    const N = this.items.length;
+    return this.tfs.map((tf, i) => {
+      let score = 0;
+      const hits: [string, number][] = [];
+      for (const [g, w] of q) {
+        const f = tf.get(g);
+        if (!f) continue;
+        const n = this.df.get(g)!;
+        const idf = Math.log(1 + (N - n + 0.5) / (n + 0.5));
+        const s = w * idf * (f * (K1 + 1)) / (f + K1 * (1 - B + B * this.lens[i]! / this.avg));
+        score += s;
+        hits.push([g, s]);
+      }
+      hits.sort((a, b) => b[1] - a[1]);
+      return { score, terms: hits.slice(0, 4).map(([g]) => g) };
+    });
+  }
+}
+
+// ---------- 挑选 ----------
+
+/** 为什么选中：必须有、最新、最早（还没解决的老悬念）、和这一场有关、名额没用完时按新旧补上。 */
+export type Why = 'pinned' | 'newest' | 'oldest' | 'relevant' | 'fill';
+
+export interface Pick {
+  key: string;
+  why: Why;
+  score?: number;
+  terms?: string[];
+  /** 只按新旧挑的话放不进来，是检索找回来的 */
+  recovered?: boolean;
+}
+
+export interface PickOptions {
+  max: number;
+  query?: Query;
+  /** 必须放进来的，排在最前面 */
+  pinned?: string[];
+  /** 上限里留给最新内容的比例，保证最近的事不会被挤掉 */
+  newestShare?: number;
+  /** 另外放进来的最早几条（规划时给老悬念一个被想起来的机会） */
+  oldest?: number;
+  /** 分数至少要有最高分的这个比例才算“有关”，免得只因为“没有”“一个”这类常见片段沾边就选上 */
+  minRelative?: number;
+  /** 有关的放完以后，剩下的名额是否按新旧补满 */
+  fill?: boolean;
+  /** 显示顺序：新的在前，还是按时间顺序 */
+  display?: 'newest' | 'oldest';
+}
+
+/**
+ * 在字数上限内挑选：必须有的 → 最新的一部分 → 最早的几条 → 有关的 → 按新旧补满。
+ * 不给查询时，结果和以前“从新到旧放到满为止”完全一样。
+ */
+export function pick(index: Index, o: PickOptions): { lines: string[]; picks: Pick[] } {
+  const items = index.items;
+  const byKey = new Map(items.map((c) => [c.key, c]));
+  const chosen = new Map<string, Pick>();
+  let used = 0;
+  const take = (c: Candidate, p: Pick): boolean => {
+    if (chosen.has(c.key)) return true;
+    const cost = c.line.length + 1;
+    if (used + cost > o.max) return false;
+    chosen.set(c.key, p);
+    used += cost;
+    return true;
+  };
+
+  const pinned = (o.pinned ?? []).filter((k) => byKey.has(k));
+  for (const k of pinned) take(byKey.get(k)!, { key: k, why: 'pinned' });
+
+  const newest = [...items].sort((a, b) => b.order - a.order);
+  let newestUsed = 0;
+  const share = (o.newestShare ?? 0) * o.max;
+  for (const c of newest) {
+    if (newestUsed >= share) break;
+    if (chosen.has(c.key)) continue;
+    if (!take(c, { key: c.key, why: 'newest' })) break;
+    newestUsed += c.line.length + 1;
+  }
+
+  // newest 是从新到旧排的，末尾几条就是最早的
+  if (o.oldest) for (const c of newest.slice(-o.oldest).reverse()) take(c, { key: c.key, why: 'oldest' });
+
+  if (o.query?.size) {
+    const scores = index.score(o.query);
+    // 门槛按全部条目里的最高分算：最相关的已经作为最新内容放进来时，剩下沾边的也不能因此过线
+    const top = Math.max(0, ...scores.map((x) => x.score));
+    const min = top * (o.minRelative ?? 0.25);
+    const ranked = items.map((c, i) => ({ c, ...scores[i]! })).filter((x) => x.score > 0 && !chosen.has(x.c.key));
+    ranked.sort((a, b) => b.score - a.score);
+    for (const x of ranked) {
+      if (x.score < min) break;
+      // 放不下就试下一条：短一点的也许还放得下
+      take(x.c, { key: x.c.key, why: 'relevant', score: Math.round(x.score * 100) / 100, terms: x.terms });
+    }
+  }
+
+  if (o.fill !== false) {
+    for (const c of newest) {
+      if (chosen.has(c.key)) continue;
+      if (!take(c, { key: c.key, why: 'fill' })) break;
+    }
+  }
+
+  // 和只按新旧挑的结果比，哪些是检索找回来的；不按新旧补满的段落（比如相关原文）以前根本没有，除了必须有的都算找回来的
+  if (o.query?.size) {
+    const oldKeys = new Set(o.fill === false ? pinned : pick(index, { max: o.max, pinned, newestShare: 1, fill: false }).picks.map((p) => p.key));
+    for (const p of chosen.values()) if (!oldKeys.has(p.key)) p.recovered = true;
+  }
+
+  const pinnedSet = new Set(pinned);
+  const dir = o.display === 'oldest' ? 1 : -1;
+  const ordered = [...chosen.keys()].map((k) => byKey.get(k)!).sort((a, b) => {
+    const pa = pinnedSet.has(a.key) ? pinned.indexOf(a.key) : Infinity;
+    const pb = pinnedSet.has(b.key) ? pinned.indexOf(b.key) : Infinity;
+    return pa !== pb ? (pa < pb ? -1 : 1) : dir * (a.order - b.order);
+  });
+  return { lines: ordered.map((c) => c.line), picks: ordered.map((c) => chosen.get(c.key)!) };
+}
+
+// ---------- 候选内容 ----------
+
+export const characterLine = (c: Character): string =>
+  `- ${c.name}${c.aliases?.length ? `（也叫${c.aliases.join('、')}）` : ''}：${[c.traits, c.status && `现状：${c.status}`].filter(Boolean).join('；')}`;
+export const hookLine = (h: Hook): string => `- ${h.id}（第 ${h.opened} 场埋下）：${h.text}`;
+
+/** 文字里提到了哪些已知人物（名字或者称呼原样出现算），返回记下的名字。 */
+export function namesIn(state: State, ...texts: string[]): string[] {
+  const all = texts.join('\n');
+  return state.characters.filter((c) => formsOf(c).some((f) => all.includes(f))).map((c) => c.name);
+}
+
+export interface MemoryOptions {
+  /** 是否切分旧场次的原文（提取那一步用不到，可以省掉读文件） */
+  passages?: boolean;
+  /** 这一场及之后的原文不切：它们已经在【最近的原文】里了 */
+  passagesBefore?: number;
+  /** 已经放在提示词里的原文（比如开头片段），和它重复的段落不再切出来 */
+  skipText?: string;
+}
+
+/** 原文按段落切块，每块大约这么长。 */
+const PASSAGE_MIN = 100;
+const PASSAGE_MAX = 200;
+
+/** 一本书在某个时刻可以被检索的全部内容。 */
+export class Memory {
+  private constructor(
+    readonly state: State,
+    readonly characters: Index,
+    readonly hooks: Index,
+    readonly facts: Index,
+    readonly summaries: Index,
+    readonly passages: Index,
+    /** 人物关系：作者写定的，加上提取记下的；关掉人物关系时是空的 */
+    readonly relations: Index,
+    private readonly relationList: RelationItem[],
+    /** 情节词：在人物、悬念、事实、摘要里出现过的两字片段 */
+    readonly plotTerms: Set<string>,
+    /** 关掉检索时，查询都是空的：只按新旧挑，也没有相关原文 */
+    readonly retrieval = true,
+  ) {}
+
+  /** 这些人物之间、以及和他们有关的人物关系，按重要程度排好（见 relationPins）。 */
+  relationPins(names: string[]): string[] {
+    return relationPins(this.relationList, names);
+  }
+
+  /** 这一次调用的查询（关掉检索时为空）。 */
+  query(parts: { text: string; weight: number }[]): Query {
+    return this.retrieval ? buildQuery(parts) : new Map();
+  }
+
+  /**
+   * 给原文段落打分用的查询：只留情节词。
+   * 原文里描写用的词（“玻璃”“缝隙”“厚重”）各自都不常见，BM25 会给它们很高的分，
+   * 结果挑出来的是描写相似的段落，而不是和这一场的人物、地点、物件有关的段落。
+   * 情节词是提取步骤从正文里记下来的东西，人名、地名、物件都在里面，描写词很少进去。
+   */
+  plotQuery(q: Query): Query {
+    if (!this.retrieval) return new Map();
+    return new Map([...q].filter(([g]) => this.plotTerms.has(g)));
+  }
+
+  static async load(book: Book, state: State, o: MemoryOptions = {}): Promise<Memory> {
+    const characters = state.characters.map((c) => ({
+      key: c.name, line: characterLine(c), text: [c.name, ...(c.aliases ?? []), c.traits, c.status].join(' '), order: c.lastScene * 10_000 + c.firstScene,
+    }));
+    const hooks = state.hooks.filter((h) => h.status === 'open').map((h) => ({
+      key: h.id, line: hookLine(h), text: [h.text, h.evidence ?? ''].join(' '), order: h.opened * 10_000 + Number(h.id.slice(1)),
+    }));
+    const facts = state.facts.map((f, i) => ({ key: `F${i}`, line: `- ${f.text}`, text: [f.text, f.evidence ?? ''].join(' '), order: i }));
+    const summaries = state.scenes.map((s) => ({ key: `S${s.index}`, line: `第 ${s.index} 场：${s.summary}`, text: s.summary, order: s.index }));
+    const passages: Candidate[] = [];
+    if (o.passages) {
+      const skip = o.skipText ? normalize(o.skipText) : '';
+      for (const s of state.scenes) {
+        if (o.passagesBefore !== undefined && s.index >= o.passagesBefore) break;
+        const chunks = chunkParagraphs((await book.sceneText(s.index)).trim());
+        chunks.forEach((chunk, k) => {
+          if (skip && skip.includes(normalize(chunk).slice(0, 30))) return;
+          passages.push({ key: `P${s.index}-${k + 1}`, line: `第 ${s.index} 场：${clip(chunk, PASSAGE_MAX)}`, text: chunk, order: s.index * 10_000 + k });
+        });
+      }
+    }
+    const plotTerms = new Set([...characters, ...hooks, ...facts, ...summaries].flatMap((c) => bigrams(c.text)));
+    const cfg = await book.config();
+    const relations = cfg.relations ? relationItems(state, authoredLines(await book.controlDoc('relations'))) : [];
+    return new Memory(
+      state, new Index(characters), new Index(hooks), new Index(facts), new Index(summaries), new Index(passages),
+      new Index(relations), relations, plotTerms, cfg.retrieval,
+    );
+  }
+}
+
+/** 把一场按段落拼成大约 100–200 字的块；对话常常一句一段，单独检索太碎。 */
+export function chunkParagraphs(text: string): string[] {
+  const out: string[] = [];
+  let cur = '';
+  for (const p of text.split('\n').map((x) => x.trim()).filter(Boolean)) {
+    if (cur && cur.length + p.length > PASSAGE_MAX) { out.push(cur); cur = ''; }
+    cur = cur ? `${cur}\n${p}` : p;
+    if (cur.length >= PASSAGE_MIN) { out.push(cur); cur = ''; }
+  }
+  if (cur) {
+    if (out.length && cur.length < PASSAGE_MIN / 2) out[out.length - 1] += `\n${cur}`;
+    else out.push(cur);
+  }
+  return out;
+}
+
+/**
+ * 哪一场开始的原文已经在【最近的原文】里（从最后一场往前数，直到凑够 recentChars 字）。
+ * 这些场次的段落不再作为“相关原文”重复放进去。
+ */
+export function recentStart(state: State, recentChars: number): number {
+  let total = 0;
+  for (let k = state.scenes.length - 1; k >= 0; k--) {
+    total += state.scenes[k]!.chars;
+    if (total >= recentChars) return state.scenes[k]!.index;
+  }
+  return state.scenes[0]?.index ?? 1;
+}

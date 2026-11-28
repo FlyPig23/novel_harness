@@ -1,0 +1,8 @@
+[
+  {
+    "attempt": 1,
+    "counted": [],
+    "dropped": [],
+    "error": "check-1：连续 3 次都没有得到合法的 JSON"
+  }
+]

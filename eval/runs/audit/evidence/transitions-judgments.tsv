@@ -1,0 +1,102 @@
+# 人工判断（判断者：本 agent 一人；依据 pairs.txt 的前后各 150 字，存疑处另读了原文）。编号对应 pairs.txt 的 [n]
+# 类别：顺接 / 有交代的跳转 / 无交代的跳转 / 重复上一场结尾 / 矛盾（明确|轻微）
+id	book	boundary	class	note
+9	linwan-r8-n800-v3/harness	1→2	顺接	
+10	linwan-r8-n800-v3/harness	2→3	顺接	
+11	linwan-r8-n800-v3/harness	3→4	顺接	补完上一场的半句
+12	linwan-r8-n800-v3/harness	4→5	顺接	开头复述“别信蓝衣”4字
+13	linwan-r8-n800-v3/harness	5→6	顺接	上一场停在半句（规划结尾被截断）
+14	linwan-r8-n800-v3/harness	6→7	顺接	
+15	linwan-r8-n800-v3/harness	7→8	重复上一场结尾	逐字重复上一场最后一句49字（加长度规则之前）
+16	linwan-r8-n800-v3/harness	8→9	顺接	
+152	memory-long/base	9→10	顺接	
+153	memory-long/base	10→11	顺接	
+154	memory-long/base	11→12	顺接	
+155	memory-long/base	12→13	顺接	
+156	memory-long/base	13→14	顺接	
+157	memory-long/base	14→15	顺接	
+158	memory-long/base	15→16	顺接	
+159	memory-long/base	16→17	顺接	
+160	memory-long/base	17→18	顺接	补完半句
+161	memory-long/base	18→19	顺接	
+162	memory-long/base	19→20	顺接	补完半句，复述约12字
+163	memory-long/base	20→21	顺接	补完半句，复述约12字
+164	memory-long/base	21→22	顺接	
+181	pullback/book	22→23	顺接	
+182	pullback/book	23→24	顺接	补完半句；“塞进抽屉深处的纽扣在袖口处”自相矛盾的定语
+183	pullback/book	24→25	顺接	
+184	pullback/book	25→26	顺接	
+185	pullback/book	26→27	顺接	“那声咳嗽”在第26场前文有
+186	pullback/book	27→28	顺接	
+187	pullback/book	28→29	顺接	
+188	pullback/book	29→30	顺接	
+189	pullback-focus-v2/book	30→31	顺接	
+190	pullback-focus-v2/book	31→32	顺接	
+191	pullback-focus-v2/book	32→33	顺接	
+192	pullback-focus-v2/book	33→34	顺接	
+193	pullback-focus-v2/book	34→35	矛盾（明确）	球已掷出，下一场开头仍借球的配重；手搭门框→卡在台阶缝
+194	pullback-focus-v2/book	35→36	顺接	
+32	linwan-r12-genre/harness	1→2	顺接	
+33	linwan-r12-genre/harness	2→3	顺接	“枯死的苔藓”第2场本身就这么写
+34	linwan-r12-genre/harness	3→4	顺接	
+35	linwan-r12-genre/harness	4→5	顺接	
+36	linwan-r12-genre/harness	5→6	顺接	
+37	linwan-r12-genre/harness	6→7	顺接	
+38	linwan-r12-genre/harness	7→8	顺接	玻璃碎响在第7场有
+39	linwan-r12-genre/harness	8→9	顺接	
+40	linwan-r12-genre/harness	9→10	顺接	
+41	linwan-r12-genre/harness	10→11	顺接	
+42	linwan-r12-genre/harness	11→12	顺接	
+43	linwan-r12-genre/harness	12→13	顺接	
+128	relations/with	3→4	顺接	
+129	relations/with	4→5	矛盾（明确）	第4场末陆衡在屋里，第5场无交代消失，若溪当他不在场谈他；规划的“午后”没写出来
+130	relations/with	5→6	有交代的跳转	“晚宴是在老宅的堂屋里进行的”
+131	relations/with	6→7	顺接	走去石桥
+132	relations/with	7→8	有交代的跳转	“夜雨未歇，沈知秋回到屋里时”
+133	relations/with	8→9	顺接	开头“姐？”说话人不清
+134	relations/with	9→10	有交代的跳转	“凌晨两点零七分”，换视角
+135	relations/with	10→11	顺接	
+136	relations/with	11→12	有交代的跳转	“清晨的阳光”“昨夜”
+137	relations/with	12→13	顺接	
+138	relations/with	13→14	顺接	
+139	relations/with	14→15	顺接	
+140	relations/without	3→4	有交代的跳转	“直接去了后山脚下的茶庄”
+141	relations/without	4→5	矛盾（轻微）	“像刚才那样冲过来抱住”，第4场若溪没出现
+142	relations/without	5→6	有交代的跳转	“头七的家宴摆在老宅堂屋里”
+143	relations/without	6→7	顺接	散席后去桥边
+144	relations/without	7→8	有交代的跳转	“翌日清晨”
+145	relations/without	8→9	顺接	走回老宅
+146	relations/without	9→10	有交代的跳转	“茶庄的后门半掩着，午后的光”
+147	relations/without	10→11	顺接	
+148	relations/without	11→12	顺接	补完半句
+149	relations/without	12→13	矛盾（明确）	“将暮色隔绝在外”→紧接着“午后的光线斜切进来”
+150	relations/without	13→14	有交代的跳转	“窗外的天色彻底暗了下来”，换到偏厅
+151	relations/without	14→15	顺接	
+56	address-ext/with-check	3→4	有交代的跳转	“次日的阳光”
+57	address-ext/with-check	4→5	顺接	若溪陆衡第4场在场，“回来了”成立
+58	address-ext/with-check	5→6	有交代的跳转	“头七的家宴”“老宅的堂屋里”
+59	address-ext/with-check	6→7	有交代的跳转	“家宴散得比平时早”；上一场停在半句“这灯，……”，下一场没接
+60	address-ext/with-check	7→8	矛盾（明确）	第7场韩舟坐出租车走了，第8场同一雨夜他出现在后山小路
+61	address-ext/with-check	8→9	有交代的跳转	复述“别让二……”，然后“回到老宅时，已经是后半夜”
+62	address-ext/with-check	9→10	有交代的跳转	“次日清晨”
+63	address-ext/with-check	10→11	顺接	从茶庄仓库推门就到有长明灯的堂屋，地理存疑
+64	address-ext/with-check	11→12	顺接	
+65	address-ext/with-check	12→13	无交代的跳转	许平刚走，若溪突然在堂屋叠请柬，换视角，无时间地点交代
+66	address-ext/with-check	13→14	顺接	上一场停在半句引语，下一场没接
+67	address-ext/with-check	14→15	矛盾（轻微）	“若溪留下的那行字——苦味是甜”，那是许平说的
+165	memory-long/probes/off/p1	22→23	有交代的跳转	方向“第二天一早”→“晨曦微弱，雨丝已停”
+166	memory-long/probes/off/p2	22→23	顺接	正文出现“第一章那个雨夜”
+167	memory-long/probes/off/p3	22→23	顺接	方向要去楼下找修锁师傅，写成师傅来敲窗
+168	memory-long/probes/off/p4	22→23	顺接	
+169	memory-long/probes/off/p5	22→23	顺接	
+170	memory-long/probes/off/p6	22→23	顺接	开头逐字复述上一场最后一句“笔画的顺序是反的。”
+171	memory-long/probes/off/p7	22→23	顺接	
+172	memory-long/probes/off/p8	22→23	顺接	
+173	memory-long/probes/on/p1	22→23	有交代的跳转	“清晨的光线”
+174	memory-long/probes/on/p2	22→23	顺接	
+175	memory-long/probes/on/p3	22→23	有交代的跳转	直接在“玻璃柜台”前，上一场的危机和周叙没交代，突兀
+176	memory-long/probes/on/p4	22→23	顺接	
+177	memory-long/probes/on/p5	22→23	顺接	
+178	memory-long/probes/on/p6	22→23	顺接	
+179	memory-long/probes/on/p7	22→23	顺接	
+180	memory-long/probes/on/p8	22→23	顺接	

@@ -1,0 +1,35 @@
+import { mkdtemp, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+const P = '/Users/hangxiaozhu/Developer/agent-lab/projects/novel-harness/';
+const { Book } = await import(P + 'src/book.ts');
+const { Memory, recentStart, pick } = await import(P + 'src/retrieve.ts');
+const { LIMITS } = await import(P + 'src/context.ts');
+const { countChars, tailParagraphs, normalize } = await import(P + 'src/text.ts');
+const NAMES = ['林晚','周叙','陈默','老金'];
+const PLACES = ['灯塔','码头','仓库','车站','医院','学校'];
+const para = (i: number, k: number) => `第${i}场第${k}段：${NAMES[(i + k) % 4]}在${PLACES[(i * 3 + k) % 6]}附近慢慢走着，雨水顺着屋檐一滴一滴落下来，街上的灯一盏接一盏亮起，远处传来轮船低沉的汽笛声，她把外套裹紧了一点，心里想着很多年前的那个夜晚和那封始终没有寄出去的信件。`;
+const DETAIL = '老金的旧怀表背面刻着一行小字：一九八三年冬，北岸灯塔。';
+const dir = await mkdtemp(join(tmpdir(), 'nh-c8c-'));
+const book = await Book.create(dir, 'c8');
+const state: any = { version: 1, scenes: [], characters: NAMES.map((name) => ({ name, traits: 't', status: 's', firstScene: 1, lastScene: 1 })), hooks: [], facts: [], relations: [], nextHookId: 1 };
+let last = '';
+for (let i = 1; i <= 12; i++) {
+  const paras: string[] = []; let k = 1;
+  while (countChars(paras.join('\n')) < 1000) paras.push(para(i, k++));
+  if (i === 10) paras.splice(1, 0, DETAIL);
+  const text = paras.join('\n');
+  await writeFile(book.scenePath(i), text + '\n', 'utf8'); last = text;
+  state.facts.push({ text: `老金有一块旧怀表`, scene: i });
+  state.scenes.push({ index: i, source: 'generated', chars: countChars(text), summary: `第${i}场摘要：${NAMES[i % 4]}去了${PLACES[i % 6]}`, createdAt: '2026-11-24T00:00:00Z' });
+}
+await book.commit(last, state);
+const st = await book.state();
+const from = recentStart(st, LIMITS.recent);
+const win = tailParagraphs(await book.recentText(st, LIMITS.recent * 2), LIMITS.recent);
+const mem = await Memory.load(book, st, { passages: true, passagesBefore: from + 1, skipText: win });
+const p10 = mem.passages.items.filter((c: any) => c.key.startsWith('P10-'));
+console.log('fixed: P10 chunks', p10.length, 'detail indexed', p10.some((c: any) => c.text.includes(DETAIL)), 'dup with window', p10.filter((c: any) => win.includes(c.text)).length);
+const q = mem.plotQuery(mem.query([{ text: '老金从口袋里掏出旧怀表，翻过来看背面刻的字，北岸灯塔', weight: 1 }]));
+const r = pick(mem.passages, { max: LIMITS.passages, query: q, fill: false, minRelative: 0.35, display: 'oldest' });
+console.log('picked:', r.picks.map((x: any) => x.key).join(','), '| detail picked:', r.lines.join('\n').includes('一九八三年冬'));
