@@ -1,34 +1,34 @@
 # novel-harness
 
-[English](README.en.md)
+**English** · [简体中文](./README.zh-CN.md)
 
-novel-harness 用本地小模型逐场写长篇小说。你决定下一场发生什么，程序找出相关前文，让模型先列情节，再写正文。书稿保存在本地。
+novel-harness helps you write a novel one scene at a time with a small local language model. Each book has its own folder for the manuscript and notes on the characters and plot.
 
-## 这套写作流程的优势
+## How a scene gets written
 
-- **写到后面也能用上开头的线索。** 比如这一场要去灯塔找钥匙，程序会从旧场次里检索相关原文，连同最近几段正文交给模型。每次输入都有字数上限。
-- **重写有具体的修改意见。** 程序查找重复和照抄的片段，模型对照已知事实检查前后矛盾。发现问题就把相关句子放进重写提示，默认最多重写两次。
-- **新设定有出处。** 每场写完，新事实和新悬念都要附上这场的原文。程序核对引文和数字，再把通过的条目记下来，供后续场次使用。
+When you send a character back to the lighthouse to look for a key, the harness retrieves earlier passages about the lighthouse and the key. The model plans the scene with those passages and the latest pages of the manuscript. Each part of the prompt has a length limit.
 
-## 怎么用
+The code checks for repeated passages, and the model checks the draft against facts from earlier scenes. If either finds a problem, the model gets the flagged lines and can rewrite the scene up to twice by default. Each new fact or plot thread needs a quote from the chosen draft. The harness checks the quotes and numbers before saving the notes.
 
-准备 Node.js 22.19 或更高版本，启动本机 Ollama。把下面的 `YOUR_MODEL` 换成 `ollama list` 里已有的模型名。
+## Start a book
 
-```bash
+Use Node.js 22.19 or later and run Ollama locally. Replace `YOUR_MODEL` with an installed model name from `ollama list`.
+
+```sh
 git clone https://github.com/FlyPig23/novel_harness.git
 cd novel_harness
 npm ci
-bin/nh init ./my-book --title "灯塔" --model YOUR_MODEL
+bin/nh init ./my-book --title "The Lighthouse" --model YOUR_MODEL
 bin/nh serve ./my-book
 ```
 
-打开终端打印的网址，输入“让林晚在父亲的外套口袋里找到一张照片”，就会写出第一场。已有书稿可以在建书时加上 `--from 旧稿.txt`。
+Open the URL printed in the terminal. The interface and prompts are in Chinese. Try `让林晚在父亲的外套口袋里找到一张照片。` (“Have Lin Wan find a photograph in her father’s coat pocket”). To start with an existing manuscript, add `--from draft.txt` to the `init` command.
 
-改旧稿时，在“各场”搜索一句原文，点结果跳到对应段落。也可以打开某场，只删这一场，或从这里删到书末。删除的原稿保存在书目录的 `trash/` 里。
+To edit an earlier passage, search for a phrase in the scenes tab (各场) and open the matching paragraph. The reader can also delete one scene or cut everything from that scene to the end. The original files are kept in the book’s `trash/` folder.
 
-在项目目录另开一个终端，可以续写下一场，也可以导出全文。
+From a second terminal in the repository directory, you can write the next scene or export the manuscript.
 
-```bash
+```sh
 bin/nh next ./my-book -d "让林晚去码头找拍照的人"
-bin/nh export ./my-book -o 灯塔.txt
+bin/nh export ./my-book -o manuscript.txt
 ```
