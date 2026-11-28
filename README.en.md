@@ -24,6 +24,8 @@ bin/nh serve ./my-book
 
 Open the URL printed in the terminal. The interface and prompts are in Chinese. Try `让林晚在父亲的外套口袋里找到一张照片。` (“Have Lin Wan find a photograph in her father’s coat pocket”). To start with an existing manuscript, add `--from draft.txt` to the `init` command.
 
+To edit an earlier passage, search for a phrase in the scenes tab (各场) and open the matching paragraph. The reader can also delete one scene or cut everything from that scene to the end. The original files are kept in the book’s `trash/` folder.
+
 From a second terminal in the repository directory, you can write the next scene or export the manuscript.
 
 ```sh

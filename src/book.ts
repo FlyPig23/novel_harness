@@ -1,8 +1,10 @@
 /** 一本书在磁盘上的样子：配置、控制文档、权威状态、分场正文、运行记录。 */
 import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile, access } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, access } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { manuscriptJournal, publishManuscript, recoverManuscript, writeAtomic } from './manuscript-storage.js';
+export { writeAtomic } from './manuscript-storage.js';
 
 export const CharacterSchema = z.object({
   name: z.string().min(1),
@@ -162,11 +164,10 @@ const templateLines = (t: string): string[] => t.split('\n').map((l) => l.trim()
 const exists = (p: string) => access(p).then(() => true, () => false);
 const pad = (i: number) => String(i).padStart(4, '0');
 
-/** 先写临时文件再改名，写到一半出错也不会留下半个文件。 */
-export async function writeAtomic(path: string, data: string): Promise<void> {
-  const tmp = `${path}.${process.pid}.tmp`;
-  await writeFile(tmp, data, 'utf8');
-  await rename(tmp, path);
+export interface ManuscriptChanges {
+  scenes: Map<number, string | null>;
+  history: Map<number, State | null>;
+  state: State;
 }
 
 /** 撤回了哪一场，和把它放回去要用的东西（见 Book.restore） */
@@ -205,6 +206,7 @@ export class Book {
         throw e;
       }
       locked.holdsWriteLock = true;
+      await recoverManuscript(this.dir);
       return await work(locked);
     } finally {
       locked.holdsWriteLock = false;
@@ -245,7 +247,27 @@ export class Book {
   }
 
   async state(): Promise<State> {
-    return StateSchema.parse(JSON.parse(await readFile(this.statePath, 'utf8')));
+    return this.readConsistent(async () => StateSchema.parse(JSON.parse(await readFile(this.statePath, 'utf8'))));
+  }
+
+  /** 读一次完整的编辑版本。work 只读，若读取期间提交或恢复了另一版本，可重新执行。 */
+  async readConsistent<T>(work: () => Promise<T>): Promise<T> {
+    if (this.holdsWriteLock) return work();
+    for (;;) {
+      const before = await manuscriptJournal(this.dir);
+      if (before && before.phase !== 'idle') {
+        // withWriteLock 在进入回调前恢复中断的事务；若另一个写入者还在发布则返回 409。
+        await this.withWriteLock(async () => {});
+        continue;
+      }
+      const result = await Promise.resolve().then(work).then(
+        (value) => ({ ok: true, value } as const), (error: unknown) => ({ ok: false, error } as const),
+      );
+      const after = await manuscriptJournal(this.dir);
+      if (before?.id !== after?.id || before?.phase !== after?.phase) continue;
+      if (!result.ok) throw result.error;
+      return result.value;
+    }
   }
 
   /** 控制文档，去掉模板里的标题和括号说明。旧书没有这个文件时当作空的。 */
@@ -262,7 +284,32 @@ export class Book {
   }
 
   async sceneText(i: number): Promise<string> {
-    return readFile(this.scenePath(i), 'utf8');
+    return this.readConsistent(() => readFile(this.scenePath(i), 'utf8'));
+  }
+
+  /** 批量保存编辑过的正文及撤回快照，null 表示移入备份，正文原样落盘。 */
+  async replaceManuscript(changes: ManuscriptChanges): Promise<void> {
+    if (!this.holdsWriteLock) return this.withWriteLock((book) => book.replaceManuscript(changes));
+    const files = new Map<string, string | null>();
+    const state = StateSchema.parse(changes.state);
+    const indexes = new Set(state.scenes.map((s) => s.index));
+    const slot = (i: number) => {
+      if (!Number.isSafeInteger(i) || i < 1) throw new Error(`场号无效：${i}`);
+      return pad(i);
+    };
+    for (const [i, text] of changes.scenes) {
+      if (indexes.has(i) !== (text !== null)) throw new Error(`第 ${i} 场的正文变更与新状态不符`);
+      files.set(`scenes/${slot(i)}.txt`, text);
+    }
+    const previous = new Set((await this.state()).scenes.map((s) => s.index));
+    for (const i of new Set([...indexes, ...previous])) {
+      if (indexes.has(i) !== previous.has(i) && !changes.scenes.has(i)) throw new Error(`缺少第 ${i} 场的正文变更`);
+    }
+    for (const [i, snapshot] of changes.history) {
+      files.set(`history/${slot(i)}.json`, snapshot === null ? null : JSON.stringify(StateSchema.parse(snapshot), null, 2) + '\n');
+    }
+    files.set('state.json', JSON.stringify(state, null, 2) + '\n');
+    await publishManuscript(this.dir, files);
   }
 
   /** 从最后一场往前读，凑够 maxChars 个字符为止。 */

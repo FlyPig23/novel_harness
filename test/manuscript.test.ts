@@ -1,0 +1,178 @@
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createModels, fauxAssistantMessage, fauxProvider } from '@earendil-works/pi-ai';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { Book, sceneRevision, type SceneMeta, type State } from '../src/book.js';
+import { Llm } from '../src/llm.js';
+import { editParagraph, removeScene, truncateScenes } from '../src/manuscript.js';
+import { applyExtract, writeNextScene, type Extract } from '../src/pipeline.js';
+
+const oldLine = '　铜钥匙藏在信封里。 ';
+const newLine = '　照片夹在蓝色笔记本里。 ';
+const raw = '\r\n  港口的灯亮了。🗝️\r\n\r\n' + oldLine + '\r\n\t\r\n她关上了房门。\r\n';
+const after = '清早她坐船离开了港口。';
+const makeExtract = (summary: string): Extract => ({
+  summary, characters: [], facts: [{ text: summary, evidence: summary }], newHooks: [], resolvedHooks: [], relations: [],
+});
+const target = (s: SceneMeta) => ({ index: s.index, revision: sceneRevision(s) });
+const p = { start: raw.indexOf(oldLine), end: raw.indexOf(oldLine) + oldLine.length, original: oldLine, replacement: newLine };
+
+function fake(...responses: (string | object)[]) {
+  const provider = fauxProvider();
+  const models = createModels();
+  models.setProvider(provider.provider);
+  provider.setResponses(responses.map((r) => fauxAssistantMessage(typeof r === 'string' ? r : JSON.stringify(r))));
+  return new Llm(models, provider.getModel(), true);
+}
+
+let book: Book;
+let before: State;
+beforeEach(async () => {
+  book = await Book.create(await mkdtemp(join(tmpdir(), 'nh-manuscript-')), '灯塔', { maxRetries: 0, consistencyCheck: false });
+  await book.setControlDoc('genre', '写实悬疑');
+  let s = await book.state();
+  for (const [i, text] of ['她下了夜班的轮渡。', raw, after].entries()) {
+    const fact = i === 1 ? oldLine.trim() : text;
+    s = applyExtract(s, makeExtract(fact), text, i + 1, i ? 'generated' : 'imported', { attempts: 1, overlapPrev: 0, selfRepeat: 0 }).next;
+    s.scenes.at(-1)!.direction = '沿着海岸走';
+    await book.commit(text, s);
+  }
+  await writeFile(book.scenePath(2), raw);
+  before = await book.state();
+});
+afterEach(async () => { if (book) await rm(book.dir, { recursive: true, force: true }); });
+
+it('逐字替换指定段落，按新正文重建状态、后续版本和撤回快照', async () => {
+  const clue = { text: '照片是谁留下的', evidence: newLine.trim() };
+  const llm = fake({ ...makeExtract(newLine.trim()), newHooks: [clue] }, { ...makeExtract(after), resolvedHooks: ['H1'] });
+  const progress = vi.fn();
+  await editParagraph(book, async () => llm, target(before.scenes[1]!), p, progress);
+  const edited = await book.state();
+  expect(await book.sceneText(2)).toBe(raw.replace(oldLine, newLine));
+  expect(await book.sceneText(3)).toBe(after + '\n');
+  expect(edited.facts.map((f) => f.text)).toEqual([before.facts[0]!.text, newLine.trim(), after]);
+  expect(edited.hooks[0]).toMatchObject({ text: clue.text, opened: 2, resolved: 3, status: 'resolved' });
+  expect(llm.calls[1]!.prompt).toContain(clue.text);
+  expect(progress.mock.calls).toEqual([[2, 3], [3, 3]]);
+  expect(edited.scenes[0]).toEqual(before.scenes[0]);
+  for (const i of [1, 2]) {
+    expect(edited.scenes[i]).toMatchObject({ createdAt: before.scenes[i]!.createdAt, direction: '沿着海岸走', source: 'generated' });
+    expect(edited.scenes[i]!.revision).not.toBe(before.scenes[i]!.revision);
+    expect(edited.scenes[i]!.metrics).toBeUndefined();
+  }
+  await book.undo();
+  expect((await book.state()).facts.map((f) => f.text)).toEqual([before.facts[0]!.text, newLine.trim()]);
+  await book.undo();
+  expect((await book.state()).scenes).toEqual(before.scenes.slice(0, 1));
+});
+
+it('超长场次的末段也参与提取，切分不拆开代理对', async () => {
+  const beginning = '雨'.repeat(5999) + '🗝她走进灯塔。\r\n';
+  const text = beginning + oldLine + '\r\n';
+  await writeFile(book.scenePath(3), text);
+  const llm = fake(makeExtract('她记起了家乡。'), makeExtract(newLine.trim()));
+  await editParagraph(book, async () => llm, target(before.scenes[2]!), {
+    ...p, start: beginning.length, end: beginning.length + oldLine.length,
+  });
+  expect(llm.calls).toHaveLength(2);
+  expect(llm.calls[1]!.prompt).toContain('🗝她走进灯塔。');
+  expect(llm.calls[1]!.prompt).toContain(newLine.trim());
+  expect((await book.state()).facts.at(-1)).toMatchObject({ scene: 3, text: newLine.trim() });
+  expect(await book.sceneText(3)).toBe(text.replace(oldLine, newLine));
+});
+
+it.each([
+  ['前文。\n旧段\r\n\t\r\n后文。', '甲说。\n\r\n乙答。', '前文。\n甲说。\r\n\r\n乙答。\r\n\t\r\n后文。'],
+  ['开头。\r旧段', '甲。\r\n乙。', '开头。\r甲。\r乙。'],
+  ['旧段', '甲。\r乙。', '甲。\n乙。'],
+  ['旧段\r\n\r\n后文。\t', '', '\r\n后文。\t'],
+  ['前文。\r\n \r\n旧段\r\n\r\n后文。', ' \t', '前文。\r\n \r\n\r\n后文。'],
+  ['前文。\r\n\r\n旧段', '', '前文。\r\n'],
+])('分段或删段均保留其余排版（原稿 %j）', async (rawText, replacement, expected) => {
+  await writeFile(book.scenePath(3), rawText);
+  const start = rawText.indexOf('旧段');
+  await editParagraph(book, async () => fake(makeExtract('读完这段正文。')), target(before.scenes[2]!), {
+    start, end: start + '旧段'.length, original: '旧段', replacement,
+  });
+  expect(await book.sceneText(3)).toBe(expected);
+});
+
+it('只有一个非空段落时保留整场，提示用删除本场', async () => {
+  const rawText = '\r\n \t\r\n唯一的一段。\r\n  ';
+  const original = '唯一的一段。';
+  const start = rawText.indexOf(original);
+  await writeFile(book.scenePath(3), rawText);
+  const make = vi.fn(async () => fake());
+  await expect(editParagraph(book, make, target(before.scenes[2]!), {
+    start, end: start + original.length, original, replacement: '',
+  })).rejects.toMatchObject({ status: 400, message: expect.stringContaining('删除本场') });
+  expect(make).not.toHaveBeenCalled();
+  expect(await book.sceneText(3)).toBe(rawText);
+});
+
+it('中间单删后文前移，可在新场次上续写和撤回', async () => {
+  const progress = vi.fn();
+  await removeScene(book, async () => fake(makeExtract(after)), target(before.scenes[1]!), target(before.scenes[2]!), progress);
+  expect(progress.mock.calls).toEqual([[2, 2]]);
+  const shifted = await book.state();
+  expect(shifted.scenes.map((s) => s.index)).toEqual([1, 2]);
+  expect(sceneRevision(shifted.scenes[1]!)).not.toBe(sceneRevision(before.scenes[1]!));
+  expect(await book.sceneText(2)).toBe(after + '\n');
+  await expect(book.sceneText(3)).rejects.toMatchObject({ code: 'ENOENT' });
+  expect(shifted.facts.map((f) => [f.scene, f.text])).toEqual([[1, before.facts[0]!.text], [2, after]]);
+  const prose = await readFile(new URL('./fixtures/clean.txt', import.meta.url), 'utf8');
+  const plan = { goal: '找出日记', beats: ['翻开日记'], characters: [], newCharacter: '', advanceHooks: [], mustAvoid: [], ending: '合上日记' };
+  const written = await writeNextScene(book, fake(plan, prose, makeExtract(after)));
+  expect(written.index).toBe(3);
+  await book.undo();
+  expect(await book.state()).toEqual(shifted);
+  await book.undo();
+  expect((await book.state()).scenes).toEqual(before.scenes.slice(0, 1));
+});
+
+it('删尾直接恢复起点快照；旧书没有快照时重放保留的前缀', async () => {
+  const make = vi.fn(async () => fake(makeExtract(before.facts[0]!.text)));
+  await truncateScenes(book, make, target(before.scenes[2]!), target(before.scenes[2]!));
+  expect(make).not.toHaveBeenCalled();
+  expect((await book.state()).facts).toEqual(before.facts.slice(0, 2));
+  await rm(book.historyPath(2));
+  await rm(book.historyPath(1));
+  await truncateScenes(book, make, target(before.scenes[1]!), target(before.scenes[1]!));
+  expect(make).toHaveBeenCalledOnce();
+  expect((await book.state()).scenes).toEqual(before.scenes.slice(0, 1));
+  await book.undo();
+  expect((await book.state()).scenes).toEqual([]);
+});
+
+it('同一场号上另一版稿子的快照不能恢复，改从更早的有效快照开始', async () => {
+  const path = book.historyPath(3);
+  const other: State = JSON.parse(await readFile(path, 'utf8'));
+  other.scenes[1]!.summary = '她把相机送到了钟表店。';
+  other.facts[1]!.text = '相机留在钟表店';
+  await writeFile(path, JSON.stringify(other));
+  const progress = vi.fn();
+  const last = target(before.scenes[2]!);
+  await truncateScenes(book, async () => fake(makeExtract(oldLine.trim())), last, last, progress);
+  expect(progress.mock.calls).toEqual([[2, 2]]);
+  expect((await book.state()).facts).toEqual(before.facts.slice(0, 2));
+});
+
+it('版本、范围或原文有误时拒绝操作；重建中模型出错不改原书', async () => {
+  const make = vi.fn(async () => fake());
+  const t = target(before.scenes[1]!);
+  await expect(editParagraph(book, make, { ...t, index: 99 }, p)).rejects.toMatchObject({ status: 404 });
+  await expect(editParagraph(book, make, { ...t, revision: 'old' }, p)).rejects.toMatchObject({ status: 409 });
+  await expect(editParagraph(book, make, t, { ...p, original: '过期的文字' })).rejects.toMatchObject({ status: 409 });
+  await expect(editParagraph(book, make, t, { ...p, start: p.start + 1 })).rejects.toMatchObject({ status: 400 });
+  await expect(editParagraph(book, make, t, { ...p, end: raw.length, original: raw.slice(p.start) })).rejects.toMatchObject({ status: 400 });
+  await expect(truncateScenes(book, make, t, t)).rejects.toMatchObject({ status: 409 });
+  await expect(removeScene(book, make, t, t)).rejects.toMatchObject({ status: 409 });
+  expect(make).not.toHaveBeenCalled();
+  const snapshot = await readFile(book.historyPath(3), 'utf8');
+  const llm = fake(makeExtract(newLine.trim()), 'bad JSON', 'bad JSON', 'bad JSON');
+  await expect(editParagraph(book, async () => llm, t, p)).rejects.toThrow();
+  expect(await book.sceneText(2)).toBe(raw);
+  expect(await book.state()).toEqual(before);
+  expect(await readFile(book.historyPath(3), 'utf8')).toBe(snapshot);
+});

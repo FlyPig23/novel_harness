@@ -169,7 +169,7 @@ async function main(argv: string[]): Promise<number> {
       return 0;
     }
     case 'export': {
-      const text = await book.fullText(await book.state());
+      const text = await book.readConsistent(async () => book.fullText(await book.state()));
       if (v.output) {
         await writeFile(resolveUserPath(v.output), text, 'utf8');
         err(`已导出 ${countChars(text)} 字到 ${resolveUserPath(v.output)}`);

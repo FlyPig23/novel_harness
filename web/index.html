@@ -126,6 +126,30 @@ dialog .head h2 { margin: 0; font-size: 15px; }
 dialog .head .spacer { flex: 1; }
 dialog .body { padding: 20px 28px 28px; }
 dialog .summary { color: var(--secondary); font-size: 13px; background: var(--sunken); border-radius: 8px; padding: 8px 12px; margin-bottom: 16px; }
+#reader[open] { display: flex; flex-direction: column; overflow: hidden; }
+#reader .body { overflow-y: auto; min-height: 0; }
+#reader .head { flex-wrap: wrap; }
+.reader-search, .editor-bar, .reader-delete { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.reader-search { padding: 8px 20px; border-bottom: 1px solid var(--line); }
+.reader-search input { flex: 1 1 140px; min-width: 0; background: var(--bg); border: 1px solid var(--line-strong); border-radius: 6px; padding: 4px 8px; }
+.reader-search output, .editor-hint { color: var(--secondary); font-size: 12px; }
+.book-search { padding: 4px 4px 10px; }
+.book-search form { display: flex; gap: 6px; }
+.book-search input { flex: 1; min-width: 0; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--bg); padding: 4px 8px; }
+.book-search .matches { max-height: 35vh; overflow: auto; }
+.book-search .matches button { display: block; width: 100%; text-align: left; margin-top: 4px; }
+.book-search .matches small { display: block; color: var(--secondary); white-space: pre-wrap; overflow-wrap: anywhere; }
+.reader-paragraph { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 6px 10px; margin: 0 0 10px; }
+.reader-paragraph .prose { margin: 0; overflow-wrap: anywhere; }
+.reader-paragraph mark { color: var(--text); background: var(--warn-soft); }
+.reader-paragraph mark.active { outline: 2px solid var(--accent); }
+.paragraph-editor { grid-column: 1 / -1; background: var(--sunken); border-radius: 8px; padding: 10px; }
+.paragraph-editor label { display: block; font-weight: 600; }
+.paragraph-editor textarea { width: 100%; resize: vertical; border-radius: 6px; border: 1px solid var(--line-strong); background: var(--surface); padding: 8px; }
+.editor-bar { margin-top: 6px; }
+.reader-delete { flex: none; border-top: 1px solid var(--line); padding: 8px 20px; }
+.reader-delete button { color: var(--bad); }
+#readerNote:not(:empty) { padding: 8px 20px; border-top: 1px solid var(--line); }
 
 @media (max-width: 900px) {
   main { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) 40vh; }
@@ -165,7 +189,18 @@ dialog .summary { color: var(--secondary); font-size: 13px; background: var(--su
 </main>
 <dialog id="reader">
   <div class="head"><h2 id="readerTitle"></h2><span class="spacer"></span><span id="readerActions"></span><button class="ghost" id="readerClose" aria-label="关闭">关闭</button></div>
-  <div class="body"><div class="summary" id="readerSummary"></div><div class="prose" id="readerText"></div></div>
+  <div class="reader-search">
+    <input id="readerQuery" type="search" aria-label="搜索本场正文" placeholder="在本场找字词">
+    <button type="button" id="readerPrev" class="small">上一处</button><button type="button" id="readerNext" class="small">下一处</button>
+    <output id="readerMatches" aria-live="polite"></output>
+  </div>
+  <div class="body">
+    <div class="summary" id="readerSummary"></div><div id="readerText"></div>
+  </div>
+  <div class="reader-delete">
+    <button type="button" id="readerRemove">只删本场</button><button type="button" id="readerTruncate">从本场删到书末</button>
+  </div>
+  <div id="readerNote" role="status" aria-live="polite"></div>
 </dialog>
 <script>
 'use strict';
@@ -187,6 +222,9 @@ const num = (x) => Math.round(x).toLocaleString('zh-CN');
 
 let book = null;
 let busy = false;
+let localBusy = false;
+let busyTimer;
+let bookRequest = 0;
 let tab = 'scenes';
 
 // ---------- 右侧面板 ----------
@@ -202,7 +240,7 @@ const TABS = [
 function renderTabs() {
   $('tabs').replaceChildren(...TABS.map(([key, name, count]) => {
     const c = book ? count(book) : null;
-    return el('button', { role: 'tab', 'aria-selected': String(tab === key), onclick: () => { tab = key; renderTabs(); renderPane(); } },
+    return el('button', { role: 'tab', 'aria-selected': String(tab === key), onclick: () => { if (key !== tab) readerRequest++; tab = key; renderTabs(); renderPane(); } },
       name, c === null ? null : el('span', { class: 'count' }, c));
   }));
 }
@@ -217,13 +255,55 @@ function sceneTags(s) {
   return tags;
 }
 
+const fullQuery = el('input', { type: 'search', placeholder: '输入书中原句或关键词', 'aria-label': '搜索全文' });
+const fullSearchNote = el('div', { role: 'status', class: 'info' });
+const fullMatches = el('div', { class: 'matches' });
+const fullSearch = el('div', { class: 'book-search' },
+  el('form', { onsubmit: (e) => { e.preventDefault(); searchBook(); } }, fullQuery, el('button', { type: 'submit' }, '搜索全文')),
+  fullSearchNote, fullMatches);
+const sceneList = el('div');
+let searchSequence = 0;
+let searchedTerm = '';
+
+function resetBookSearch(note = '') {
+  searchSequence++;
+  searchedTerm = '';
+  fullMatches.replaceChildren();
+  fullSearchNote.textContent = note;
+}
+fullQuery.oninput = () => resetBookSearch();
+
+async function searchBook() {
+  const term = fullQuery.value.trim();
+  resetBookSearch();
+  if (!term) return;
+  const request = searchSequence;
+  searchedTerm = term;
+  fullSearchNote.textContent = '正在搜索…';
+  try {
+    const r = await fetch(`/api/scenes/search?q=${encodeURIComponent(term)}`);
+    const data = await r.json();
+    if (request !== searchSequence) return;
+    if (r.status === 404) throw new Error('请重启正在运行的 nh serve，再刷新网页。');
+    if (!r.ok) throw new Error(data.error ?? `HTTP ${r.status}`);
+    fullSearchNote.textContent = data.truncated ? `显示前 ${data.matches.length} 个匹配段落，可输入更长的原句。`
+      : data.matches.length ? `找到 ${data.matches.length} 个段落` : '全书没有找到';
+    fullMatches.replaceChildren(...data.matches.map((m) => el('button', {
+      type: 'button', onclick: () => openScene(m.index, { ...m, term, request }),
+    }, `第 ${m.index} 场 · 第 ${m.paragraph} 段`, el('small', {}, m.snippet))));
+  } catch (e) {
+    if (request === searchSequence) fullSearchNote.textContent = `未能搜索：${e.message}`;
+  }
+}
+
 function renderPane() {
   const pane = $('pane');
   if (!book) return pane.replaceChildren(el('div', { class: 'empty' }, '读取中…'));
   const st = book.state;
   if (tab === 'scenes') {
-    if (!st.scenes.length) return pane.replaceChildren(el('div', { class: 'empty' }, '还没有任何一场。输入方向就能写第一场。'));
-    pane.replaceChildren(...[...st.scenes].reverse().map((s) => el('div', { class: 'item clickable', tabindex: '0', onclick: () => openScene(s.index), onkeydown: (e) => { if (e.key === 'Enter') openScene(s.index); } },
+    if (fullSearch.parentNode !== pane) pane.replaceChildren(fullSearch, sceneList);
+    if (!st.scenes.length) return sceneList.replaceChildren(el('div', { class: 'empty' }, '还没有任何一场。输入方向就能写第一场。'));
+    sceneList.replaceChildren(...[...st.scenes].reverse().map((s) => el('div', { class: 'item clickable', tabindex: '0', onclick: () => openScene(s.index), onkeydown: (e) => { if (e.key === 'Enter') openScene(s.index); } },
       el('div', { class: 'row' }, el('span', { class: 'name' }, `第 ${s.index} 场`), el('span', { class: 'sub' }, `${num(s.chars)} 字`), ...sceneTags(s)),
       s.direction ? el('div', { class: 'sub clamp', title: s.direction }, `方向：${s.direction}`) : null,
       el('div', { class: 'text clamp' }, s.summary))));
@@ -481,22 +561,24 @@ function openDocs(which = 'intent', focus = true) {
 
 window.addEventListener('beforeunload', (e) => {
   if (!book) return;
-  if (['intent', 'genre', 'focus', 'relations'].some((w) => docDrafts[w] !== null && docDrafts[w] !== book[w])) e.preventDefault();
+  if (readerView?.pending || paragraphDirty() || ['intent', 'genre', 'focus', 'relations'].some((w) => docDrafts[w] !== null && docDrafts[w] !== book[w])) e.preventDefault();
 });
 
+function sceneTarget(scene) { return { index: scene.index, revision: scene.revision ?? scene.createdAt }; }
+
 function sceneActions(scene, fromReader = false) {
-  const expectedScene = { index: scene.index, revision: scene.revision ?? scene.createdAt };
+  const expectedScene = sceneTarget(scene);
   function button(input, label) {
     return el('button', {
       type: 'button', disabled: true, 'data-scene-index': scene.index, 'data-revision': expectedScene.revision,
       onclick: () => {
-        if (fromReader) $('reader').close();
+        if (fromReader && !closeReader()) return;
         act(input, expectedScene);
       },
     }, label);
   }
   return el('span', { class: 'actions' },
-    scene.source === 'imported' ? null : button('/rewrite', '重写这一场'), button('/undo', '撤回这一场'));
+    scene.source === 'imported' ? null : button('/rewrite', '重写这一场'), fromReader ? null : button('/undo', '撤回这一场'));
 }
 
 function updateSceneActions() {
@@ -506,30 +588,274 @@ function updateSceneActions() {
     b.disabled = busy || !current;
     b.title = current ? '' : '只能修改当前最后一场的最新版本';
   }
+  updateReaderControls();
 }
 
-async function openScene(index) {
+// 阅读器里的段落、末场和版本都取自打开时的正文；确认后仍由服务端复核。
+let readerView = null;
+let readerRequest = 0;
+
+function readerNote(text, error = false) {
+  $('readerNote').textContent = text;
+  $('readerNote').className = error ? 'error' : 'info';
+}
+
+function paragraphDirty() {
+  const edit = readerView?.edit;
+  return edit && edit.input.value !== edit.paragraph.original;
+}
+
+function closeReader() {
+  if (readerView?.pending || (paragraphDirty() && !confirm('放弃这段尚未保存的修改并关闭？'))) return false;
+  $('reader').close();
+  readerView = null;
+  return true;
+}
+$('readerClose').onclick = closeReader;
+$('reader').addEventListener('cancel', (e) => { e.preventDefault(); closeReader(); });
+
+async function readScene(index) {
   const r = await fetch(`/api/scenes/${index}`);
   const s = await r.json();
-  if (!r.ok) return addCard('出错').append(el('div', { class: 'error' }, s.error));
-  const last = book.state.scenes.at(-1);
-  $('readerTitle').textContent = `第 ${index} 场 · ${num(s.chars)} 字`;
-  $('readerSummary').textContent = s.meta.summary;
-  $('readerText').textContent = s.text;
-  $('readerActions').replaceChildren(...(last?.index === index ? [sceneActions(s.meta, true)] : []));
-  updateSceneActions();
-  $('reader').showModal();
+  if (!r.ok) throw Object.assign(new Error(s.error ?? `HTTP ${r.status}`), { status: r.status });
+  if (typeof s.rawText !== 'string' || !s.last || typeof s.last.revision !== 'string') {
+    throw new Error('请重启正在运行的 nh serve，再刷新网页。');
+  }
+  return s;
 }
-$('readerClose').onclick = () => $('reader').close();
+
+async function openScene(index, hit) {
+  const request = ++readerRequest;
+  const fromTab = tab;
+  try {
+    const s = await readScene(index);
+    if (request !== readerRequest || tab !== fromTab || (hit && hit.request !== searchSequence)) return;
+    if (hit && sceneTarget(s.meta).revision !== hit.revision) return resetBookSearch('本场已更新，请重新搜索。');
+    $('readerQuery').value = hit?.term ?? '';
+    showReader(s);
+    $('reader').showModal();
+    if (hit) {
+      const first = readerView.hits.findIndex((h) => h.number === hit.paragraph);
+      if (first >= 0 && readerView.paragraphs[hit.paragraph - 1]?.start === hit.start) showHit(first);
+      else readerNote('该处原文已变化，请重新搜索。', true);
+    } else $('reader').querySelector('.body').scrollTop = 0;
+  } catch (e) {
+    if (request !== readerRequest || tab !== fromTab || (hit && hit.request !== searchSequence)) return;
+    if (hit && e.status === 404) resetBookSearch('该场已删除，请重新搜索。');
+    else addCard('未能打开本场').append(el('div', { class: 'error' }, e.message));
+  }
+}
+
+function showReader(s) {
+  const view = { index: s.index, revision: sceneTarget(s.meta).revision, last: s.last, paragraphs: [], hits: [], hit: 0, edit: null, pending: false };
+  readerView = view;
+  $('readerTitle').textContent = `第 ${s.index} 场 · ${num(s.chars)} 字`;
+  $('readerSummary').textContent = s.meta.summary;
+  // 正则索引和 slice 使用相同的 UTF-16 偏移。空行、段首缩进和 CRLF 仍在原文件中。
+  for (const match of s.rawText.matchAll(/[^\r\n]+/g)) {
+    if (!match[0].trim()) continue;
+    const number = view.paragraphs.length + 1;
+    const prose = el('p', { class: 'prose' }, match[0]);
+    const button = el('button', { type: 'button', class: 'ghost small', onclick: () => editParagraph(paragraph) }, `改第 ${number} 段`);
+    const paragraph = { number, start: match.index, end: match.index + match[0].length, original: match[0], prose, button, row: el('div', { class: 'reader-paragraph' }, prose, button) };
+    view.paragraphs.push(paragraph);
+  }
+  $('readerText').replaceChildren(...view.paragraphs.map((p) => p.row));
+  $('readerActions').replaceChildren(...(view.last.index === s.index ? [sceneActions(s.meta, true)] : []));
+  $('readerRemove').hidden = view.last.index === s.index;
+  $('readerTruncate').textContent = view.last.index === s.index ? '删除最后一场' : '从本场删到书末';
+  readerNote('');
+  findInScene(false);
+  updateSceneActions();
+}
+
+function findInScene(scroll) {
+  const view = readerView;
+  if (!view) return;
+  const term = $('readerQuery').value;
+  view.hits = [];
+  view.hit = 0;
+  for (const p of view.paragraphs) {
+    const pieces = document.createDocumentFragment();
+    let offset = 0;
+    let at = term ? p.original.indexOf(term) : -1;
+    while (at !== -1) {
+      const mark = el('mark', {}, term);
+      pieces.append(p.original.slice(offset, at), mark);
+      view.hits.push({ mark, number: p.number });
+      offset = at + term.length;
+      at = p.original.indexOf(term, offset);
+    }
+    p.prose.replaceChildren(pieces, p.original.slice(offset));
+  }
+  $('readerPrev').disabled = $('readerNext').disabled = view.hits.length < 2;
+  showHit(0, scroll);
+}
+
+function showHit(step, scroll = true) {
+  const view = readerView;
+  const count = view.hits.length;
+  if (!count) {
+    $('readerMatches').textContent = $('readerQuery').value ? '本场没有找到' : '';
+    return;
+  }
+  view.hits[view.hit].mark.classList.remove('active');
+  view.hit = (view.hit + step + count) % count;
+  const { mark, number } = view.hits[view.hit];
+  mark.classList.add('active');
+  $('readerMatches').textContent = `${view.hit + 1}/${count} · 第 ${number} 段`;
+  if (scroll) mark.scrollIntoView({ block: 'center' });
+}
+$('readerQuery').oninput = () => findInScene(true);
+$('readerQuery').onkeydown = (e) => {
+  if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); showHit(e.shiftKey ? -1 : 1); }
+};
+$('readerPrev').onclick = () => showHit(-1);
+$('readerNext').onclick = () => showHit(1);
+
+function updateReaderControls() {
+  const view = readerView;
+  if (!view) return;
+  const blocked = busy || view.pending;
+  $('readerClose').disabled = view.pending;
+  $('readerRemove').disabled = $('readerTruncate').disabled = blocked;
+  for (const p of view.paragraphs) p.button.disabled = blocked;
+  const edit = view.edit;
+  if (!edit) return;
+  edit.input.readOnly = view.pending;
+  edit.cancel.disabled = view.pending;
+  const invalid = view.paragraphs.length === 1 && !edit.input.value.trim();
+  edit.save.disabled = blocked || !paragraphDirty() || invalid;
+  edit.hint.textContent = invalid ? '这是本场唯一的段落。要移除整场，请使用下方的删除按钮。'
+    : '可换行拆段，也可清空以移除这段。保存时会调用模型，重新整理本场和后文的资料。后文正文保留。';
+}
+
+function editParagraph(p) {
+  const view = readerView;
+  if (busy || view.pending) return;
+  if (view.edit?.paragraph === p) { view.edit.input.focus(); return; }
+  if (paragraphDirty() && !confirm('放弃尚未保存的修改，改另一段？')) return;
+  view.edit?.form.remove();
+  const input = el('textarea', { id: 'paragraphDraft', rows: 4, oninput: updateReaderControls });
+  input.value = p.original;
+  const save = el('button', { type: 'submit', class: 'primary' }, '保存这段');
+  const cancel = el('button', { type: 'button', onclick: () => {
+    if (paragraphDirty() && !confirm('放弃这段尚未保存的修改？')) return;
+    form.remove(); view.edit = null; readerNote(''); p.button.focus();
+  } }, '取消');
+  const hint = el('div', { class: 'editor-hint', id: 'paragraphHint' });
+  input.setAttribute('aria-describedby', 'paragraphHint');
+  const form = el('form', { class: 'paragraph-editor', onsubmit: (e) => { e.preventDefault(); saveParagraph(); } },
+    el('label', { for: 'paragraphDraft' }, `编辑第 ${p.number} 段`), input, hint, el('div', { class: 'editor-bar' }, save, cancel));
+  view.edit = { paragraph: p, form, input, hint, save, cancel };
+  p.row.append(form);
+  readerNote('');
+  updateReaderControls();
+  input.focus();
+}
+
+async function postScene(view, op, body) {
+  const r = await post(`/api/scenes/${view.index}/${op}`, body, { accept: 'application/x-ndjson' });
+  if (r.ok && r.headers.get('content-type')?.includes('application/x-ndjson')) {
+    let complete = false;
+    for await (const event of jsonLines(r)) {
+      if (event.error) throw new Error(event.error);
+      if (event.progress) readerNote(event.progress);
+      if (event.ok === true) complete = true;
+    }
+    if (!complete) throw new Error('连接中断，请核对书中最新正文');
+    return;
+  }
+  const data = await r.json();
+  if (!r.ok || !data.ok) throw new Error(data.error ?? `HTTP ${r.status}`);
+}
+
+async function saveParagraph() {
+  const view = readerView;
+  const { paragraph: p, input, save } = view.edit;
+  if (save.disabled) return;
+  view.pending = true;
+  setBusy(true, '保存段落');
+  readerNote('正在保存这段，并按场次重新整理资料。场次越多，等待时间越长。');
+  let saved = false;
+  try {
+    const replacement = input.value;
+    await postScene(view, 'paragraph', { revision: view.revision, start: p.start, end: p.end, original: p.original, replacement });
+    saved = true;
+    const updated = await readScene(view.index);
+    showReader(updated);
+    const nearest = Math.min(p.number, readerView.paragraphs.length) - 1;
+    readerView.paragraphs[nearest]?.row.scrollIntoView({ block: 'center' });
+    const count = replacement.split(/\r\n|\r|\n/).filter((line) => line.trim()).length;
+    const result = count > 1 ? `原第 ${p.number} 段已拆为 ${count} 段` : count === 0 ? `已移除原第 ${p.number} 段` : `第 ${p.number} 段已保存`;
+    readerNote(`${result}，本场和后文的资料已更新。`);
+  } catch (e) {
+    readerNote(saved ? `段落已保存，读回最新正文失败：${e.message}。请重新打开本场。` : `未能确认保存：${e.message}。修改仍在编辑框中。`, true);
+    if (!saved) $('readerNote').append(' ', el('button', { class: 'small', type: 'button', onclick: () => {
+      input.focus(); input.select();
+    } }, '选中修改稿以便复制'));
+  } finally {
+    view.pending = false;
+    if (saved && readerView === view) { view.edit.form.remove(); view.edit = null; }
+    setBusy(false);
+    await refresh();
+  }
+}
+
+const sceneRange = (from, to) => from === to ? `第 ${from} 场` : `第 ${from}–${to} 场`;
+async function deleteScenes(onlyOne) {
+  const view = readerView;
+  if (busy || view.pending) return;
+  const { index, last } = view;
+  const range = sceneRange(index, onlyOne ? index : last.index);
+  const effect = onlyOne && index < last.index
+    ? `${sceneRange(index + 1, last.index)}的正文保留，将前移一场并重新整理资料。`
+    : index === 1 ? '删除后这本书将没有正文。' : `删除后书末为第 ${index - 1} 场。`;
+  if (!confirm(`确认删除${range}？\n\n${effect}删除的原稿会归档。${paragraphDirty() ? '\n编辑框里尚未保存的修改也将丢弃。' : ''}`)) return;
+  view.pending = true;
+  setBusy(true, `删除${range}`);
+  readerNote(`正在删除${range}并更新资料，请稍候。`);
+  try {
+    await postScene(view, onlyOne ? 'remove' : 'truncate', { revision: view.revision, expectedLast: last });
+    readerView = null;
+    $('reader').close();
+    addCard('已删除').append(el('div', { class: 'info' }, `${range}的原稿已归档。`));
+  } catch (e) {
+    readerNote(`未能确认删除：${e.message}。请核对最新场次后再操作。`, true);
+  } finally {
+    view.pending = false;
+    setBusy(false);
+    await refresh();
+  }
+}
+$('readerRemove').onclick = () => deleteScenes(true);
+$('readerTruncate').onclick = () => deleteScenes(false);
 
 // ---------- 状态 ----------
 async function refresh() {
+  const request = ++bookRequest;
   let r;
   try {
     r = await fetch('/api/book');
+    if (request !== bookRequest) return false;
+    if (r.status === 409) {
+      clearTimeout(busyTimer);
+      busyTimer = setTimeout(refresh, 500);
+      if (!localBusy) setBusy(true, '正在更新书稿', true);
+      return false;
+    }
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    book = await r.json();
+    const next = await r.json();
+    if (request !== bookRequest) return false;
+    if (searchedTerm && book) {
+      const old = book.state.scenes;
+      const changed = old.length !== next.state.scenes.length || old.some((s, i) =>
+        s.index !== next.state.scenes[i].index || sceneTarget(s).revision !== sceneTarget(next.state.scenes[i]).revision);
+      if (changed) resetBookSearch('书中场次已更新，请重新搜索。');
+    }
+    book = next;
   } catch (e) {
+    if (request !== bookRequest) return false;
     $('dot').classList.add('busy');
     $('statusText').textContent = '连不上服务，确认 nh serve 还在运行后刷新页面';
     return false;
@@ -537,14 +863,18 @@ async function refresh() {
   document.title = `${book.title} · novel-harness`;
   $('title').textContent = book.title;
   $('meta').textContent = `${book.state.scenes.length} 场 · ${num(book.totalChars)} 字 · 模型 ${book.model} · 每场约 ${book.sceneChars} 字${book.consistencyCheck ? '' : ' · 一致性检查已关闭'}`;
-  if (!busy) setBusy(Boolean(book.busy), book.busy);
-  else updateSceneActions();
+  clearTimeout(busyTimer);
+  if (!localBusy) {
+    setBusy(Boolean(book.busy), book.busy, true);
+    if (book.busy) busyTimer = setTimeout(refresh, 1500);
+  } else updateSceneActions();
   renderTabs();
   renderPane();
   return true;
 }
 
-function setBusy(on, label) {
+function setBusy(on, label, fromServer = false) {
+  if (!fromServer) localBusy = on;
   busy = on;
   $('dot').classList.toggle('busy', on);
   $('statusText').textContent = on ? `正在处理：${label}` : '空闲';
@@ -569,8 +899,28 @@ function addCard(label) {
   return card;
 }
 
-function post(url, body) {
-  return fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+function post(url, body, headers = {}) {
+  return fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+}
+
+async function* jsonLines(response) {
+  const reader = response.body.getReader();
+  const dec = new TextDecoder();
+  let buf = '';
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      buf += done ? dec.decode() : dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i);
+        buf = buf.slice(i + 1);
+        if (line.trim()) yield JSON.parse(line);
+      }
+      if (done) break;
+    }
+    if (buf.trim()) yield JSON.parse(buf);
+  } finally { reader.releaseLock(); }
 }
 
 /** 把一条输入交给服务端，按行读回进度并画出来。 */
@@ -590,21 +940,8 @@ async function act(input, expectedScene) {
     return;
   }
   const view = new Turn();
-  const reader = r.body.getReader();
-  const dec = new TextDecoder();
-  let buf = '';
   try {
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buf += dec.decode(value, { stream: true });
-      let i;
-      while ((i = buf.indexOf('\n')) >= 0) {
-        const line = buf.slice(0, i);
-        buf = buf.slice(i + 1);
-        if (line.trim()) await view.handle(JSON.parse(line));
-      }
-    }
+    for await (const event of jsonLines(r)) await view.handle(event);
   } catch (e) {
     view.fail(`连接断开：${e.message}。正在写的一场会在服务端写完并保存，刷新页面就能看到。`);
   }

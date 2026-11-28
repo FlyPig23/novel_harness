@@ -428,7 +428,7 @@ function retryNoteFor(problems: string[], rep: RepetitionReport, copied: string,
 const GUIDE_LEAD = '称呼各叫各的，不要跟着别人改：';
 
 /** advanceHooks：规划说这一场要推进的悬念，固定放进去 */
-async function extract(
+export async function extract(
   book: Book, llm: Llm, state: State, sceneText: string, mem?: Memory, advanceHooks: string[] = [],
 ): Promise<{ ex: Extract; sections: Sections }> {
   mem ??= await Memory.load(book, state);
@@ -449,7 +449,7 @@ async function extract(
   return { ex, sections: s };
 }
 
-const relationOptions = async (book: Book, cfg: Config) =>
+export const relationOptions = async (book: Book, cfg: Config) =>
   (cfg.relations ? { authored: authoredLines(await book.controlDoc('relations')) } : null);
 
 async function saveRun(dir: string, files: Record<string, unknown>): Promise<void> {

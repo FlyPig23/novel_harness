@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Server } from 'node:http';
@@ -83,4 +83,65 @@ it('同一场以相同正文重写后，旧卡片和旧阅读器均不能修改�
   expect((await post('/undo', { index: 1 })).status).toBe(400);
   expect(makeLlm).toHaveBeenCalledTimes(2);
   expect((await book.state()).scenes.at(-1)?.revision).toBe(latest.revision);
+});
+
+it('网页按原文件定位重复段落，保存期间拒绝删除，保存后支持单删和截尾', async () => {
+  const line = '同一行。';
+  const raw = `  🗝️ 开头\r\n${line}\r\n\r\n${line}\r\n`;
+  const state = await book.state();
+  for (const [i, text] of [raw, '中间一场。', '最后一场。'].entries()) {
+    state.scenes.push({ index: i + 1, source: 'imported', createdAt: `v${i}`, chars: text.length, summary: text.trim() });
+    await book.commit(text, state);
+  }
+  await writeFile(book.scenePath(1), raw);
+  const read = async (index: number) => (await fetch(`${url}api/scenes/${index}`)).json();
+  const change = (index: number, op: string, body: unknown, accept = 'application/json') => fetch(`${url}api/scenes/${index}/${op}`, {
+    method: 'POST', headers: { 'content-type': 'application/json', accept }, body: JSON.stringify(body),
+  });
+  const first = await read(1);
+  expect(first.text).toBe(raw.trim());
+  expect(first.rawText).toBe(raw);
+  expect(first.last).toEqual({ index: 3, revision: 'v2' });
+  const search = () => fetch(`${url}api/scenes/search?q=${encodeURIComponent(line)}`).then((r) => r.json());
+  const found = await search();
+  expect(found.matches.map((hit: { paragraph: number }) => hit.paragraph)).toEqual([2, 3]);
+  const { start } = found.matches[1];
+  expect(start).toBe(raw.lastIndexOf(line));
+  const edit = { start, end: start + line.length, original: line, replacement: '改动的那一行。', revision: 'v0' };
+  expect((await change(1, 'paragraph', { ...edit, start: -1 })).status).toBe(400);
+  expect((await change(1, 'remove', { revision: 'v0' })).status).toBe(400);
+
+  const entered = Promise.withResolvers<void>();
+  const resume = Promise.withResolvers<void>();
+  const faux = fauxProvider();
+  const models = createModels();
+  models.setProvider(faux.provider);
+  const extraction = JSON.stringify({ summary: '正文已核对。', characters: [], newHooks: [], resolvedHooks: [], facts: [] });
+  faux.setResponses(Array.from({ length: 4 }, () => fauxAssistantMessage(extraction)));
+  const llm = new Llm(models, faux.getModel(), true);
+  makeLlm.mockImplementationOnce(async () => { entered.resolve(); await resume.promise; return llm; });
+  const saving = change(1, 'paragraph', edit);
+  try {
+    await Promise.race([entered.promise, saving.then((r) => { throw new Error(`保存意外结束 ${r.status}`); })]);
+    expect((await change(1, 'truncate', { revision: 'v0', expectedLast: first.last })).status).toBe(409);
+  } finally {
+    resume.resolve();
+  }
+  expect(await (await saving).json()).toEqual({ ok: true });
+  expect((await read(1)).rawText).toBe(raw.slice(0, start) + edit.replacement + raw.slice(edit.end));
+  expect((await search()).matches).toHaveLength(1);
+  expect((await change(1, 'truncate', { revision: 'v0', expectedLast: first.last })).status).toBe(409);
+  const middle = await read(2);
+  makeLlm.mockResolvedValueOnce(llm);
+  const removing = await change(2, 'remove', { revision: middle.meta.revision, expectedLast: middle.last }, 'application/x-ndjson');
+  expect(removing.headers.get('content-type')).toContain('application/x-ndjson');
+  const messages = (await removing.text()).trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  expect(messages[0].progress).toContain('第 2 场');
+  expect(messages.at(-1)).toEqual({ ok: true });
+  const last = await read(2);
+  expect(last.text).toBe('最后一场。');
+  expect((await fetch(`${url}api/scenes/3`)).status).toBe(404);
+  const current = await read(1);
+  expect((await change(1, 'truncate', { revision: current.meta.revision, expectedLast: last.last })).status).toBe(200);
+  expect((await (await fetch(`${url}api/book`)).json()).state.scenes).toEqual([]);
 });

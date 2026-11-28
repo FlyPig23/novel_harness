@@ -7,30 +7,50 @@ import { readFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { SceneTargetSchema, type Book } from './book.js';
+import { z } from 'zod';
+import { sceneRevision, SceneTargetSchema, type Book } from './book.js';
 import { LIMITS } from './context.js';
 import { readGenreCheck } from './genre-check.js';
 import type { Llm } from './llm.js';
+import { editParagraph, removeScene, truncateScenes } from './manuscript.js';
+import { searchManuscript } from './manuscript-search.js';
 import { describeAction, parseInput, runAction } from './session.js';
 import { countChars } from './text.js';
 
 const PAGE = join(dirname(fileURLToPath(import.meta.url)), '..', 'web', 'index.html');
 const MAX_BODY = 64 * 1024;
+// 编辑时同时提交原段和新段；导入的旧稿可以有很长的自然段。
+const MAX_PARAGRAPH_BODY = 4 * 1024 * 1024;
+const ParagraphSchema = z.object({
+  start: z.number().int().nonnegative(), end: z.number().int().positive(),
+  original: z.string().min(1), replacement: z.string(),
+});
 
 function send(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
   res.end(JSON.stringify(body));
 }
 
-async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+function startStream(res: ServerResponse) {
+  res.writeHead(200, {
+    'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff',
+  });
+}
+
+async function readJson(req: IncomingMessage, limit: number): Promise<Record<string, unknown>> {
   let size = 0;
   const chunks: Buffer[] = [];
   for await (const c of req) {
     size += (c as Buffer).length;
-    if (size > MAX_BODY) throw Object.assign(new Error('请求太大'), { status: 413 });
+    if (size > limit) throw Object.assign(new Error('请求太大'), { status: 413 });
     chunks.push(c as Buffer);
   }
-  const data = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+  let data;
+  try {
+    data = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+  } catch {
+    throw Object.assign(new Error('请求需要有效的 JSON'), { status: 400 });
+  }
   if (typeof data !== 'object' || data === null || Array.isArray(data)) throw Object.assign(new Error('请求格式不对'), { status: 400 });
   return data as Record<string, unknown>;
 }
@@ -78,14 +98,24 @@ export function createBookServer(book: Book, opts: ServeOptions): Server {
           res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
           return res.end(await readFile(PAGE));
         }
-        if (url.pathname === '/api/book') return send(res, 200, await bookInfo(book, busy));
+        if (url.pathname === '/api/book') return send(res, 200, await book.readConsistent(() => bookInfo(book, busy)));
+        if (url.pathname === '/api/scenes/search') {
+          const query = url.searchParams.get('q') ?? '';
+          return send(res, 200, await searchManuscript(book, query));
+        }
         const m = url.pathname.match(/^\/api\/scenes\/(\d+)$/);
         if (m) {
           const index = Number(m[1]);
-          const meta = (await book.state()).scenes.find((s) => s.index === index);
-          if (!meta) return send(res, 404, { error: `没有第 ${index} 场` });
-          const text = (await book.sceneText(index)).trim();
-          return send(res, 200, { index, text, chars: countChars(text), meta });
+          const scene = await book.readConsistent(async () => {
+            const { scenes } = await book.state();
+            const meta = scenes.find((s) => s.index === index);
+            if (!meta) return null;
+            const rawText = await book.sceneText(index);
+            const last = scenes.at(-1)!;
+            return { index, text: rawText.trim(), rawText, chars: countChars(rawText), meta,
+              last: { index: last.index, revision: sceneRevision(last) } };
+          });
+          return scene ? send(res, 200, scene) : send(res, 404, { error: `没有第 ${index} 场` });
         }
         return send(res, 404, { error: '没有这个地址' });
       }
@@ -95,7 +125,53 @@ export function createBookServer(book: Book, opts: ServeOptions): Server {
       if (!req.headers['content-type']?.startsWith('application/json')) return send(res, 415, { error: '只接受 JSON' });
       const origin = req.headers.origin;
       if (origin && origin !== `http://${host}`) return send(res, 403, { error: '只接受本页发来的请求' });
-      const body = await readJson(req);
+      const manuscriptRoute = url.pathname.match(/^\/api\/scenes\/(\d+)\/(paragraph|remove|truncate)$/);
+      const body = await readJson(req, manuscriptRoute?.[2] === 'paragraph' ? MAX_PARAGRAPH_BODY : MAX_BODY);
+
+      if (manuscriptRoute) {
+        if (busy) return send(res, 409, { error: `正在处理：${busy}` });
+        const target = SceneTargetSchema.safeParse({ index: Number(manuscriptRoute[1]), revision: body.revision });
+        if (!target.success) return send(res, 400, { error: '需要有效的场号和版本，请重新打开这一场。' });
+        const operation = manuscriptRoute[2];
+        const streaming = req.headers.accept?.includes('application/x-ndjson');
+        let heartbeat: NodeJS.Timeout | undefined;
+        const progress = (index: number, lastIndex: number) => {
+          busy = `正在整理第 ${index} 场的资料（至第 ${lastIndex} 场）`;
+          if (!streaming || res.destroyed) return;
+          if (!res.headersSent) {
+            startStream(res);
+            heartbeat = setInterval(() => { if (!res.destroyed) res.write('\n'); }, 20_000);
+          }
+          res.write(JSON.stringify({ progress: busy }) + '\n');
+        };
+        try {
+          if (operation === 'paragraph') {
+            const change = ParagraphSchema.safeParse(body);
+            if (!change.success) return send(res, 400, { error: '需要段落的位置、原文和修改后的文字。' });
+            busy = `修改第 ${target.data.index} 场的段落`;
+            await editParagraph(book, opts.makeLlm, target.data, change.data, progress);
+          } else {
+            const last = SceneTargetSchema.safeParse(body.expectedLast);
+            if (!last.success) return send(res, 400, { error: '需要确认书末的位置和版本，请重新打开这一场。' });
+            if (operation === 'remove') {
+              busy = `删除第 ${target.data.index} 场`;
+              await removeScene(book, opts.makeLlm, target.data, last.data, progress);
+            } else {
+              busy = `删除第 ${target.data.index} 场到书末`;
+              await truncateScenes(book, opts.makeLlm, target.data, last.data, progress);
+            }
+          }
+          if (!res.headersSent) return send(res, 200, { ok: true });
+          res.end(JSON.stringify({ ok: true }) + '\n');
+        } catch (e) {
+          if (!res.headersSent) throw e;
+          res.end(JSON.stringify({ error: e instanceof Error ? e.message : String(e) }) + '\n');
+        } finally {
+          clearInterval(heartbeat);
+          busy = null;
+        }
+        return;
+      }
 
       if (url.pathname === '/api/doc') {
         if (busy) return send(res, 409, { error: `正在处理“${busy}”，处理完再保存` });
@@ -117,9 +193,7 @@ export function createBookServer(book: Book, opts: ServeOptions): Server {
         }
         if (busy) return send(res, 409, { error: `正在处理：${busy}` });
         busy = describeAction(action);
-        res.writeHead(200, {
-          'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff',
-        });
+        startStream(res);
         const write = (e: object) => { if (!res.writableEnded && !res.destroyed) res.write(JSON.stringify(e) + '\n'); };
         write({ type: 'action', action, label: busy });
         try {
