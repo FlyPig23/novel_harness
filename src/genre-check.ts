@@ -95,7 +95,7 @@ function threadRecords(state: State): StoredThread[] {
   ].map(({ h, status }) => ({ h, status, source: fingerprint(String(h.opened), revisions.get(h.opened) ?? '', h.text, h.evidence ?? '') }));
   const indistinguishable = new Map<string, string>();
   for (const [source, siblings] of Map.groupBy(hooks, (x) => x.source)) {
-    if (siblings.length > 1) indistinguishable.set(source, fingerprint(...siblings.map(({ h }) => h.id).sort()));
+    if (siblings.length > 1) indistinguishable.set(source, fingerprint(JSON.stringify(siblings.map(({ h }) => h.id).sort())));
   }
   return [
     ...hooks.map(({ h, status, source }) => ({
@@ -143,6 +143,8 @@ export async function readGenreCheck(book: Book, state?: State): Promise<GenreCh
       matches = unique && checkedScenes.has(t.scene) && group[0]!.item.id === t.id ? group : [];
     } else {
       // 事实编号是数组位置，删去前面的条目以后会移动。
+      // 同场同文的重复事实一起删除，只保留一份回收记录。
+      if (group.length && group.every((r) => r.status === 'removed')) return [];
       matches = unique ? group : group.filter((r) => r.item.id === t.id);
     }
     const now = matches.length === 1 ? matches[0] : undefined;
