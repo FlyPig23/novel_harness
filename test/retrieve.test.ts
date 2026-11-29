@@ -6,7 +6,8 @@ import { describe, expect, it } from 'vitest';
 import { LIMITS } from '../src/context.js';
 import { Llm } from '../src/llm.js';
 import { writeNextScene } from '../src/pipeline.js';
-import { Index, Memory, buildQuery, chunkParagraphs, pick, recentStart, type Candidate } from '../src/retrieve.js';
+import { Index, Memory, buildQuery, chunkParagraphs, nameBigrams, pick, recentStart, type Candidate } from '../src/retrieve.js';
+import { tailParagraphs } from '../src/text.js';
 import { askBook } from '../src/session.js';
 import { NEEDLES, longBook } from './helpers/longbook.js';
 
@@ -63,7 +64,85 @@ describe('原文切块', () => {
     const chunks = chunkParagraphs(clean);
     expect(chunks.length).toBeGreaterThan(3);
     for (const c of chunks.slice(0, -1)) expect(c.length).toBeGreaterThanOrEqual(100);
-    for (const c of chunks) expect(c.length).toBeLessThanOrEqual(260);
+    for (const c of chunks) expect(c.length).toBeLessThanOrEqual(200);
+  });
+
+  it('每一块都不超过 200 字，原文一个字不丢：很长的一段在句末切开，结尾的短句不会被截掉', () => {
+    const long = '她沿着码头一直走，走到尽头的灯塔下面才停住。'.repeat(14);                       // 一段 300 多字
+    const tail = '她把那枚铜纽扣缝进了妹妹的红色雨靴。';
+    const text = [long, '雨下了一整夜，街上一个人也没有，只有路灯还亮着。'.repeat(8).slice(0, 195), tail].join('\n');
+    const chunks = chunkParagraphs(text);
+    for (const c of chunks) expect(c.length).toBeLessThanOrEqual(200);
+    expect(chunks.join('').replace(/\n/g, '')).toBe(text.replace(/\n/g, ''));
+    expect(chunks.some((c) => c.includes(tail))).toBe(true);
+  });
+});
+
+describe('含虚字的名字', () => {
+  it('“陈有才”“林一”切不出片段时找不回来；名字里的片段照样算以后能找回来', () => {
+    const items = [cand(0, '码头的仓库在去年冬天失过火'), cand(1, '陈有才欠了许医生三万块钱'), cand(2, '林一把钥匙藏在灯塔的台阶下面')];
+    const q = (text: string, keep?: Set<string>) => new Index(items, keep).score(buildQuery([{ text, weight: 1 }], keep)).map((x) => x.score > 0);
+    expect(q('陈有才来了')).toEqual([false, false, false]);
+    const keep = nameBigrams(['陈有才', '林一']);
+    expect(q('陈有才来了', keep)).toEqual([false, true, false]);
+    expect(q('林一来了', keep)).toEqual([false, false, true]);
+  });
+
+  it('写下一场时：方向里只有这个名字和旧事实对得上，也能把事实找回来', async () => {
+    const book = await longBook(await mkdtemp(join(tmpdir(), 'nh-long-')), 60);
+    const st = await book.state();
+    st.characters.push({ name: '何不为', traits: '修表匠', status: '', firstScene: 2, lastScene: 2 });
+    st.facts.splice(3, 0, { text: '何不为欠着一笔三年前的旧账', scene: 2 });
+    await writeFile(book.statePath, JSON.stringify(st), 'utf8');
+    const mem = await Memory.load(book, await book.state());
+    const picked = pick(mem.facts, { max: LIMITS.facts, query: mem.query([{ text: '何不为来了', weight: 1 }]), newestShare: 0.35 });
+    expect(picked.lines).toContain('- 何不为欠着一笔三年前的旧账');
+  });
+});
+
+describe('最近的原文只截到一场的中间', () => {
+  it('两场只有开头相同时，仍能找回前一场后半段独有的线索', async () => {
+    const book = await longBook(await mkdtemp(join(tmpdir(), 'nh-long-')), 2);
+    const opening = '他把账本摊在桌面上，从封皮翻到最后一页，逐行核对当年渡口每笔交割的记录。';
+    const earlier = opening + '栖霞桥第三块青砖下藏着铜钥匙。';
+    const recent = opening + '码头已经空了。';
+    await writeFile(book.scenePath(1), earlier);
+    await writeFile(book.scenePath(2), recent);
+    const mem = await Memory.load(book, await book.state(), { passages: true, skipText: recent });
+    expect(mem.passages.items.map((c) => c.text)).toEqual([earlier]);
+  });
+
+  it('那一场前半截的段落还能找回来，已经在最近原文里的段落不重复', async () => {
+    const book = await longBook(await mkdtemp(join(tmpdir(), 'nh-long-')), 30);
+    const state = await book.state();
+    const from = recentStart(state, LIMITS.recent);
+    // 在边界这一场的开头放一句别处没有的细节；事实里只记了“饼干盒”这个东西，没记埋在哪
+    const detail = '老金把那只生锈的铁皮饼干盒埋在了灯塔后面的槐树下，谁也没有告诉。';
+    const boundary = (await book.sceneText(from)).trim().split('\n');
+    await writeFile(book.scenePath(from), [detail, ...boundary.slice(1)].join('\n') + '\n', 'utf8');
+    state.facts.push({ text: '老金有一只生锈的铁皮饼干盒', scene: from });
+    await writeFile(book.statePath, JSON.stringify(state), 'utf8');
+
+    const recent = tailParagraphs(await book.recentText(state, LIMITS.recent * 2), LIMITS.recent);
+    expect(recent.includes(detail)).toBe(false);                        // 边界这一场的开头不在最近的原文里
+    const mem = await Memory.load(book, state, { passages: true, skipText: recent });
+    expect(mem.passages.items.some((c) => c.key.startsWith(`P${from}-`) && c.text.includes(detail))).toBe(true);
+    // 完全落在最近原文里的段落不再重复放
+    const lastScene = state.scenes.at(-1)!.index;
+    expect(mem.passages.items.some((c) => c.key.startsWith(`P${lastScene}-`))).toBe(false);
+
+    // 写下一场时：方向说的就是那一段的事，写作提示词的“较早原文”里要有它
+    const lead = '林晚想起老金那只生锈的铁皮饼干盒';
+    const plan = json({ goal: lead, beats: [lead, '她关了灯'], characters: ['林晚'], newCharacter: '', advanceHooks: [], mustAvoid: [], ending: '她关了灯' });
+    const extract = json({ summary: '林晚想起旧事。', characters: [], newHooks: [], resolvedHooks: [], facts: [] });
+    const llm = fake([plan, clean, json({ checks: [] }), extract]);
+    await writeNextScene(book, llm, { direction: lead, sceneChars: 500 });
+    const write = llm.calls.find((c) => c.step === 'write-1')!.prompt;
+    const earlier = write.slice(write.indexOf('【较早场次里相关的原文'), write.lastIndexOf('【最近的原文】'));
+    expect(earlier).toContain(`第 ${from} 场：${detail}`);
+    // 规划也看得到：饼干盒埋在哪只在原文里，没记成事实；规划看不到就会自己编一个地方，写作再照着写错
+    const planned = llm.calls.find((c) => c.step === 'plan')!.prompt;
+    expect(planned.slice(planned.indexOf('【较早场次里相关的原文（细节以这里为准）】'), planned.lastIndexOf('【最近的原文】'))).toContain(`第 ${from} 场：${detail}`);
   });
 });
 
@@ -90,6 +169,7 @@ describe('长篇：前面埋下的细节，写到第 200 场还能找回来', ()
     });
     const prompt = (step: string) => llm.calls.find((c) => c.step === step)!.prompt;
     expect(prompt('plan')).toContain(needle.fact);
+    expect(prompt('plan')).toContain(needle.passage);
     expect(prompt('write-1')).toContain(needle.fact);
     expect(prompt('write-1')).toContain(needle.passage);
     expect(events.some((t) => t.startsWith('从前文找回：'))).toBe(true);
@@ -138,5 +218,7 @@ describe('长篇：前面埋下的细节，写到第 200 场还能找回来', ()
     const llm = fake(['第 3 场写过：左手腕上有一道月牙形的疤。']);
     await askBook(book, llm, '林晓手腕上的疤是什么样的？');
     expect(llm.calls[0]!.prompt).toContain(needle.fact);
+    // 事实带着是第几场确立的：提示词要求回答时注明场次
+    expect(llm.calls[0]!.prompt).toContain(`- ${needle.fact}（第 ${needle.scene} 场）`);
   });
 });

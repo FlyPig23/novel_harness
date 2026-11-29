@@ -1,0 +1,260 @@
+/**
+ * 作者删掉的事实和悬念。全部是纯函数，不读写文件，不调用模型。
+ *
+ * 为什么要有：提取会把正文里写错的东西（“两石≈120斤”）记成事实，之后规划、写作和一致性检查都把它当前文，
+ * 一致性检查还会拿它去要求新的场次。作者得能把记错的拿掉。
+ *
+ * 为什么删掉的要留一份（state.removed），不是从列表里拿掉就完了：
+ * - 撤回最后一场、改稿以后重新整理资料，都是从 history/ 里的旧状态出发的，旧状态里还有这一条，不管它就自己回来了；
+ * - 改稿会把后面的场次重新提取一遍，正文没变，模型多半又提取出同一条；
+ * - 删错了要能放回去。
+ *
+ * 一条事实按“第几场 + 文字”认，一条悬念按“第几场埋下 + 文字”认：
+ * 事实没有编号；悬念的编号在撤回、改稿以后可能换给别的悬念，不能只凭编号认。
+ */
+import type { Fact, Hook, State } from './book.js';
+import { longestCopy, ngrams, normalize } from './text.js';
+
+export type Removed = NonNullable<State['removed']>;
+export interface FactRef { scene: number; text: string }
+/** id 是页面上看到的编号，用来确认页面不是旧的 */
+export interface HookRef { id: string; opened: number; text: string; evidence?: string | null }
+
+function fail(status: number, message: string): never {
+  throw Object.assign(new Error(message), { status });
+}
+
+const sameFact = (a: FactRef, b: FactRef) => a.scene === b.scene && a.text === b.text;
+const sameHook = (a: Omit<HookRef, 'id'>, b: Omit<HookRef, 'id'>) => a.opened === b.opened && a.text === b.text;
+const hookNumber = (id: string) => Number(/^H(\d+)$/.exec(id)?.[1] ?? Infinity);
+
+/** 没有删着的东西时不留空的 removed：没删过的书，state.json 和以前一模一样 */
+function withRemoved(state: State, removed: Removed): State {
+  const { removed: _old, ...rest } = state;
+  return removed.facts.length || removed.hooks.length ? { ...rest, removed } : rest;
+}
+
+/** 事实按场次排：放到同一场和更早场次的事实后面 */
+function insertFact(facts: Fact[], f: Fact): Fact[] {
+  let at = facts.length;
+  while (at > 0 && facts[at - 1]!.scene > f.scene) at--;
+  return [...facts.slice(0, at), f, ...facts.slice(at)];
+}
+
+/** 悬念按编号排 */
+function insertHook(hooks: Hook[], h: Hook): Hook[] {
+  const n = hookNumber(h.id);
+  let at = hooks.length;
+  while (at > 0 && hookNumber(hooks[at - 1]!.id) > n) at--;
+  return [...hooks.slice(0, at), h, ...hooks.slice(at)];
+}
+
+/** 删掉一条事实。文字一样、同一场的重复条目一起删，只留一份记录。 */
+export function removeFact(state: State, ref: FactRef): State {
+  const hit = state.facts.find((f) => sameFact(f, ref));
+  if (!hit) fail(409, '这条事实已经不在了，页面可能是旧的。');
+  const removed = state.removed ?? { facts: [], hooks: [] };
+  return withRemoved({ ...state, facts: state.facts.filter((f) => !sameFact(f, ref)) }, {
+    facts: [...removed.facts.filter((f) => !sameFact(f, ref)), hit], hooks: removed.hooks,
+  });
+}
+
+/** 删掉一条悬念，未解决的和已解决的都可以删。 */
+export function removeHook(state: State, ref: HookRef): State {
+  const hit = state.hooks.find((h) => h.id === ref.id && sameHook(h, ref)
+    && (ref.evidence === undefined || (h.evidence ?? null) === ref.evidence));
+  if (!hit) fail(409, `悬念 ${ref.id} 已经不在或者变了，页面可能是旧的。`);
+  const removed = state.removed ?? { facts: [], hooks: [] };
+  return withRemoved({ ...state, hooks: state.hooks.filter((h) => h !== hit) }, {
+    facts: removed.facts, hooks: [...removed.hooks, hit],
+  });
+}
+
+/** 把删掉的事实放回去：排在它那一场的事实末尾（原来在这一场里排第几没有记）。 */
+export function putBackFact(state: State, ref: FactRef): State {
+  const removed = state.removed ?? { facts: [], hooks: [] };
+  const hit = removed.facts.find((f) => sameFact(f, ref));
+  if (!hit) fail(409, '删掉的记录里没有这条事实，页面可能是旧的。');
+  return withRemoved({ ...state, facts: insertFact(state.facts, hit) }, {
+    facts: removed.facts.filter((f) => f !== hit), hooks: removed.hooks,
+  });
+}
+
+/**
+ * 把一条删掉过的悬念放进悬念表。原来的编号被别的悬念用了，或者还没发到这个号（撤回、改稿以后编号会重新发），
+ * 就给它一个新编号：编号不能重复，也不能和以后要发的号撞上。
+ */
+function reinsertHook(hooks: Hook[], nextHookId: number, h: Hook): { hooks: Hook[]; nextHookId: number; id: string } {
+  const taken = hooks.some((x) => x.id === h.id) || hookNumber(h.id) >= nextHookId;
+  const hook = taken ? { ...h, id: `H${nextHookId}` } : h;
+  return { hooks: insertHook(hooks, hook), nextHookId: taken ? nextHookId + 1 : nextHookId, id: hook.id };
+}
+
+/** 把删掉的悬念放回去。返回它现在的编号（可能和删掉时不一样，见 reinsertHook）。 */
+export function putBackHook(state: State, ref: HookRef): { state: State; id: string } {
+  const removed = state.removed ?? { facts: [], hooks: [] };
+  const candidates = removed.hooks.filter((h) => h.id === ref.id && sameHook(h, ref)
+    && (ref.evidence === undefined || (h.evidence ?? null) === ref.evidence));
+  if (ref.evidence === undefined && new Set(candidates.map((h) => h.evidence)).size > 1) {
+    fail(409, `删掉的记录里有多条同名的 ${ref.id}，请从列表选择对应的原文依据。`);
+  }
+  const hit = candidates[0];
+  if (!hit) fail(409, `删掉的记录里没有悬念 ${ref.id}，页面可能是旧的。`);
+  const { id, ...put } = reinsertHook(state.hooks, state.nextHookId, hit);
+  const next = withRemoved({ ...state, ...put }, { facts: removed.facts, hooks: removed.hooks.filter((h) => h !== hit) });
+  return { state: next, id };
+}
+
+/**
+ * 场次号变了（删掉中间一场，后面的往前挪）或者场次没了（撤回、删到书末）以后，删除记录跟着改。
+ * move 返回新的场次号，null 表示这一场没有了：那一场的事实和悬念的记录一起丢掉；
+ * 悬念是在没了的那一场解决的，改回未解决。
+ */
+export function moveRemoved(removed: Removed | undefined, move: (scene: number) => number | null): Removed {
+  const facts: Fact[] = [];
+  const hooks: Hook[] = [];
+  for (const f of removed?.facts ?? []) {
+    const scene = move(f.scene);
+    if (scene !== null) facts.push({ ...f, scene });
+  }
+  for (const h of removed?.hooks ?? []) {
+    const opened = move(h.opened);
+    if (opened === null) continue;
+    const { resolved: was, ...open } = h;
+    const resolved = was === undefined ? null : move(was);
+    hooks.push(resolved === null ? { ...open, opened, status: 'open' } : { ...open, opened, resolved });
+  }
+  return { facts, hooks };
+}
+
+/**
+ * 从旧状态（history/ 里的快照）出发时用。快照是当时的样子，作者之后删掉、放回去的都不在里面：
+ * 现在删着的不让它回来，快照里删着、后来放回去了的放回来。
+ *
+ * cut：从第几场起要撤回或重新整理。这之前记下的条目按上面处理。
+ * 从这一场起的条目本来就不在快照里；它们的删除记录撤回时不留（那一场没有了），
+ * 改稿重新提取时留着（keepLater）：重新提取出同一条时，靠它认出来（见 removedAgain）。
+ */
+export function rebase(snapshot: State, removed: Removed | undefined, cut: number, keepLater = false): State {
+  const resolvedLater = (h: Hook) => h.resolved !== undefined && h.resolved >= cut;
+  if (!snapshot.removed && !removed && !snapshot.hooks.some(resolvedLater)) return snapshot;
+  // 旧版可能已把未来的解决场次写进快照的活动表，即使现在已经没有删除记录。
+  const active = snapshot.hooks.map((h): Hook => {
+    if (!resolvedLater(h)) return h;
+    const { resolved: _future, ...open } = h;
+    return { ...open, status: 'open' };
+  });
+  const now = removed ?? { facts: [], hooks: [] };
+  // 快照里第 cut 场之前的全部条目：没删的，加上当时删着的。
+  // 快照的删除记录里也可能有第 cut 场以后的（上一次改稿留下来比对用的），那些不属于这份快照
+  // 现在删着的、第 cut 场之前记下的；现在的记录里写着“第 cut 场以后解决”的悬念改回未解决（那一场要撤回或重来了）
+  const beforeCut = (s: number) => s < cut ? s : null;
+  const gone = moveRemoved(now, beforeCut);
+  const historical = moveRemoved(snapshot.removed, beforeCut);
+  let facts = snapshot.facts;
+  for (const f of historical.facts) facts = insertFact(facts, f);
+
+  // 一条删除记录只对应一个旧悬念。同场同文的两条可以引用不同原句，重排后编号也可能换过。
+  const available = [...historical.hooks, ...active];
+  const hidden = new Set<Hook>();
+  for (const removedHook of gone.hooks) {
+    const candidates = available.filter((h) => !hidden.has(h) && sameHook(h, removedHook));
+    const sameEvidence = candidates.filter((h) => h.evidence === removedHook.evidence);
+    const hit = sameEvidence.find((h) => h.id === removedHook.id) ?? sameEvidence[0]
+      ?? candidates.find((h) => h.id === removedHook.id && (!h.evidence || !removedHook.evidence));
+    if (hit) hidden.add(hit);
+  }
+  let all = { hooks: active.filter((h) => !hidden.has(h)), nextHookId: snapshot.nextHookId };
+  for (const h of historical.hooks) if (!hidden.has(h)) all = reinsertHook(all.hooks, all.nextHookId, h);
+  const later: Removed = keepLater
+    ? { facts: now.facts.filter((f) => f.scene >= cut), hooks: now.hooks.filter((h) => h.opened >= cut) }
+    : { facts: [], hooks: [] };
+  return withRemoved({
+    ...snapshot,
+    facts: facts.filter((f) => !gone.facts.some((g) => sameFact(f, g))),
+    hooks: all.hooks,
+    nextHookId: all.nextHookId,
+  }, { facts: [...gone.facts, ...later.facts], hooks: [...gone.hooks, ...later.hooks] });
+}
+
+export type Found = { kind: 'fact'; item: Fact } | { kind: 'hook'; item: Hook };
+
+/**
+ * 在对话里指一条事实或悬念。事实没有编号，只能靠文字：
+ * - 写悬念编号（H3）：只找这个编号的悬念；
+ * - 写文字：整条一样的优先，没有再找带这几个字的（标点和空格不算）。
+ * 同一场里文字一样的重复事实只算一条：删的时候本来就一起删。
+ */
+export function findRecords(records: { facts: Fact[]; hooks: Hook[] }, query: string): Found[] {
+  const hooks = records.hooks.map((item): Found => ({ kind: 'hook', item }));
+  const id = /^H\d+$/i.test(query.trim()) ? query.trim().toUpperCase() : null;
+  if (id) return records.hooks.filter((h) => h.id === id).map((item): Found => ({ kind: 'hook', item }));
+  const q = normalize(query);
+  if (!q) return [];
+  const facts = records.facts.filter((f, i, list) => list.findIndex((x) => sameFact(x, f)) === i).map((item): Found => ({ kind: 'fact', item }));
+  const all = [...facts, ...hooks];
+  const exact = all.filter((x) => normalize(x.item.text) === q);
+  return exact.length ? exact : all.filter((x) => normalize(x.item.text).includes(q));
+}
+
+/** 两句话说的像不像同一件事：短的那句有一半以上的两字片段在另一句里 */
+function alike(a: string, b: string): boolean {
+  const x = new Set(ngrams(a, 2));
+  const y = new Set(ngrams(b, 2));
+  const small = Math.min(x.size, y.size);
+  if (!small) return false;
+  let hit = 0;
+  for (const g of x) if (y.has(g)) hit++;
+  return hit / small >= 0.5;
+}
+
+/** 两条依据是不是出自同一句原文：有 6 个字以上连着相同（依据本身不到 6 个字的，整条相同） */
+function samePassage(a: string, b: string): boolean {
+  const short = Math.min(normalize(a).length, normalize(b).length);
+  return short >= 4 && longestCopy(a, b).length >= Math.min(6, short);
+}
+
+/**
+ * 改稿以后重新提取一场时，提取出来的这一条是不是作者在这一场删掉过的。
+ *
+ * 不能只认一字不差的：真模型对同一场提取两次，说的是同一件事，字句却几乎每次都不一样
+ * （同一场提取 4 次，第 1 次的 3 条事实在后 3 次里一字不差再出现的只有 0–1 条）。认的办法：
+ * - 去掉标点以后一字不差；或者
+ * - 依据出自同一句原文，而且说法相近（见 samePassage、alike）。
+ * 依据不是同一句原文的不算：别处再写到类似的事，是新的事实。
+ * 这一场的正文改过、删掉的那条的依据已经不在正文里了，也不算：那句原文没有了，重新提取出来的按新的收。
+ *
+ * 会错的方向是有意选的：模型上次把这句原文读错了、这次读对了，读对的那条也会被当成删掉过的而不收。
+ * 少记一条事实只是提示词里少一行；删掉的错事实自己回来，一致性检查会拿它去要求新的场次。
+ */
+export function removedAgain(
+  removed: Removed | undefined, kind: 'fact' | 'hook', scene: number, claim: { text: string; evidence: string }, sceneText: string,
+): boolean {
+  if (!removed) return false;
+  const items: { text: string; evidence?: string }[] = kind === 'fact'
+    ? removed.facts.filter((f) => f.scene === scene)
+    : removed.hooks.filter((h) => h.opened === scene);
+  return items.some((it) => matchesClaim(kind, it, claim, sceneText));
+}
+
+type Claim = { text: string; evidence: string };
+function matchesClaim(kind: 'fact' | 'hook', item: { text: string; evidence?: string }, claim: Claim, sceneText: string): boolean {
+  const text = normalize(claim.text);
+  if (!text) return false;
+  const sameText = text === normalize(item.text);
+  if (sameText && (kind === 'fact' || !item.evidence || normalize(item.evidence) === normalize(claim.evidence))) return true;
+  // 改稿前的依据仍须在这一段正文里；同名却引用不同原句的伏笔可以各自保留。
+  if (!item.evidence || !normalize(sceneText).includes(normalize(item.evidence))) return false;
+  return samePassage(item.evidence, claim.evidence) && (sameText || alike(item.text, claim.text));
+}
+
+/** 一场可能分块重放；每条删掉的悬念在整个场次中只抵消一条提取结果。 */
+export function matchRemovedHooks(removed: Removed | undefined, index: number) {
+  const pending = removed?.hooks.filter((h) => h.opened === index) ?? [];
+  return (claim: Claim, sceneText: string): boolean => {
+    const at = pending.findIndex((h) => matchesClaim('hook', h, claim, sceneText));
+    if (at < 0) return false;
+    pending.splice(at, 1);
+    return true;
+  };
+}

@@ -4,6 +4,7 @@ import { Book, emptyState, sceneRevision, StateSchema, type SceneMeta, type Scen
 import { LIMITS } from './context.js';
 import type { Llm } from './llm.js';
 import { applyExtract, extract, relationOptions } from './pipeline.js';
+import { matchRemovedHooks, moveRemoved, rebase } from './removed.js';
 import { clip, countChars } from './text.js';
 
 export interface ParagraphChange {
@@ -88,9 +89,10 @@ async function replayScene(book: Book, llm: Llm, before: State, original: SceneM
   let state = before;
   let meta: SceneMeta | undefined;
   const summaries: string[] = [];
+  const removedHook = matchRemovedHooks(before.removed, index);
   for (const chunk of extractionChunks(raw.trim())) {
     const { ex } = await extract(book, llm, state, chunk);
-    const { next } = applyExtract(state, ex, chunk, index, original.source, undefined, relations);
+    const { next } = applyExtract(state, ex, chunk, index, original.source, undefined, relations, removedHook);
     meta = next.scenes.pop()!;
     summaries.push(meta.summary);
     state = next;
@@ -126,7 +128,15 @@ async function changeManuscript(book: Book, makeLlm: () => Promise<Llm>, target:
     }
 
     const base = await startingState(locked, current, pos);
-    let state = base.state;
+    // 快照里没有作者后来删掉、放回去的事实和悬念：换成现在的删除记录，场次号按这次改动挪好。
+    // 要重新提取的场次，它们的删除记录留着：从同一句原文再提取出来的那一条不收（见 removed.ts 的 removedAgain）
+    const gone = change.kind === 'edit' ? current.removed : moveRemoved(current.removed, (scene) => {
+      if (change.kind === 'truncate') return scene < target.index ? scene : null;
+      if (scene === target.index) return null;
+      const at = current.scenes.findIndex((s) => s.index === scene);
+      return scene > target.index && at > 0 ? current.scenes[at - 1]!.index : scene;
+    });
+    let state = rebase(base.state, gone, current.scenes[base.position]!.index, true);
     const end = change.kind === 'truncate' ? pos : current.scenes.length;
     const keptCount = change.kind === 'remove' ? end - 1 : end;
     const finalIndex = current.scenes[keptCount - 1]?.index ?? 0;

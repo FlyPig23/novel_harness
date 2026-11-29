@@ -28,13 +28,16 @@ export interface Series { arm: Arm; values: number[] }
 /** 单个 y 轴的折线图。图例始终显示；两条线的末端分得开时再加线尾标注。 */
 export function lineChart(o: {
   title: string; unit: string; series: Series[]; format: (v: number) => string;
+  /** 数值都是整数（条数）：纵轴取 4 的倍数，四等分的刻度才都是整数，标签和网格线对得上 */
+  integer?: boolean;
   /** 一条水平参考线，比如 harness 单次输入的上限 */
   ref?: { value: number; label: string };
 }): string {
   const W = 680, H = 320, L = 64, R = 120, T = 72, B = 44;
   const pw = W - L - R, ph = H - T - B;
   const rounds = Math.max(1, ...o.series.map((s) => s.values.length));
-  const yMax = niceMax(Math.max(0, o.ref?.value ?? 0, ...o.series.flatMap((s) => s.values)) * 1.05);
+  const top = Math.max(0, o.ref?.value ?? 0, ...o.series.flatMap((s) => s.values));
+  const yMax = o.integer ? Math.max(4, Math.ceil(niceMax(top * 1.05) / 4) * 4) : niceMax(top * 1.05);
   const x = (i: number) => L + (rounds === 1 ? pw / 2 : (i / (rounds - 1)) * pw);
   const y = (v: number) => T + ph - (v / yMax) * ph;
   const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => f * yMax);
@@ -127,13 +130,14 @@ export async function writeReport(outDir: string, meta: EvalMeta, results: Round
       pick: (r: RoundResult[]) => r.map((x) => x.overlapPrev),
     },
     {
-      file: 'issues.svg', title: '累计和设定矛盾的条数（越低越好）', unit: ' 条', format: (v: number) => String(Math.round(v)),
+      file: 'issues.svg', title: '累计和设定矛盾的条数（越低越好）', unit: ' 条', format: (v: number) => String(Math.round(v)), integer: true,
       pick: (r: RoundResult[]) => cumulative(r.map((x) => x.issues.length)),
     },
   ];
   for (const c of charts) {
     const svg = lineChart({
       title: c.title, unit: c.unit, format: c.format, series: arms.map((a) => ({ arm: a, values: c.pick(rows[a]) })),
+      ...('integer' in c && c.integer ? { integer: true } : {}),
       ...(c.file === 'prompt-size.svg' && arms.includes('harness') ? { ref: { value: cap, label: `harness 单次输入的上限：${num(cap)} 字` } } : {}),
     });
     await writeFile(join(outDir, 'charts', c.file), svg);

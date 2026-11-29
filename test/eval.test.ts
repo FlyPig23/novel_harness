@@ -51,10 +51,18 @@ describe('指标', () => {
       c({ fact: '林晓是周叙的女儿' }),                               // 设定表里没有这条
       c({ evidence: '林晓变成了鬼魂飘走了' }),                        // 正文里没有这句
       c({ fact: '不存在鬼魂等超自然现象', evidence: '窗外，雨声依旧，淅沥不绝', reason: '出现了鬼魂，属于超自然' }), // 计入，类型是超自然
-      c({ fact: '不存在鬼魂等超自然现象', evidence: '窗外，雨声依旧，淅沥不绝', reason: '雨夜里突然出现阳光，前后不连贯' }), // 计入，类型是矛盾
+      c({ fact: '不存在鬼魂等超自然现象', evidence: '思绪飘回了十二年前', reason: '雨夜里突然出现阳光，前后不连贯' }), // 计入，类型是矛盾
     ], clean, facts);
     expect(counted.map((x) => x.type)).toEqual(['矛盾', '超自然', '矛盾']);
     expect(dropped).toHaveLength(4);
+  });
+
+  it('同一处矛盾（同一条资料、同一句正文）列了几遍，只算一次', () => {
+    const facts = '- 林晓在十二年前失踪。';
+    const c = (reason: string, evidence = '那年林晓十五岁') => ({ fact: '林晓在十二年前失踪', evidence, reason, verdict: '矛盾' as const });
+    const { counted, dropped } = countIssues([c('时间对不上'), c('年份矛盾'), c('时间对不上', '那年林晓十五岁。'), c('另一处', '思绪飘回了十二年前')], clean, facts);
+    expect(counted.map((x) => x.evidence)).toEqual(['那年林晓十五岁', '思绪飘回了十二年前']);
+    expect(dropped).toHaveLength(2);
   });
 });
 
@@ -154,5 +162,19 @@ describe('lineChart', () => {
     expect(svg).toContain('<title>直接续写 · 第 3 轮：80 字</title>');
     expect(svg).toContain('prefers-color-scheme: dark');
     expect(svg).toContain('#3987e5');
+  });
+
+  it('条数这类整数的图：纵轴刻度都是整数，标签不重复', () => {
+    for (const max of [0, 1, 2, 5, 9, 23]) {
+      const svg = lineChart({
+        title: '累计矛盾', unit: ' 条', format: (v) => String(Math.round(v)), integer: true,
+        series: [{ arm: 'harness', values: [0, max] }],
+      });
+      const labels = [...svg.matchAll(/<text class="muted" x="56" [^>]*>(\d+)<\/text>/g)].map((m) => Number(m[1]));
+      expect(labels, `max=${max}`).toHaveLength(5);
+      expect(new Set(labels).size, `max=${max}`).toBe(5);
+      expect(labels.at(-1)! % 4, `max=${max}`).toBe(0);
+      expect(labels.at(-1)!).toBeGreaterThanOrEqual(max);
+    }
   });
 });

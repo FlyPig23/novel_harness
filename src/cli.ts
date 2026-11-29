@@ -37,6 +37,14 @@ const err = (s: string) => process.stderr.write(s + '\n');
 const resolveUserPath = (p: string) => resolve(process.env.INIT_CWD ?? process.cwd(), p);
 const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
 
+/** 命令行里的数字：必须是正整数。“-k 3场”“-n 一千”直接报错，不然会什么都不写、或者把 NaN 写进提示词 */
+function positiveInt(raw: string | undefined, fallback: number, what: string): number {
+  if (raw === undefined) return fallback;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n <= 0) throw new Error(`${what} 要填一个正整数，现在是“${raw}”`);
+  return n;
+}
+
 function printer(): (e: PipelineEvent | ChatEvent) => void {
   let inText = false;
   return (e) => {
@@ -88,7 +96,7 @@ async function main(argv: string[]): Promise<number> {
   switch (cmd) {
     case 'init': {
       await Book.create(book.dir, v.title ?? 'untitled', v.model ? { model: v.model } : {});
-      err(`已创建：${book.dir}\n建议先写作者意图和当前重点，规划会更贴近你的想法：直接改 intent.md、focus.md，\n或者运行 bin/nh serve ${book.dir}，在网页右边的“意图与重点”里写。\n题材约定（genre.md）可以自己写；留空的话，写第一场之前会根据作者意图和开头自动写一句。`);
+      err(`已创建：${book.dir}\n建议先写作者意图和当前重点，规划会更贴近你的想法：直接改 intent.md、focus.md，\n或者运行 bin/nh serve ${book.dir}，在网页右边的“意图与重点”里写。\n题材约定（genre.md）可以自己写；留空的话，写第一场之前会根据作者意图和开头自动写一句。\n要写到专业的东西、或者你自己造的词，先在 lore.md（网页上的“词条”一栏）里写定该怎么写，模型才不会自己编。`);
       if (v.from) {
         const r = await importText(book, await llmFor(book, v.model), await readFile(resolveUserPath(v.from), 'utf8'), printer());
         err(`导入完成：${r.scenes} 块，丢弃 ${r.rejected.length} 条没通过核对的提取结果。`);
@@ -103,11 +111,12 @@ async function main(argv: string[]): Promise<number> {
     }
     case 'next': {
       const llm = await llmFor(book, v.model);
-      const k = Math.max(1, Number(v.count ?? 1));
+      const k = positiveInt(v.count, 1, '-k（写几场）');
+      const words = v.words === undefined ? undefined : positiveInt(v.words, 0, '-n（每场字数）');
       for (let i = 0; i < k; i++) {
         const r = await writeNextScene(book, llm, {
           ...(v.direction ? { direction: v.direction } : {}),
-          ...(v.words ? { sceneChars: Number(v.words) } : {}),
+          ...(words !== undefined ? { sceneChars: words } : {}),
           onEvent: printer(),
         });
         err(`✓ 第 ${r.index} 场已保存：${r.chars} 字，用了第 ${r.chosenAttempt} 版（共写 ${r.attempts.length} 版），`
@@ -159,7 +168,7 @@ async function main(argv: string[]): Promise<number> {
     }
     case 'serve': {
       await book.config();
-      const { url } = await serve(book, { port: Number(v.port ?? 4321), makeLlm: () => llmFor(book, v.model) });
+      const { url } = await serve(book, { port: positiveInt(v.port, 4321, '--port'), makeLlm: () => llmFor(book, v.model) });
       err(`已打开：${url}  （只监听本机，Ctrl-C 停止）`);
       return new Promise<number>(() => {});
     }
@@ -193,8 +202,8 @@ async function main(argv: string[]): Promise<number> {
         outDir: book.dir,
         seed: await readFile(resolveUserPath(v.seed), 'utf8'),
         facts: await readFile(resolveUserPath(v.facts), 'utf8'),
-        rounds: Number(v.rounds ?? 8),
-        sceneChars: Number(v.words ?? 800),
+        rounds: positiveInt(v.rounds, 8, '-r（轮数）'),
+        sceneChars: positiveInt(v.words, 800, '-n（每场字数）'),
         arms,
         ...(v.model ? { model: v.model } : {}),
         onEvent: (m) => err(m),

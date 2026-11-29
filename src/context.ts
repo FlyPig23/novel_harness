@@ -35,6 +35,10 @@ export const LIMITS = {
   retryNote: 500,
   /** 一致性检查里的固定规则 */
   rules: 200,
+  /** 词条：这一次调用提到的词条合计。一条最多 150 字左右，放得下四条上下 */
+  lore: 600,
+  /** 规划和词条冲突、重新规划时附带的说明 */
+  planNote: 300,
   /** 对话里向书提的问题 */
   question: 200,
   /** 题材检查时一批悬念和事实合计。一批大约 30 条；一次放 50 条左右时，模型只挑出一半明显超出约定的悬念 */
@@ -88,6 +92,13 @@ export class Sections {
     this.add(name, all, r.lines.join('\n'));
     this.trace.at(-1)!.picks = r.picks;
     return this;
+  }
+
+  /** 换掉已经加过的一段（重新规划时，词条要按上一版规划提到的重新挑）。 */
+  replace(name: string, original: string | number, used: string): this {
+    const at = this.trace.findIndex((t) => t.name === name);
+    if (at >= 0) this.trace.splice(at, 1);
+    return this.add(name, original, used);
   }
 
   /** 检索找回来的条数（只按新旧挑的话放不进来的），按段落分别统计。 */

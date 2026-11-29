@@ -1,7 +1,8 @@
-import { mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { runInNewContext } from 'node:vm';
 import { createModels, fauxAssistantMessage, fauxProvider } from '@earendil-works/pi-ai';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Book, type State } from '../src/book.js';
@@ -301,7 +302,7 @@ describe('本地网页的服务', () => {
     const { book, url } = await start([]);
     const before = await (await fetch(`${url}api/book`)).json();
     expect(before.intent).toBe('');                       // 模板里的说明行不算作者写的
-    expect(before.limits).toEqual({ intent: 600, genre: 200, focus: 400, relations: 500 });
+    expect(before.limits).toEqual({ intent: 600, genre: 200, focus: 400, relations: 500, direction: 500, lore: 600, loreText: 150 });
     const text = '写实悬疑，基调克制。\n（不要出现超自然的东西）\n# 结局\n揭开真相，但留一点遗憾。';
     expect((await post(`${url}api/doc`, { which: 'intent', text })).status).toBe(200);
     expect(await book.controlDoc('intent')).toBe(text);
@@ -312,6 +313,83 @@ describe('本地网页的服务', () => {
     expect((await post(`${url}api/doc`, { which: 'genre', text: genre })).status).toBe(200);
     expect((await (await fetch(`${url}api/book`)).json()).genre).toBe(genre);
     expect((await post(`${url}api/doc`, { which: 'state', text: 'x' })).status).toBe(400);
+  });
+
+  it('在网页里写词条：保存以后告诉页面解析出了哪几条、哪些地方没用上', async () => {
+    const { book, url } = await start([]);
+    const before = await (await fetch(`${url}api/book`)).json();
+    expect(before.lore).toBe('');
+    expect(before.loreInfo).toEqual({ entries: [], problems: [] });
+    const text = '## 老丛水仙\n触发：老枞水仙\n写法：武夷岩茶，干仓存放。\n不能同段出现：湿仓\n\n## 石\n写法：旧制单位。';
+    expect((await post(`${url}api/doc`, { which: 'lore', text })).status).toBe(200);
+    expect(await book.controlDoc('lore')).toBe(text);
+    const after = await (await fetch(`${url}api/book`)).json();
+    expect(after.lore).toBe(text);
+    expect(after.loreInfo.entries).toEqual([{ name: '老丛水仙', triggers: ['老丛水仙', '老枞水仙'], text: '武夷岩茶，干仓存放。', avoid: ['湿仓'] }]);
+    expect(after.loreInfo.problems).toEqual(['“石”没有能用的触发词（“石”只有一个字，太容易误中），不会用：在“触发：”里写两个字以上的叫法']);
+    // 加入词条之前建的书没有 lore.md：当作空的，保存时才写这个文件
+    const old = await start([]);
+    await rm(old.book.docPath('lore'));
+    expect((await (await fetch(`${old.url}api/book`)).json()).loreInfo).toEqual({ entries: [], problems: [] });
+    expect((await post(`${old.url}api/doc`, { which: 'lore', text })).status).toBe(200);
+    expect(await old.book.controlDoc('lore')).toBe(text);
+  });
+
+  it('整份词条超过 64 KiB 时仍可在网页上保存和修改', async () => {
+    const { book, url } = await start([]);
+    const text = Array.from({ length: 160 }, (_, i) => `## 术语${i}\n写法：${'镇上的登记簿每天归档一次。'.repeat(10)}`).join('\n\n');
+    expect(Buffer.byteLength(text)).toBeGreaterThan(64 * 1024);
+    await book.setControlDoc('lore', text);
+    const doc = await (await fetch(`${url}api/book`)).json();
+    expect(doc.loreInfo.entries).toHaveLength(160);
+    const updated = doc.lore.replace('术语159', '最后一条');
+    expect((await post(`${url}api/doc`, { which: 'lore', text: updated })).status).toBe(200);
+    expect(await book.controlDoc('lore')).toBe(updated);
+  });
+
+  it('词条保存过程中继续打字，网页重画时保留新草稿，下一次保存才清空', async () => {
+    const html = await readFile(new URL('../web/index.html', import.meta.url), 'utf8');
+    const source = html.match(/^async function saveDoc\([^\n]*\) \{[\s\S]*?^\}/m)![0];
+    const input = { value: '## 灯塔\n写法：凌晨熄灯。' };
+    const docDrafts: { lore: string | null } = { lore: input.value };
+    const docNotes = { lore: '' };
+    const button = { disabled: false };
+    const gate = Promise.withResolvers<void>();
+    const received: string[] = [];
+    const rendered: string[] = [];
+    const save = runInNewContext(`(${source})`, {
+      docDrafts, docNotes, savingDocs: new Set(), book: {}, $: () => button,
+      post: async (_url: string, body: { text: string }) => {
+        received.push(body.text);
+        await gate.promise;
+        return { ok: true };
+      },
+      refresh: () => { rendered.push(docDrafts.lore ?? received.at(-1)!); },
+    });
+    const first = input.value;
+    const pending = save('lore', input, {}, button);
+    input.value += '\n\n## 暗礁\n写法：退潮时可见。';
+    docDrafts.lore = input.value;
+    gate.resolve();
+    await pending;
+    expect(received).toEqual([first]);
+    expect(rendered).toEqual([input.value]);
+    expect(docDrafts.lore).toBe(input.value);
+    expect(docNotes.lore).toBe('');
+    await save('lore', input, {}, button);
+    expect(received).toEqual([first, input.value]);
+    expect(docDrafts.lore).toBeNull();
+    expect(docNotes.lore).toContain('已保存');
+  });
+
+  it('/status 里列出词条和没用上的地方', async () => {
+    const book = await seededBook();
+    await book.setControlDoc('lore', '## 金花\n写法：茯砖茶上长的益生菌。\n## 空的');
+    const events: ChatEvent[] = [];
+    await runAction(book, async () => fake([]), { type: 'status' }, (e) => events.push(e));
+    const text = events.map((e) => ('text' in e ? e.text : '')).join('\n');
+    expect(text).toContain('词条（1 条，提到时才放进提示词）：金花');
+    expect(text).toContain('注意：“空的”没有写法，不会用');
   });
 
   it('正在写的时候不能改意图和重点，提示写完再保存', async () => {

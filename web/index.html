@@ -78,12 +78,13 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1
 .composer form { max-width: 760px; margin: 0 auto; display: flex; gap: 8px; align-items: flex-end; }
 .composer textarea { flex: 1; resize: none; overflow-y: hidden; min-height: 42px; max-height: 160px; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--bg); line-height: 1.5; }
 .composer textarea:focus { outline: none; border-color: var(--accent); }
+.composer .input-note { max-width: 760px; margin: 6px auto 0; font-size: 12px; color: var(--warn); }
 .quick { max-width: 760px; margin: 8px auto 0; display: flex; flex-wrap: wrap; gap: 6px; }
 .quick button { font-size: 12px; padding: 3px 10px; border-radius: 14px; color: var(--secondary); }
 
 aside { display: flex; flex-direction: column; min-height: 0; background: var(--surface); }
-.tabs { display: flex; gap: 2px; padding: 8px 12px 0; border-bottom: 1px solid var(--line); overflow-x: auto; }
-.tabs button { border: none; border-radius: 0; background: none; padding: 8px 10px; color: var(--muted); border-bottom: 2px solid transparent; white-space: nowrap; }
+.tabs { display: flex; flex-wrap: wrap; gap: 0 2px; padding: 8px 12px 0; border-bottom: 1px solid var(--line); }
+.tabs button { border: none; border-radius: 0; background: none; padding: 8px 9px; color: var(--muted); border-bottom: 2px solid transparent; white-space: nowrap; }
 .tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
 .tabs .count { font-size: 11px; color: var(--muted); margin-left: 3px; }
 .pane { flex: 1; overflow-y: auto; padding: 12px; }
@@ -97,6 +98,14 @@ aside { display: flex; flex-direction: column; min-height: 0; background: var(--
 .item .text { color: var(--secondary); font-size: 13px; }
 .item .clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .item.resolved .text { text-decoration: line-through; color: var(--muted); }
+.item .row .grow { flex: 1; }
+.pane-hint { color: var(--muted); font-size: 12px; margin: 0 12px 8px; }
+.record-note { display: flex; align-items: baseline; gap: 8px; margin: 0 0 8px; padding: 8px 12px; border-radius: 10px; background: var(--sunken); font-size: 13px; color: var(--secondary); }
+.record-note.bad { color: var(--bad); }
+.record-note .said { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.removed-list { margin-top: 14px; }
+.removed-list > summary { cursor: pointer; font-size: 12px; color: var(--muted); margin: 0 12px 4px; }
+.removed-list .item .text { color: var(--muted); }
 .section-title { font-size: 12px; color: var(--muted); margin: 14px 12px 6px; }
 .empty { color: var(--muted); padding: 24px 12px; text-align: center; font-size: 13px; }
 .doc label { display: block; font-weight: 600; margin: 4px 0 6px; }
@@ -106,6 +115,12 @@ aside { display: flex; flex-direction: column; min-height: 0; background: var(--
 .doc .bar .grow { flex: 1; }
 .doc .bar .chars.over { color: var(--warn); font-weight: 600; }
 .doc .bar .dirty { color: var(--warn); }
+#doc-lore { min-height: 260px; }
+.lore-problems { margin: -8px 0 14px; font-size: 12px; color: var(--warn); }
+.lore-problems div + div { margin-top: 2px; }
+.lore-list { margin: -8px 0 18px; }
+.lore-list > summary { cursor: pointer; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+.lore-list .item { padding: 8px 10px; }
 .nudge { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 13px; color: var(--secondary); }
 .doc textarea::placeholder { color: var(--muted); opacity: .8; }
 .gcheck { margin-bottom: 22px; }
@@ -174,6 +189,7 @@ dialog .summary { color: var(--secondary); font-size: 13px; background: var(--su
         <textarea id="input" rows="1" placeholder="这一场的方向，比如“让林晚去灯塔”；以问号结尾是提问"></textarea>
         <button class="primary" id="send" type="submit">发送</button>
       </form>
+      <div id="inputNote" class="input-note" hidden></div>
       <div class="quick">
         <button type="button" data-cmd="/next">写下一场</button>
         <button type="button" data-cmd="/rewrite">重写最后一场</button>
@@ -317,17 +333,27 @@ function renderPane() {
     const open = st.hooks.filter((h) => h.status === 'open').sort((a, b) => b.opened - a.opened);
     const done = st.hooks.filter((h) => h.status === 'resolved');
     const item = (h) => el('div', { class: `item ${h.status}` },
-      el('div', { class: 'row' }, el('span', { class: 'name' }, h.id), el('span', { class: 'sub' }, h.status === 'open' ? `第 ${h.opened} 场埋下` : `第 ${h.opened} 场埋下，第 ${h.resolved} 场解决`)),
+      el('div', { class: 'row' }, el('span', { class: 'name' }, h.id), el('span', { class: 'sub' }, h.status === 'open' ? `第 ${h.opened} 场埋下` : `第 ${h.opened} 场埋下，第 ${h.resolved} 场解决`),
+        el('span', { class: 'grow' }), removeButton('hook', h)),
       el('div', { class: 'text' }, h.text),
       h.evidence ? el('div', { class: 'sub' }, `原文：“${h.evidence}”`) : null);
-    pane.replaceChildren(
+    pane.replaceChildren(...[
+      recordNoteEl('hook'),
+      st.hooks.length ? el('div', { class: 'pane-hint' }, '记错的、不想要的可以删掉：规划和写作不再用它。') : null,
       ...(open.length ? open.map(item) : [el('div', { class: 'empty' }, '没有未解决的悬念。')]),
-      ...(done.length ? [el('div', { class: 'section-title' }, `已解决（${done.length}）`), ...done.map(item)] : []));
+      ...(done.length ? [el('div', { class: 'section-title' }, `已解决（${done.length}）`), ...done.map(item)] : []),
+      removedList('hook'),
+    ].filter(Boolean));
   } else if (tab === 'facts') {
-    if (!st.facts.length) return pane.replaceChildren(el('div', { class: 'empty' }, '还没有确立的事实。'));
-    pane.replaceChildren(...[...st.facts].reverse().map((f) => el('div', { class: 'item' },
-      el('div', { class: 'text' }, f.text),
-      el('div', { class: 'sub' }, `第 ${f.scene} 场${f.evidence ? `｜原文：“${f.evidence}”` : ''}`))));
+    pane.replaceChildren(...[
+      recordNoteEl('fact'),
+      st.facts.length ? el('div', { class: 'pane-hint' }, '记错的可以删掉：规划、写作和一致性检查不再把它当前文。正文里写错的地方不会跟着改。') : null,
+      ...(st.facts.length ? [...st.facts].reverse().map((f) => el('div', { class: 'item' },
+        el('div', { class: 'row' }, el('div', { class: 'text grow' }, f.text), removeButton('fact', f)),
+        el('div', { class: 'sub' }, `第 ${f.scene} 场${f.evidence ? `｜原文：“${f.evidence}”` : ''}`)))
+        : [el('div', { class: 'empty' }, '还没有确立的事实。')]),
+      removedList('fact'),
+    ].filter(Boolean));
   } else if (tab === 'relations') {
     pane.replaceChildren(...relationsPane());
   } else {
@@ -338,22 +364,107 @@ function renderPane() {
       genreCheckPanel(),
       doc('focus', '当前重点', '最近几场的注意力放在哪里，随时可以改。也可以在对话里用 /focus 修改。'),
       focusDoneNote(),
+      ...lorePane(),
     ].filter(Boolean));
   }
 }
 
+// ---------- 删掉记错的事实和悬念 ----------
+/**
+ * 最近一次删掉、放回的结果，面板重画后还要能看到：{ kind, item }（刚删掉的，可以马上放回去）、{ kind, text } 或 { kind, error }。
+ * where 记下是在哪里点的（'gc' 是题材检查那一栏）：那一栏只显示在它里面点出来的结果
+ */
+let recordNote = null;
+/** 刚删掉一条，列表往上挪了一行，下一条的“删掉”正好到了鼠标下面：这之后一小会儿的点击不算，免得双击连删两条 */
+let recordQuietUntil = 0;
+const removedOpen = { fact: false, hook: false };
+function recordRef(kind, it) {
+  const index = kind === 'fact' ? it.scene : it.opened;
+  const scenes = book.state.scenes;
+  const scene = scenes[index - 1]?.index === index ? scenes[index - 1] : scenes.find((s) => s.index === index);
+  const revision = scene && sceneTarget(scene).revision;
+  return kind === 'fact' ? { scene: index, text: it.text, revision }
+    : { id: it.id, opened: index, text: it.text, evidence: it.evidence ?? null, revision };
+}
+const recordName = (kind, it) => (kind === 'fact' ? `事实：${it.text}` : `悬念 ${it.id}：${it.text}`);
+
+async function changeRecord(op, kind, it, where, ref) {
+  if (performance.now() < recordQuietUntil) return;
+  recordQuietUntil = Infinity;
+  const did = op === 'remove' ? '删掉' : '放回去';
+  let note;
+  try {
+    const r = await post('/api/removed', { op, kind, ...ref });
+    const data = await r.json().catch(() => ({}));
+    if (r.status === 404) note = { error: `没${did}：请重启正在运行的 nh serve，再刷新网页。` };
+    else if (!r.ok) note = { error: `没${did}：${data.error ?? `HTTP ${r.status}`}` };
+    else if (op === 'remove') note = { item: it, ref };
+    else note = { text: `已放回${recordName(kind, it)}${data.id && data.id !== it.id ? `（原来的编号已经给了别的悬念，现在是 ${data.id}）` : ''}` };
+  } catch {
+    note = { error: `没${did}：连不上服务` };
+  }
+  recordNote = { kind, where, ...note };
+  if (!await refresh()) renderPane();
+  recordQuietUntil = performance.now() + 500;
+}
+
+function removeButton(kind, it, where) {
+  if (kind === 'hook' && where === 'gc') {
+    it = book.state.hooks.find((h) => h.id === it.id && h.opened === it.opened && h.text === it.text) ?? it;
+  }
+  const ref = recordRef(kind, it);
+  return el('button', { type: 'button', class: 'small', 'data-busy': true, disabled: busy, title: '写作和检查不再用这一条；删错了可以放回去',
+    onclick: () => changeRecord('remove', kind, it, where, ref) }, '删掉');
+}
+
+function putBackButton(kind, it, where, ref = recordRef(kind, it)) {
+  return el('button', { type: 'button', class: 'small', 'data-busy': true, disabled: busy,
+    onclick: () => changeRecord('putBack', kind, it, where, ref) }, '放回去');
+}
+
+/** 面板顶上的一行：刚删掉了什么（可以马上放回去），或者没删成的原因。“事实”“悬念”两页按 kind 显示，题材检查那一栏按 where 显示 */
+function recordNoteEl(kind, where) {
+  const n = recordNote;
+  if (!n || (kind && n.kind !== kind) || (where && n.where !== where)) return null;
+  if (n.error) return el('div', { class: 'record-note bad', role: 'status' }, el('span', { class: 'said' }, n.error));
+  if (n.text) return el('div', { class: 'record-note', role: 'status' }, el('span', { class: 'said' }, n.text));
+  const it = n.item;
+  const still = (n.kind === 'fact' ? book.state.removed?.facts.some((f) => f.scene === it.scene && f.text === it.text)
+    : book.state.removed?.hooks.some((h) => h.id === it.id && h.opened === it.opened && h.text === it.text && h.evidence === it.evidence));
+  if (!still || recordRef(n.kind, it).revision !== n.ref.revision) return null;
+  return el('div', { class: 'record-note', role: 'status' },
+    el('span', { class: 'said' }, `已删掉${recordName(n.kind, it)}`),
+    putBackButton(n.kind, it, where, n.ref));
+}
+
+/** 删掉的条目：留在这里，随时可以放回去 */
+function removedList(kind) {
+  const items = (kind === 'fact' ? book.state.removed?.facts : book.state.removed?.hooks) ?? [];
+  if (!items.length) return null;
+  return el('details', { class: 'removed-list', open: removedOpen[kind], ontoggle: (e) => { removedOpen[kind] = e.target.open; } },
+    el('summary', {}, `删掉的（${items.length}）：写作和检查不再用，可以放回去`),
+    ...[...items].reverse().map((it) => el('div', { class: 'item' },
+      el('div', { class: 'row' },
+        el('span', { class: 'sub' }, kind === 'fact' ? `第 ${it.scene} 场` : `${it.id}｜第 ${it.opened} 场埋下${it.status === 'resolved' ? `，第 ${it.resolved} 场解决` : ''}`),
+        el('span', { class: 'grow' }),
+        putBackButton(kind, it)),
+      el('div', { class: 'text' }, it.text),
+      kind === 'hook' && it.evidence ? el('div', { class: 'sub' }, `原文：“${it.evidence}”`) : null)));
+}
+
 /** 一份控制文档的编辑框：没保存的修改存在 docDrafts 里，面板重画也不会丢。 */
 function docEditor(which, label, hint) {
-  const saved = book[which];
-  const limit = book.limits[which];
+  const saved = book[which] ?? '';
+  const limit = which === 'lore' ? undefined : book.limits[which];
   const ta = el('textarea', { id: `doc-${which}`, placeholder: DOC_EXAMPLES[which] });
   ta.value = docDrafts[which] ?? saved;
   const note = el('span');
   const count = el('span', { class: 'chars' });
-  const save = el('button', { type: 'button', onclick: () => saveDoc(which, ta, note, save) }, '保存');
+  const save = el('button', { id: `save-${which}`, type: 'button', disabled: savingDocs.has(which), onclick: () => saveDoc(which, ta, note, save) }, '保存');
   const update = () => {
     const n = ta.value.trim().length;
-    count.textContent = `${num(n)} / ${num(limit)} 字`;
+    // 词条整份文件没有字数上限：提到的才放进提示词，上限是按每次调用算的
+    count.textContent = limit === undefined ? `${num(n)} 字` : `${num(n)} / ${num(limit)} 字`;
     count.classList.toggle('over', n > limit);
     count.title = n > limit ? (which === 'focus' ? `规划只放得下 ${limit} 字左右：先去掉已经做到的行，还放不下就截掉末尾` : `写作时只用前 ${limit} 字左右，后面的用不上`) : '';
     const dirty = docDrafts[which] !== null && docDrafts[which] !== saved;
@@ -364,6 +475,29 @@ function docEditor(which, label, hint) {
   ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save.click(); } });
   update();
   return el('div', { class: 'doc' }, el('label', { for: `doc-${which}` }, label), el('div', { class: 'hint' }, hint), ta, el('div', { class: 'bar' }, count, el('span', { class: 'grow' }), note, save));
+}
+
+// ---------- 词条 ----------
+/** “已经生效”的列表是不是展开着：面板重画（保存、写完一场）以后保持原样 */
+let loreListOpen = false;
+/** 作者写定的专业词、自造词和情境的写法。下面列的是保存下来的那一份解析出来的结果（解析在服务端，见 src/lore.ts）。 */
+function lorePane() {
+  const info = book.loreInfo ?? { entries: [], problems: [] };
+  const out = [docEditor('lore', '词条',
+    `专业词、自造词和情境该怎么写，由你写定：小模型遇到不懂的词会自己编，写在这里它才有依据。每条以“## 名称”开头；“触发：”写方向和正文里提到哪些词时要用这一条，用顿号隔开，名称本身不用再写；“写法：”不超过 ${book.limits.loreText ?? 150} 字；“不能同段出现：”可以不写，写了以后，它和触发词出现在同一段，这一版就会重写。模型只有在提到触发词时才看得到这一条：容易写错的场合里会先出现的词也要写上，比如“金花”这一条写上“黄斑、受潮”。`)];
+  if (info.problems.length) out.push(el('div', { class: 'lore-problems' }, ...info.problems.map((p) => el('div', {}, p))));
+  if (!info.entries.length) return out;
+  // 保存下来的那一份解析成了什么：作者可以对一下是不是自己的意思
+  out.push(el('details', { class: 'lore-list', open: loreListOpen, ontoggle: (e) => { loreListOpen = e.target.open; } },
+    el('summary', {}, `已经生效 ${info.entries.length} 条：方向、计划或正文里提到触发词时才放进提示词，一次最多放 ${book.limits.lore ?? 600} 字`),
+    ...info.entries.map((e) => {
+      const others = e.triggers.filter((t) => t !== e.name);
+      return el('div', { class: 'item' },
+        el('div', { class: 'row' }, el('span', { class: 'name' }, e.name), others.length ? el('span', { class: 'sub' }, `也写作：${others.join('、')}`) : null),
+        el('div', { class: 'text' }, e.text),
+        e.avoid.length ? el('div', { class: 'sub' }, `不能同段出现：${e.avoid.join('、')}`) : null);
+    })));
+  return out;
 }
 
 // ---------- 人物关系 ----------
@@ -414,6 +548,8 @@ function addToRelations(line) {
 }
 
 // ---------- 题材检查 ----------
+/** “超出约定的事实”展开着没有：删掉一条以后面板会重画，不能自己合上 */
+let gcFactsOpen = false;
 function genreCheckPanel() {
   const r = book.genreCheck;
   const run = el('button', { type: 'button', class: 'small', 'data-busy': true, disabled: busy || !book.state.scenes.length, onclick: () => act('/genre-check') },
@@ -434,8 +570,10 @@ function genreCheckPanel() {
     doubtful.length ? el('span', { class: 'tag warn' }, `${doubtful.length} 场存疑`) : null,
     hooks.length ? el('span', { class: 'tag bad' }, `悬念 ${hooks.length} 条`) : null,
     facts.length ? el('span', { class: 'tag bad' }, `事实 ${facts.length} 条`) : null));
-  if (r.genre !== book.genre) box.append(el('div', { class: 'gc-stale' }, '查完以后题材约定改过，结果可能过时了，再查一次就好。'));
+  if (r.genre !== (book.genreUsed ?? book.genre)) box.append(el('div', { class: 'gc-stale' }, '查完以后题材约定改过，结果可能过时了，再查一次就好。'));
   if (r.outdated) box.append(el('div', { class: 'gc-stale' }, '书稿改过，已略去失效的结果。重新检查可以查到改写后的内容。'));
+  const note = recordNoteEl(null, 'gc');
+  if (note) box.append(note);
 
   const sceneItem = (s) => el('div', { class: 'item clickable', tabindex: '0', title: '打开这一场', onclick: () => openScene(s.index), onkeydown: (e) => { if (e.key === 'Enter') openScene(s.index); } },
     el('div', { class: 'row' }, el('span', { class: 'name' }, `第 ${s.index} 场`),
@@ -453,13 +591,17 @@ function genreCheckPanel() {
         el('div', { class: 'row' }, el('span', { class: 'name' }, t.id), el('span', { class: 'sub' }, `第 ${t.scene} 场埋下`), el('span', { class: 'grow' }),
           focus.includes(t.text)
             ? el('span', { class: 'sub' }, '已在当前重点里')
-            : el('button', { type: 'button', class: 'small', onclick: () => addToFocus(t) }, '加到当前重点')),
+            : el('button', { type: 'button', class: 'small', onclick: () => addToFocus(t) }, '加到当前重点'),
+          removeButton('hook', { id: t.id, opened: t.scene, text: t.text }, 'gc')),
         el('div', { class: 'text' }, t.text),
         el('div', { class: 'sub' }, t.reason))));
   }
   if (facts.length) {
-    box.append(el('details', {}, el('summary', {}, `超出约定的事实（${facts.length}）：规划和一致性检查还会把它们当成前文`),
-      ...facts.map((t) => el('div', { class: 'item' }, el('div', { class: 'text' }, t.text), el('div', { class: 'sub' }, `第 ${t.scene} 场｜${t.reason}`)))));
+    box.append(el('details', { open: gcFactsOpen, ontoggle: (e) => { gcFactsOpen = e.target.open; } },
+      el('summary', {}, `超出约定的事实（${facts.length}）：规划和一致性检查还会把它们当成前文，不想要的可以删掉`),
+      ...facts.map((t) => el('div', { class: 'item' },
+        el('div', { class: 'row' }, el('div', { class: 'text grow' }, t.text), removeButton('fact', { scene: t.scene, text: t.text }, 'gc')),
+        el('div', { class: 'sub' }, `第 ${t.scene} 场｜${t.reason}`)))));
   }
   if (r.threadErrors) box.append(el('div', { class: 'gc-stale' }, `有 ${r.threadErrors} 批悬念和事实没查成，再查一次试试。`));
   return box;
@@ -522,30 +664,40 @@ const DOC_EXAMPLES = {
   genre: '比如：写实的悬疑故事，基调冷峻。不出现鬼魂、超能力和违背物理常识的现象，怪事最后都要有现实的解释。',
   focus: '比如：接下来两三场让主角和当年的警察重新接触，先别揭开谜底。',
   relations: '比如：\n周叙是林晚的表哥，林晚还不知道\n许医生是林晚母亲的老同学',
+  lore: '比如：\n## 老丛水仙\n触发：老枞水仙、水仙茶\n写法：武夷岩茶，焙火后干仓存放，隔一两年复焙一次，不靠受潮陈化。\n不能同段出现：湿仓、菌群\n\n## 情境：茶叶受潮长斑\n触发：黄斑、受潮、金花\n写法：绿茶和岩茶受潮起黄斑就是发霉，只能扔。“金花”是茯砖这类黑茶上才有的。',
 };
 /** 还没保存的修改。面板会重画（写完一场、保存另一项、切换标签），所以修改不能只存在输入框里 */
-const docDrafts = { intent: null, genre: null, focus: null, relations: null };
+const docDrafts = { intent: null, genre: null, focus: null, relations: null, lore: null };
 /** 保存后显示的提示，面板重画后还要能看到 */
-const docNotes = { intent: '', genre: '', focus: '', relations: '' };
+const docNotes = { intent: '', genre: '', focus: '', relations: '', lore: '' };
+const savingDocs = new Set();
 
 async function saveDoc(which, ta, note, button) {
+  if (savingDocs.has(which)) return;
+  savingDocs.add(which);
   button.disabled = true;
+  const submitted = ta.value;
   try {
-    const r = await post('/api/doc', { which, text: ta.value });
+    const r = await post('/api/doc', { which, text: submitted });
     if (!r.ok) {
       note.textContent = `没保存：${(await r.json()).error}`;
       note.className = 'dirty';
       return;
     }
-    docDrafts[which] = null;
-    docNotes[which] = '已保存，下一场开始用';
+    if (docDrafts[which] === null || docDrafts[which] === submitted) {
+      docDrafts[which] = null;
+      docNotes[which] = '已保存，下一场开始用';
+    }
     await refresh();
     if (book?.intent) for (const n of document.querySelectorAll('.nudge')) n.remove();
   } catch {
     note.textContent = '没保存：连不上服务';
     note.className = 'dirty';
   } finally {
+    savingDocs.delete(which);
     button.disabled = false;
+    const current = $(`save-${which}`);
+    if (current) current.disabled = false;
   }
 }
 
@@ -561,7 +713,7 @@ function openDocs(which = 'intent', focus = true) {
 
 window.addEventListener('beforeunload', (e) => {
   if (!book) return;
-  if (readerView?.pending || paragraphDirty() || ['intent', 'genre', 'focus', 'relations'].some((w) => docDrafts[w] !== null && docDrafts[w] !== book[w])) e.preventDefault();
+  if (readerView?.pending || paragraphDirty() || ['intent', 'genre', 'focus', 'relations', 'lore'].some((w) => docDrafts[w] !== null && docDrafts[w] !== (book[w] ?? ''))) e.preventDefault();
 });
 
 function sceneTarget(scene) { return { index: scene.index, revision: scene.revision ?? scene.createdAt }; }
@@ -708,7 +860,7 @@ function showHit(step, scroll = true) {
 }
 $('readerQuery').oninput = () => findInScene(true);
 $('readerQuery').onkeydown = (e) => {
-  if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); showHit(e.shiftKey ? -1 : 1); }
+  if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); showHit(e.shiftKey ? -1 : 1); }
 };
 $('readerPrev').onclick = () => showHit(-1);
 $('readerNext').onclick = () => showHit(1);
@@ -1054,9 +1206,29 @@ function autosize() {
   input.style.height = `${Math.min(input.scrollHeight, 160)}px`;
   input.style.overflowY = input.scrollHeight > 160 ? 'auto' : 'hidden';
 }
+/** 方向或当前重点写得太长时当场提示：超出的部分规划看不到，不用等发出去才知道 */
+function lengthNote() {
+  const text = input.value.trim();
+  const note = $('inputNote');
+  const cmd = /^[/／](\S+)\s*/.exec(text);
+  const body = cmd ? text.slice(cmd[0].length) : text;
+  const isFocus = cmd && /^(focus|重点|当前重点)$/i.test(cmd[1]);
+  const isDirection = !isFocus && (!cmd || /^(next|rewrite|下一场|重写)$/i.test(cmd[1])) && !/[?？]$/.test(text);
+  const limit = isFocus ? (book?.limits?.focus ?? 400) : isDirection ? (book?.limits?.direction ?? 500) : Infinity;
+  const over = body.length > limit;
+  note.hidden = !over;
+  if (over) {
+    note.textContent = isFocus
+      ? `当前重点有 ${num(body.length)} 字，超过 ${limit} 字：会原样保存，但规划放不下全部，先去掉已经做到的行，还不够就截掉末尾。`
+      : `方向有 ${num(body.length)} 字，超过 ${limit} 字：规划只看得到前面的部分。要紧的话放在前面；要一直记住的，写进作者意图或当前重点。`;
+  }
+}
 input.addEventListener('input', autosize);
+input.addEventListener('input', lengthNote);
 input.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); $('form').requestSubmit(); }
+  // keyCode 229：输入法还在处理这次按键。Safari 里用回车把拼音字母上屏时，isComposing 已经是 false，只能靠它认出来，
+  // 不然打到一半的方向会被发出去，开始写一整场
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); $('form').requestSubmit(); }
 });
 $('form').addEventListener('submit', (e) => {
   e.preventDefault();
@@ -1064,6 +1236,7 @@ $('form').addEventListener('submit', (e) => {
   if (!text || busy) return;
   input.value = '';
   autosize();
+  lengthNote();
   act(text);
 });
 for (const b of document.querySelectorAll('.quick button')) b.addEventListener('click', () => act(b.dataset.cmd));

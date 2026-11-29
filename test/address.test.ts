@@ -179,6 +179,22 @@ describe('kinGuard：提取时不收对不上的亲属关系', () => {
     expect(guard('陆衡', '沈若溪', '未婚夫')).toBeUndefined();
   });
 
+  it('只记了“是谁的儿子”、还不知道那位是父亲还是母亲：舅舅、叔叔这种对的关系照收', () => {
+    const son = kinGuard(stateWith([rel('韩舟', '沈立梅', '儿子'), rel('沈立山', '沈立梅', '哥哥')]), []);
+    expect(son('沈立山', '韩舟', '舅舅')).toBeUndefined();
+    const daughter = kinGuard(stateWith([rel('沈知秋', '沈立山', '女儿'), rel('沈立言', '沈立山', '弟弟')]), []);
+    expect(daughter('沈立言', '沈知秋', '二叔')).toBeUndefined();
+    // 真对不上的照样不收：已经知道沈立梅是母亲，她的哥哥就不会是伯伯
+    const known = kinGuard(stateWith([rel('沈立梅', '韩舟', '母亲'), rel('沈立山', '沈立梅', '哥哥')]), []);
+    expect(known('沈立山', '韩舟', '伯伯')).toMatch(/对不上/);
+  });
+
+  it('再婚：先记了生母，后来记父亲的妻子是另一个人，两条都收', () => {
+    const chars = [ch('沈若溪'), ch('沈立言'), ch('陈慧'), ch('周岚')];
+    const guard = kinGuard(stateWith([rel('沈立言', '沈若溪', '父亲'), rel('陈慧', '沈若溪', '母亲')], chars), []);
+    expect(guard('周岚', '沈立言', '妻子')).toBeUndefined();
+  });
+
   it('一条里有几个称呼，一起收或者都不收', () => {
     const guard = kinGuard(stateWith([]), AUTHORED);
     expect(guard('沈若溪', '沈立梅', '侄女，女儿')).toMatch(/对不上/);
@@ -254,6 +270,82 @@ describe('称呼对不对', () => {
     expect(v('沈若溪', '姐', '沈知秋')).toBeUndefined();
     expect(v('韩舟', '表姐', '沈若溪')).toBeUndefined();
     expect(v('韩舟', '表妹', '沈若溪')).toBeDefined();
+  });
+
+  it('记下的称呼出现在更长的词里不算：小姑娘、小姑子、二叔公、堂妹夫', () => {
+    for (const s of ['“那个小姑娘是谁？”', '“她小姑子昨天来过。”', '“二叔公昨天来过。”', '“堂妹夫在外面等着。”']) expect(cand(s), s).toEqual([]);
+    expect(cand('“小姑昨天来过。”')).toMatchObject([{ form: '小姑', target: '沈立梅' }]);
+  });
+
+  it('“某人的二叔”说的是那个人的亲戚：名字、名字加称呼、亲属称呼后面跟“的”都不查；“我的”“昨天来的”照查', () => {
+    for (const s of ['“知秋姐的二叔不就是我二舅吗？”', '“知秋的二叔昨天来过。”', '“沈知秋家的二叔昨天来过。”', '“表姐的二叔昨天来过。”']) {
+      expect(cand(s).filter((c) => c.form === '二叔'), s).toEqual([]);
+    }
+    for (const s of ['“我的二叔昨天来过。”', '“昨天来的二叔又走了。”', '“咱家的二叔最讲究。”']) {
+      expect(cand(s).map((c) => c.form), s).toContain('二叔');
+    }
+  });
+
+  it('只用“表弟”这种说不清哪一支的称呼记过的人：是亲戚，不按外人查，判断不了就不报', () => {
+    const partial = buildFamily(stateWith([rel('沈立言', '沈知秋', '二叔'), rel('韩舟', '沈知秋', '表弟')]), []);
+    expect(partial.family.has('韩舟')).toBe(false);
+    expect(partial.unplaced?.has('韩舟')).toBe(true);
+    const say = (speaker: string, form: string, target: string) => verdict(speaker, { quote: '', at: 0, pos: 0, form, target }, partial);
+    expect(say('韩舟', '二舅', '沈立言')).toBeUndefined();
+    // 真正的外人照旧：带排行、家里没人这么叫的才报
+    expect(say('陆衡', '二伯', '沈立言')?.claim).toContain('家里没有人这么叫');
+  });
+
+  it('同一个孩子的父亲和母亲当成夫妻：堂哥管我的母亲叫“婶婶”说得通', () => {
+    const chars = [ch('沈若川'), ch('周岚'), ch('沈知远')];
+    const fam = buildFamily(stateWith([rel('周岚', '沈若川', '母亲'), rel('沈知远', '沈若川', '堂哥')], chars), []);
+    const say = (speaker: string, form: string, target: string) => verdict(speaker, { quote: '', at: 0, pos: 0, form, target }, fam);
+    expect(say('沈知远', '婶婶', '周岚')).toBeUndefined();
+    expect(say('沈知远', '伯母', '周岚')).toBeUndefined();
+    expect(say('沈知远', '姑姑', '周岚')).toBeDefined();
+  });
+
+  it('只记了母亲、母亲有丈夫：丈夫的哥哥是“大伯”', () => {
+    const chars = [ch('韩舟'), ch('沈立梅'), ch('韩建'), ch('韩建国')];
+    const fam = buildFamily(stateWith([], chars), ['沈立梅是韩舟的母亲', '韩建是沈立梅的丈夫', '韩建国是韩建的哥哥']);
+    const say = (speaker: string, form: string, target: string) => verdict(speaker, { quote: '', at: 0, pos: 0, form, target }, fam);
+    expect(say('韩舟', '大伯', '韩建国')).toBeUndefined();
+    expect(say('韩舟', '舅舅', '韩建国')).toBeDefined();
+  });
+
+  it('明确记下继父或继母时，不把配偶推成孩子的亲生父母，也不指定孩子必须怎么叫', () => {
+    const chars = [ch('林小雨'), ch('沈曼'), ch('王维')];
+    const parentage = ['沈曼是林小雨的母亲', '王维是沈曼的丈夫'];
+    for (const fam of [
+      buildFamily(stateWith([], chars), [...parentage, '王维是林小雨的继父']),
+      buildFamily(stateWith([rel('林小雨', '王维', '继女')], chars), parentage),
+    ]) {
+      expect(fam.family.kin('林小雨', '王维')).not.toContain('F');
+      for (const form of ['叔叔', '爸']) expect(verdict('林小雨', { quote: '', at: 0, pos: 0, form, target: '王维' }, fam)).toBeUndefined();
+      expect(callGuide(fam, [{ speaker: '林小雨', target: '王维' }], ['林小雨', '王维'])).toBe('');
+      expect(fam.family.callOf('林小雨', '沈曼')).toBe('妈');
+    }
+    const fam = buildFamily(stateWith([rel('沈曼', '林小雨', '继母')], chars), ['王维是林小雨的父亲', '沈曼是王维的妻子']);
+    expect(fam.family.kin('林小雨', '沈曼')).not.toContain('M');
+    expect(verdict('林小雨', { quote: '', at: 0, pos: 0, form: '姨', target: '沈曼' }, fam)).toBeUndefined();
+    expect(fam.family.callOf('林小雨', '沈曼')).toBeUndefined();
+  });
+
+  it('有共同孩子的前夫妻不会被推成现任配偶', () => {
+    const chars = [ch('林小雨'), ch('沈曼'), ch('王维')];
+    const fam = buildFamily(stateWith([], chars), ['王维是林小雨的父亲', '沈曼是林小雨的母亲', '王维是沈曼的前夫']);
+    expect(fam.family.kin('沈曼', '王维')).not.toContain('H');
+    expect(fam.family.kin('王维', '沈曼')).not.toContain('W');
+  });
+
+  it('提取的关系和作者写定的继亲冲突时，以作者为准；同一场新记的继亲也参与核对', () => {
+    const chars = [ch('林小雨'), ch('王维')];
+    const known = buildFamily(stateWith([rel('王维', '林小雨', '继父')], chars), ['王维是林小雨的父亲']);
+    expect(known.family.describe('林小雨', '王维')).toMatchObject({ rel: '父亲', call: '爸' });
+    expect(known.dropped.map((item) => item.term)).toContain('继父');
+    const guard = kinGuard(stateWith([], chars), []);
+    expect(guard('王维', '林小雨', '继父')).toBeUndefined();
+    expect(guard('王维', '林小雨', '父亲')).toMatch(/继父母/);
   });
 
   it('外人只查带排行的，家里有人这么叫就算对', () => {

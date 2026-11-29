@@ -7,7 +7,7 @@
  */
 import type { Book, Character, Hook, State } from './book.js';
 import { authoredLines, formsOf, relationItems, relationPins, type RelationItem } from './relations.js';
-import { clip, normalize } from './text.js';
+import { splitAtSentences } from './text.js';
 
 // ---------- 打分 ----------
 
@@ -25,15 +25,26 @@ const FUNCTION_CHARS = new Set('的了着是一个在不有这那她他我你们
  * 两字片段只在标点和空白之间切：“诊所。林晚”不能切出“所林”，
  * 人名列表“林晚\n许医生”也不能切出“晚许”。这种跨句的片段很少见，分数反而很高，会把无关的段落顶上来。
  */
-export function bigrams(s: string): string[] {
+export function bigrams(s: string, keep?: ReadonlySet<string>): string[] {
   const out: string[] = [];
   for (const seg of s.split(/[\s\p{P}\p{S}]+/u)) {
     for (let i = 0; i + 2 <= seg.length; i++) {
-      if (FUNCTION_CHARS.has(seg[i]!) || FUNCTION_CHARS.has(seg[i + 1]!)) continue;
-      out.push(seg.slice(i, i + 2));
+      const g = seg.slice(i, i + 2);
+      if ((FUNCTION_CHARS.has(seg[i]!) || FUNCTION_CHARS.has(seg[i + 1]!)) && !keep?.has(g)) continue;
+      out.push(g);
     }
   }
   return out;
+}
+
+/**
+ * 人物名字和称呼里的两字片段：含虚字也照样算（“陈有才”“林一”“何不为”）。
+ * 不然这些名字切不出任何片段，写到这个人的旧事实、旧悬念、旧原文就没法按名字找回来
+ */
+export function nameBigrams(names: string[]): Set<string> {
+  const keep = new Set<string>();
+  for (const n of names) for (let i = 0; i + 2 <= n.length; i++) keep.add(n.slice(i, i + 2));
+  return keep;
 }
 
 /** 查询：每个两字片段的权重。 */
@@ -43,11 +54,11 @@ export type Query = Map<string, number>;
  * 把几段文字合成一个查询，weight 越大，这段里的片段越重要。
  * 同一段里重复出现的片段只算一次，免得长段落靠重复压过短段落。
  */
-export function buildQuery(parts: { text: string; weight: number }[]): Query {
+export function buildQuery(parts: { text: string; weight: number }[], keep?: ReadonlySet<string>): Query {
   const q: Query = new Map();
   for (const { text, weight } of parts) {
     if (!text || weight <= 0) continue;
-    for (const g of new Set(bigrams(text))) q.set(g, (q.get(g) ?? 0) + weight);
+    for (const g of new Set(bigrams(text, keep))) q.set(g, (q.get(g) ?? 0) + weight);
   }
   return q;
 }
@@ -71,10 +82,10 @@ export class Index {
   private readonly df = new Map<string, number>();
   private readonly avg: number;
 
-  constructor(readonly items: Candidate[]) {
+  constructor(readonly items: Candidate[], keep?: ReadonlySet<string>) {
     this.tfs = items.map((c) => {
       const tf = new Map<string, number>();
-      for (const g of bigrams(c.text)) tf.set(g, (tf.get(g) ?? 0) + 1);
+      for (const g of bigrams(c.text, keep)) tf.set(g, (tf.get(g) ?? 0) + 1);
       for (const g of tf.keys()) this.df.set(g, (this.df.get(g) ?? 0) + 1);
       return tf;
     });
@@ -220,10 +231,15 @@ export function namesIn(state: State, ...texts: string[]): string[] {
 export interface MemoryOptions {
   /** 是否切分旧场次的原文（提取那一步用不到，可以省掉读文件） */
   passages?: boolean;
-  /** 这一场及之后的原文不切：它们已经在【最近的原文】里了 */
+  /** 这一场及之后的原文不切 */
   passagesBefore?: number;
-  /** 已经放在提示词里的原文（比如开头片段），和它重复的段落不再切出来 */
-  skipText?: string;
+  /**
+   * 已经放在提示词里的原文（开头片段、最近的原文），和它重复的段落不再切出来。
+   * 按内容比，不按场次：最近的原文常常只截到某一场的中间，那一场前半截还得能找回来
+   */
+  skipText?: string | string[];
+  /** 事实那一行带上是第几场确立的（问答要注明场次时用） */
+  factScenes?: boolean;
 }
 
 /** 原文按段落切块，每块大约这么长。 */
@@ -246,6 +262,8 @@ export class Memory {
     readonly plotTerms: Set<string>,
     /** 关掉检索时，查询都是空的：只按新旧挑，也没有相关原文 */
     readonly retrieval = true,
+    /** 人物名字里的两字片段，含虚字也算（见 nameBigrams） */
+    private readonly keep: ReadonlySet<string> = new Set(),
   ) {}
 
   /** 这些人物之间、以及和他们有关的人物关系，按重要程度排好（见 relationPins）。 */
@@ -255,7 +273,7 @@ export class Memory {
 
   /** 这一次调用的查询（关掉检索时为空）。 */
   query(parts: { text: string; weight: number }[]): Query {
-    return this.retrieval ? buildQuery(parts) : new Map();
+    return this.retrieval ? buildQuery(parts, this.keep) : new Map();
   }
 
   /**
@@ -276,41 +294,53 @@ export class Memory {
     const hooks = state.hooks.filter((h) => h.status === 'open').map((h) => ({
       key: h.id, line: hookLine(h), text: [h.text, h.evidence ?? ''].join(' '), order: h.opened * 10_000 + Number(h.id.slice(1)),
     }));
-    const facts = state.facts.map((f, i) => ({ key: `F${i}`, line: `- ${f.text}`, text: [f.text, f.evidence ?? ''].join(' '), order: i }));
+    const facts = state.facts.map((f, i) => ({
+      key: `F${i}`, line: o.factScenes ? `- ${f.text}（第 ${f.scene} 场）` : `- ${f.text}`, text: [f.text, f.evidence ?? ''].join(' '), order: i,
+    }));
     const summaries = state.scenes.map((s) => ({ key: `S${s.index}`, line: `第 ${s.index} 场：${s.summary}`, text: s.summary, order: s.index }));
     const passages: Candidate[] = [];
     if (o.passages) {
-      const skip = o.skipText ? normalize(o.skipText) : '';
+      // 切块会整理段间空白。保留标点和数字，以免把意思不同的两段也当成重复。
+      const skips = [o.skipText ?? []].flat().map((s) => s.replace(/\s+/gu, ''));
       for (const s of state.scenes) {
         if (o.passagesBefore !== undefined && s.index >= o.passagesBefore) break;
         const chunks = chunkParagraphs((await book.sceneText(s.index)).trim());
         chunks.forEach((chunk, k) => {
-          if (skip && skip.includes(normalize(chunk).slice(0, 30))) return;
-          passages.push({ key: `P${s.index}-${k + 1}`, line: `第 ${s.index} 场：${clip(chunk, PASSAGE_MAX)}`, text: chunk, order: s.index * 10_000 + k });
+          const passage = chunk.replace(/\s+/gu, '');
+          if (skips.some((shown) => shown.includes(passage))) return;
+          // 每一块都不超过 PASSAGE_MAX（见 chunkParagraphs），整块放进提示词：按整块打分，就不能只给模型看前半截
+          passages.push({ key: `P${s.index}-${k + 1}`, line: `第 ${s.index} 场：${chunk}`, text: chunk, order: s.index * 10_000 + k });
         });
       }
     }
-    const plotTerms = new Set([...characters, ...hooks, ...facts, ...summaries].flatMap((c) => bigrams(c.text)));
+    const keep = nameBigrams(state.characters.flatMap((c) => [c.name, ...(c.aliases ?? [])]));
+    const plotTerms = new Set([...characters, ...hooks, ...facts, ...summaries].flatMap((c) => bigrams(c.text, keep)));
     const cfg = await book.config();
     const relations = cfg.relations ? relationItems(state, authoredLines(await book.controlDoc('relations'))) : [];
+    const index = (items: Candidate[]) => new Index(items, keep);
     return new Memory(
-      state, new Index(characters), new Index(hooks), new Index(facts), new Index(summaries), new Index(passages),
-      new Index(relations), relations, plotTerms, cfg.retrieval,
+      state, index(characters), index(hooks), index(facts), index(summaries), index(passages),
+      index(relations), relations, plotTerms, cfg.retrieval, keep,
     );
   }
 }
 
-/** 把一场按段落拼成大约 100–200 字的块；对话常常一句一段，单独检索太碎。 */
+/**
+ * 把一场按段落拼成大约 100–200 字的块；对话常常一句一段，单独检索太碎。
+ * 每一块都不超过 PASSAGE_MAX：块是整块放进提示词的，超长的块截掉的尾巴可能正好是找它回来的那一句。
+ */
 export function chunkParagraphs(text: string): string[] {
   const out: string[] = [];
   let cur = '';
-  for (const p of text.split('\n').map((x) => x.trim()).filter(Boolean)) {
-    if (cur && cur.length + p.length > PASSAGE_MAX) { out.push(cur); cur = ''; }
+  for (const p of text.split('\n').map((x) => x.trim()).filter(Boolean).flatMap((x) => splitAtSentences(x, PASSAGE_MAX))) {
+    if (cur && cur.length + 1 + p.length > PASSAGE_MAX) { out.push(cur); cur = ''; }
     cur = cur ? `${cur}\n${p}` : p;
     if (cur.length >= PASSAGE_MIN) { out.push(cur); cur = ''; }
   }
   if (cur) {
-    if (out.length && cur.length < PASSAGE_MIN / 2) out[out.length - 1] += `\n${cur}`;
+    // 结尾剩下很短的一截：并进上一块放得下就并，放不下就自己一块
+    const last = out.at(-1);
+    if (last !== undefined && cur.length < PASSAGE_MIN / 2 && last.length + 1 + cur.length <= PASSAGE_MAX) out[out.length - 1] = `${last}\n${cur}`;
     else out.push(cur);
   }
   return out;

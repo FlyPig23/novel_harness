@@ -11,11 +11,16 @@ import { addressCheck, buildFamily, callGuide, kinGuard, type AddressFinding, ty
 import { type Book, type Config, type State, StateSchema, sceneRevision } from './book.js';
 import { CHECK_RULES, LIMITS, Sections, fill, loadPrompt } from './context.js';
 import { LlmError, type Llm } from './llm.js';
+import {
+  conflictNote, conflictSummary, loreConflicts, loreCopied, loreSection, parseLore, requestedLorePairs,
+  type LoreConflict, type LoreEntry, type LoreSection,
+} from './lore.js';
 import { JudgeSchema, countIssues, type Check, type Issue } from './metrics.js';
 import { authoredLines, findCharacter, mergeCharacters, mergeRelations, type MergeNote } from './relations.js';
-import { Memory, namesIn, recentStart, type Query } from './retrieve.js';
+import { matchRemovedHooks, removedAgain } from './removed.js';
+import { Memory, namesIn, type Query } from './retrieve.js';
 import {
-  clip, clipWhole, countChars, leakedNotes, numbersGrounded, quoteFound, repetition, singleSpaced, tailParagraphs, type RepetitionReport,
+  clip, clipWhole, countChars, leakedNotes, numbersGrounded, quoteFound, repetition, singleSpaced, splitAtSentences, tailParagraphs, type RepetitionReport,
 } from './text.js';
 
 export const PlanSchema = z.object({
@@ -65,6 +70,8 @@ export interface AttemptInfo {
   issues?: Issue[];
   /** 没过代码检查、写的时候没查，因为分数最低要保存，保存前补查了称呼和矛盾 */
   checkedBeforeSave?: true;
+  /** 和词条冲突的地方（词条的触发词和“不能同段出现”的词写在了同一段）；没有就没有这一项 */
+  loreConflicts?: LoreConflict[];
 }
 
 export interface SceneReport {
@@ -94,6 +101,7 @@ export function applyExtract(
   source: 'imported' | 'generated', metrics?: { selfRepeat: number; overlapPrev: number; copyChars?: number; attempts: number; issues?: number },
   /** 记人物关系时，作者在 relations.md 里写定的行；null 表示不记人物关系 */
   relations: { authored: string[] } | null = { authored: [] },
+  removedHook = matchRemovedHooks(state.removed, index),
 ): { next: State; rejected: Rejected[]; merged: MergeNote[] } {
   const next: State = structuredClone(state);
   const rejected: Rejected[] = [];
@@ -132,16 +140,26 @@ export function applyExtract(
       }
     }
   }
+  // 改稿以后重新提取这一场时，作者在这一场删掉过的那一条不再收（见 removed.ts）
+  const removedBefore = (kind: 'fact' | 'hook', c: { text: string; evidence: string }): boolean => {
+    const claim = { text: clip(c.text.trim(), 60), evidence: c.evidence };
+    const matches = kind === 'hook' ? removedHook(claim, sceneText) : removedAgain(state.removed, kind, index, claim, sceneText);
+    if (!matches) return false;
+    rejected.push({ kind: kind === 'fact' ? '事实' : '新悬念', text: c.text, reason: '作者在这一场删掉过这一条' });
+    return true;
+  };
   for (const h of ex.newHooks) {
     const text = h.text.trim();
-    if (text && grounded('新悬念', h)) {
+    if (text && grounded('新悬念', h) && !removedBefore('hook', h)) {
       next.hooks.push({
         id: `H${next.nextHookId++}`, text: clip(text, 60), status: 'open', opened: index, evidence: clip(h.evidence.trim(), 60),
       });
     }
   }
+  // 只能解决这一场之前就开着的悬念：模型猜中下一个编号时，不能把这一场刚埋下的标成已解决
+  const openBefore = new Set(state.hooks.filter((h) => h.status === 'open').map((h) => h.id));
   for (const raw of ex.resolvedHooks) {
-    const hook = next.hooks.find((x) => x.id === raw.trim() && x.status === 'open');
+    const hook = openBefore.has(raw.trim()) ? next.hooks.find((x) => x.id === raw.trim() && x.status === 'open') : undefined;
     if (hook) {
       hook.status = 'resolved';
       hook.resolved = index;
@@ -151,7 +169,7 @@ export function applyExtract(
   }
   for (const f of ex.facts.slice(0, 5)) {
     const text = f.text.trim();
-    if (text && grounded('事实', f)) next.facts.push({ text: clip(text, 60), scene: index, evidence: clip(f.evidence.trim(), 60) });
+    if (text && grounded('事实', f) && !removedBefore('fact', f)) next.facts.push({ text: clip(text, 60), scene: index, evidence: clip(f.evidence.trim(), 60) });
   }
   let summary = clip(ex.summary.trim(), 160);
   if (!summary || !numbersGrounded(summary, sceneText)) {
@@ -189,7 +207,7 @@ export function sanitizePlan(plan: Plan, state: State): { plan: Plan; rejected: 
   const hookText = new Map(state.hooks.map((h) => [h.id, h.text.replace(/[“「『]/g, '‘').replace(/[”」』]/g, '’')]));
   const expand = (s: string, n: number) => s
     .replace(/[（(]\s*(?:呼应|推进|对应|回收|关联|涉及)?\s*H\d+(?:\s*[、,，和/／]\s*H\d+)*\s*[）)]/g, '')
-    .replace(/(?<![A-Za-z0-9])H\d{1,4}(?!\d)/g, (id) => (hookText.has(id) && n > 0 ? `“${clipWhole(hookText.get(id)!, n)}”` : ''))
+    .replace(/(?<![A-Za-z0-9])H\d{1,4}(?![\dA-Za-z])/g, (id) => (hookText.has(id) && n > 0 ? `“${clipWhole(hookText.get(id)!, n)}”` : ''))
     .replace(/第\s*[0-9０-９]+\s*(?:[-–~、至到]\s*[0-9０-９]+\s*)?场/g, '前面')
     .trim();
   const fit = (s: string, max: number) => {
@@ -278,8 +296,8 @@ function memorySections(s: Sections, mem: Memory, f: Focus): Sections {
     .picked('summaries', mem.summaries, { max: LIMITS.summaries, query: f.query, newestShare: 0.6, display: 'oldest' });
 }
 
-const passageSection = (s: Sections, mem: Memory, query: Query): Sections =>
-  s.picked('passages', mem.passages, { max: LIMITS.passages, query: mem.plotQuery(query), fill: false, minRelative: 0.35, display: 'oldest' });
+const passageSection = (s: Sections, mem: Memory, query: Query, pinned: string[] = []): Sections =>
+  s.picked('passages', mem.passages, { max: LIMITS.passages, query: mem.plotQuery(query), pinned, fill: false, minRelative: 0.35, display: 'oldest' });
 
 /**
  * 当前重点里已经做到的行：行里原样包含一条已解决悬念的文字（题材检查的“加到当前重点”按钮写的就是这样的行）。
@@ -344,6 +362,9 @@ export function focusForPrompt(focus: string, state: State, max: number = LIMITS
   return { text: text(), query: lines.filter((l) => !l.done).map((l) => l.line).join('\n'), full };
 }
 
+/** 全书第一场时放在【最近的原文】里的话 */
+const FIRST_SCENE = '（这是全书的第一场，还没有前文：不用接前文，按作者意图、题材约定和本次方向开篇，人称和文风自己定下来）';
+
 async function baseSections(book: Book, state: State, cfg: Config, recent: string, mem: Memory, f: Focus) {
   const focus = focusForPrompt(await book.controlDoc('focus'), state);
   const s = new Sections()
@@ -353,7 +374,8 @@ async function baseSections(book: Book, state: State, cfg: Config, recent: strin
   memorySections(s, mem, f);
   if (f.passages) passageSection(s, mem, f.query);
   const usedRecent = tailParagraphs(recent, Math.min(cfg.recentChars, LIMITS.recent));
-  s.add('recent', recent, usedRecent);
+  // 新书的第一场没有前文：模板里“紧接【最近的原文】”“沿用原文的口吻”都落空，这里说清楚是开篇
+  s.add('recent', recent, state.scenes.length ? usedRecent : FIRST_SCENE);
   // 书的开头固定附上，原文开头滑出“最近的原文”之后，题材和基调也不会丢；全书还很短时不重复放
   const total = state.scenes.reduce((n, x) => n + x.chars, 0);
   const opening = state.scenes.length && total <= countChars(usedRecent) + 20
@@ -363,10 +385,18 @@ async function baseSections(book: Book, state: State, cfg: Config, recent: strin
   return s;
 }
 
-export interface CheckResult { counted: Issue[]; dropped: Check[]; sections: Sections }
+/** 词条段：sources 里提到的词条，按提到的先后放进上限（见 lore.ts）。 */
+function loreInto(s: Sections, entries: LoreEntry[], sources: string[], replace = false): LoreSection {
+  const r = loreSection(entries, sources, LIMITS.lore);
+  if (replace) s.replace('lore', r.allChars, r.text);
+  else s.add('lore', r.allChars, r.text);
+  return r;
+}
+
+export interface CheckResult { counted: Issue[]; dropped: Check[]; sections: Sections; lore: LoreSection }
 
 /**
- * 一致性检查：让模型对照前文资料（固定规则、作者意图、开头、人物、事实、摘要）找矛盾。
+ * 一致性检查：让模型对照前文资料（固定规则、作者意图、开头、人物、词条、事实、摘要）找矛盾。
  * 和评测裁判用同样的规矩：只计入结论是“矛盾”、而且两处引用都能由代码核对上的。
  */
 export async function checkScene(
@@ -374,7 +404,8 @@ export async function checkScene(
   mem?: Memory, context = '',
 ): Promise<CheckResult> {
   const opening = await openingText(book, state);
-  mem ??= await Memory.load(book, state, { passages: true, passagesBefore: recentStart(state, LIMITS.recent), skipText: clip(opening, LIMITS.opening) });
+  // 检查的提示词里没有【最近的原文】，所以最近几场的原文也要能找到：mem 要用不跳过最近原文的那一份
+  mem ??= await Memory.load(book, state, { passages: true, skipText: clip(opening, LIMITS.opening) });
   // 查询以新写的这一场为主：要找的是和它说的事情有关的旧资料
   const query = mem.query([{ text: scene, weight: 1 }, { text: context, weight: 1 }]);
   const chars = [...new Set([...preferChars, ...namesIn(state, scene)])];
@@ -387,41 +418,73 @@ export async function checkScene(
     .picked('relations', mem.relations, { max: LIMITS.relations, query, pinned: mem.relationPins(chars) })
     .picked('facts', mem.facts, { max: LIMITS.facts, query, newestShare: 0.35 })
     .picked('summaries', mem.summaries, { max: LIMITS.summaries, query, newestShare: 0.6, display: 'oldest' });
-  passageSection(s, mem, query);
+  // 上一场的结尾固定放进去：新的一场是接着它写的，谁在场、什么时候、东西在谁手里，最容易在交界的地方写岔
+  const last = state.scenes.at(-1)?.index;
+  const tail = last === undefined ? [] : mem.passages.items.filter((c) => c.key.startsWith(`P${last}-`)).slice(-1).map((c) => c.key);
+  passageSection(s, mem, query, tail);
+  // 词条按新写的这一场提到的挑：正文违反了作者写定的写法，也算矛盾
+  const lore = loreInto(s, parseLore(await book.controlDoc('lore')).entries, [scene, context]);
   s.text('scene', scene, LIMITS.scene);
   // 裁判引用的“资料”只能来自真正发给它的这几段
-  const reference = ['rules', 'genre', 'intent', 'opening', 'characters', 'relations', 'facts', 'summaries', 'passages'].map((k) => s.vars[k]).join('\n');
+  const reference = ['rules', 'genre', 'intent', 'opening', 'characters', 'relations', 'lore', 'facts', 'summaries', 'passages'].map((k) => s.vars[k]).join('\n');
   const out = await llm.json(
     // 模型有时把每条理由写得很长，1500 token 会被截断成不合法的 JSON
     { step, prompt: fill(await loadPrompt(book, 'check'), s.vars), temperature: 0.1, maxTokens: 3000 },
     JudgeSchema,
   );
-  return { ...countIssues(out.checks, scene, reference), sections: s };
+  return { ...countIssues(out.checks, scene, reference), sections: s, lore };
 }
 
 /**
- * 重写提示：先说要怎么改，再列具体问题，截断时丢的是列表末尾。
- * guide 是这几版查出叫错以后，各人该怎么叫（address.ts 的 callGuide）：这一版没叫错、但因为别的原因重写时也带上，免得改对的又改回去。
+ * 重写提示：先说要怎么改，再列具体问题。
+ * - guide 是这几版查出叫错以后，各人该怎么叫（address.ts 的 callGuide）：这一版没叫错、但因为别的原因重写时也带上，免得改对的又改回去。
+ * - earlier 是前几版查出、这一版没再查出（或者这一版没过代码检查、根本没查）的矛盾：规划没变，下一版很容易又写回去。
+ * - 同一句叫错只列一次，称呼和各人怎么叫各有字数上限，后面的矛盾列表不会被挤掉。
+ * - lore 是这几版和词条不符的地方（见 lore.ts 的 conflictNote）：点出是哪两个词，附上作者的写法。
  */
-function retryNoteFor(problems: string[], rep: RepetitionReport, copied: string, issues: Issue[] | undefined, leaked = false, guide = ''): string {
+export function retryNoteFor(
+  problems: string[], rep: RepetitionReport, copied: string, issues: Issue[] | undefined,
+  o: { leaked?: boolean; guide?: string; earlier?: Issue[]; target?: number; lore?: string } = {},
+): string {
+  const { leaked = false, guide = '', earlier = [], target, lore = '' } = o;
   // 照抄的那段单独列出；已经包含在里面的重复片段不再重复列
   const snippets = rep.snippets.filter((s) => !copied.includes(s.replace(/…+$/, '')));
   const listed = (xs: Issue[]) => xs.map((i) => `正文“${clip(i.evidence, 30)}”——${clip(i.claim, 40)}`).join('；');
-  const address = issues?.filter((i) => i.type === '称呼') ?? [];
-  const others = issues?.filter((i) => i.type !== '称呼') ?? [];
-  const note = issues?.length
-    ? '\n【上一版的问题】'
+  const distinct = (xs: Issue[], key: (i: Issue) => string) => [...new Map(xs.map((i) => [key(i), i])).values()];
+  const address = distinct(issues?.filter((i) => i.type === '称呼') ?? [], (i) => i.claim);
+  const others = distinct(issues?.filter((i) => i.type !== '称呼') ?? [], (i) => `${i.fact}\u0000${i.evidence}`);
+  const carried = distinct(earlier.filter((e) => !others.some((x) => x.evidence === e.evidence && x.fact === e.fact)), (i) => `${i.fact}\u0000${i.evidence}`);
+  const CONTRA = '直接改情节和描写，不要在正文里解释，也不要提“资料”“前文”；计划里的情节点如果和前文或题材约定冲突，以前文和题材约定为准。';
+  const carriedPart = carried.length ? `前几版出过的矛盾，这次也不要再写回去：${listed(carried)}。${others.length ? '' : CONTRA}` : '';
+  let note: string;
+  if (issues?.length) {
+    // 后面还有矛盾要列时，称呼和各人怎么叫都只占一部分
+    const rest = others.length || carried.length;
+    note = '\n【上一版的问题】'
       // 称呼放前面：这类错提示词里写明了模型也照犯，要点名改哪一句
-      + (address.length ? `称呼不对，每个人说到自己的亲人要用自己的叫法（叙述和外人可以用主角的叫法）：${listed(address)}。` : '')
-      + (guide ? `${GUIDE_LEAD}${guide}。` : '')
-      + (others.length ? `和前文有矛盾，这次重写时要避开，直接改情节和描写，不要在正文里解释，也不要提“资料”“前文”；计划里的情节点如果和前文或题材约定冲突，以前文和题材约定为准。矛盾的地方：${listed(others)}。` : '')
-      + '\n'
-    : `\n【上一版的问题】${problems.join('；')}。这次换一种写法，不要再出现这些句子。`
+      + (address.length ? clip(`称呼不对，每个人说到自己的亲人要用自己的叫法（叙述和外人可以用主角的叫法）：${listed(address)}。`, rest ? 150 : 320) : '')
+      + (guide ? clip(`${GUIDE_LEAD}${guide}。`, rest ? 100 : 200) : '')
+      + (others.length ? `和前文有矛盾，这次重写时要避开，${CONTRA}矛盾的地方：${listed(others)}。` : '')
+      + carriedPart
+      // 这一版过了代码检查，词条的事是前几版的：提醒一句，免得改矛盾时又写回去
+      + (lore ? clip(`前几版和词条不符，这次也不要再写回去：${lore}`, 140) : '');
+  } else {
+    const repeated = problems.some((p) => /重复|重合|照抄/.test(p));
+    const short = problems.some((p) => /^只有 \d+ 字/.test(p));
+    const cut = problems.includes('写到长度上限被截断');
+    const offLore = problems.some((p) => p.startsWith('和词条冲突'));
+    note = `\n【上一版的问题】${problems.join('；')}。`
+      + (repeated || !(short || cut || offLore) ? '这次换一种写法，不要再出现这些句子。' : '')
+      + lore
+      + (short ? `这次把每个情节点都展开写${target ? `，篇幅要到 ${target} 字左右` : ''}。` : '')
+      + (cut ? '这次控制篇幅，写到“结尾停在”的位置就收住。' : '')
       + (leaked ? '小说正文里不能出现悬念编号、场次编号、“前文”“资料”这类写作资料里的说法，也不要加括号解释，直接写成故事里发生的事。' : '')
       + (copied ? `照抄前文的是这一段：“${clip(copied, 60)}”，换成新的写法。` : '')
       + (snippets.length ? `重复的片段有：${snippets.map((s) => `“${s}”`).join('、')}。` : '')
-      + (guide ? `${GUIDE_LEAD}${guide}。` : '') + '\n';
-  return clip(note, LIMITS.retryNote);
+      + (guide ? `${GUIDE_LEAD}${guide}。` : '')
+      + carriedPart;
+  }
+  return clip(`${note}\n`, LIMITS.retryNote);
 }
 
 /** 只说一个人该怎么改，模型会让别人也跟着改：写明每个人各叫什么 */
@@ -480,9 +543,12 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
   const previousForRepetition = await book.recentText(state, 8000);
   const rejected: Rejected[] = [];
   const recentUsed = Math.min(cfg.recentChars, LIMITS.recent);
-  const mem = await Memory.load(book, state, {
-    passages: true, passagesBefore: recentStart(state, recentUsed), skipText: clip(await openingText(book, state), LIMITS.opening),
-  });
+  const openingClip = clip(await openingText(book, state), LIMITS.opening);
+  // 已经在【最近的原文】和开头片段里的段落不再当成“较早的原文”找回来。按内容跳过，不按场次：
+  // 最近的原文常常只截到某一场的中间，那一场的前半截既不在最近的原文里，也得能找回来
+  const mem = await Memory.load(book, state, { passages: true, skipText: [openingClip, tailParagraphs(recent, recentUsed)] });
+  /** 一致性检查用的：检查的提示词里没有最近的原文，最近几场的段落也要能找到。第一次检查时才读 */
+  let checkMem: Memory | undefined;
   const direction = opts.direction?.trim() ?? '';
   // 规划看到的、存下来的（重写时沿用的）都是这一份
   const usedDirection = clipWhole(direction, LIMITS.direction);
@@ -493,26 +559,70 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
   const focusDoc = focusForPrompt(await book.controlDoc('focus'), state).query;
   const recentTail = tailParagraphs(recent, 600);
 
-  // 1. 规划：按方向、当前重点和最近原文的结尾去找旧内容；另外放几条最早的未解决悬念
+  // 1. 规划：按方向、当前重点和最近原文的结尾去找旧内容（包括较早场次的原文）；另外放几条最早的未解决悬念
   emit({ type: 'step', text: `规划第 ${index} 场` });
+  // 词条：作者在 lore.md 里写定的专业词、自造词和情境的写法。提到了才放进提示词
+  const lore = parseLore(await book.controlDoc('lore'));
+  if (lore.problems.length) emit({ type: 'step', text: `词条里有 ${lore.problems.length} 处没用上：${lore.problems[0]}${lore.problems.length > 1 ? ' 等' : ''}（在 lore.md 或网页右边“意图与重点”里的“词条”一栏改）` });
+  // 作者自己在方向或当前重点里把两个词写在一起的（“陆衡想把老丛水仙挪进湿仓，沈知秋不同意”），是作者要的情节：这一场不按这一条查
+  const allowedPairs = requestedLorePairs(lore.entries, `${usedDirection.replace(/\s*\n\s*/g, ' ')}\n${focusDoc}`);
+  if (allowedPairs.length) emit({ type: 'step', text: `方向或当前重点里把${conflictSummary(allowedPairs)}写在了一起：这一场不查这几处词条冲突` });
+  const offLore = (text: string) => loreConflicts(lore.entries, text).filter((c) => !allowedPairs.some((a) => a.name === c.name && a.term === c.term));
   const planSections = await baseSections(book, state, cfg, recent, mem, {
     query: mem.query([{ text: direction, weight: 3 }, { text: focusDoc, weight: 1 }, { text: recentTail, weight: 1 }]),
     chars: namesIn(state, direction, focusDoc, recentTail),
     hooks: [],
     oldestHooks: 3,
+    // 规划也要看得到较早的原文：人物的来历、物件的细节常常只在原文里（没被记成事实），
+    // 规划看不到就自己编一个，写作再照着规划写错（评测里“许平是爷爷教语文时的学生”9 本书都写错了）
+    passages: true,
   });
-  const rawPlan = await llm.json(
+  // 方向、当前重点、最近原文的结尾里提到的词条优先，其次是规划提示词里别的地方提到的：
+  // 规划常常自己把前文、事实里的专业词拿来安排情节，只按方向找的话多数词条它看不到
+  const planSources = [direction, focusDoc, recentTail, Object.values(planSections.vars).join('\n')];
+  const planLore = loreInto(planSections, lore.entries, planSources);
+  const planTemplate = await loadPrompt(book, 'plan');
+  const callPlan = (step: string, planNote: string) => llm.json(
     {
-      step: 'plan',
-      prompt: fill(await loadPrompt(book, 'plan'), {
-        ...planSections.vars, direction: usedDirection || '根据前文合理发挥。', sceneChars: String(target),
+      step,
+      prompt: fill(planTemplate, {
+        ...planSections.vars, direction: usedDirection || (state.scenes.length ? '根据前文合理发挥。' : '按作者意图开篇。'), sceneChars: String(target), planNote,
       }),
       temperature: 0.7,
       maxTokens: 1200,
     },
     PlanSchema,
   );
-  const { plan, rejected: planRejected } = sanitizePlan(rawPlan, state);
+  let rawPlan = await callPlan('plan', '');
+  let { plan, rejected: planRejected } = sanitizePlan(rawPlan, state);
+  const planBody = (p: Plan) => [p.goal, ...p.beats, p.ending].join('\n');
+  // 规划和词条冲突：带着那条词条重新规划一次。写作是照着规划写的，规划错了再靠重写改回来要贵得多。
+  // mustAvoid 不查：那里写的本来就是不能出现的内容
+  const firstPlanConflicts = offLore(planBody(plan));
+  let planConflicts = firstPlanConflicts;
+  let replanLore: LoreSection | undefined;
+  if (planConflicts.length) {
+    emit({ type: 'step', text: `规划和词条冲突（${conflictSummary(planConflicts)}写在了一起），带着词条重新规划一次` });
+    // 冲突的那几条词条放在最前面，然后是第一版规划提到的：它自己引入的专业词，第一次规划时可能没给它看对应的词条
+    replanLore = loreInto(planSections, lore.entries, [planConflicts.map((c) => c.trigger).join('\n'), planBody(plan), ...planSources], true);
+    try {
+      const raw2 = await callPlan('plan-2', `\n【上一版规划的问题】${conflictNote(lore.entries, planConflicts, 240)}。重新规划这一场，按词条的写法安排。\n`);
+      const second = sanitizePlan(raw2, state);
+      const left = offLore(planBody(second.plan));
+      // 第二版冲突反而更多的话，还用第一版
+      if (left.length <= planConflicts.length) {
+        rawPlan = raw2;
+        plan = second.plan;
+        planRejected = second.rejected;
+        planConflicts = left;
+      }
+      if (planConflicts.length) emit({ type: 'step', text: `重新规划以后还有和词条冲突的地方（${conflictSummary(planConflicts)}），写作时带着词条，写出来再查` });
+    } catch (e) {
+      // 重新规划只是多一道把关：拿不到合法结果就用第一版，不让这一场作废
+      if (!(e instanceof LlmError)) throw e;
+      emit({ type: 'step', text: `重新规划没有拿到合法的结果，沿用第一版规划（${e.message}）` });
+    }
+  }
   planRejected.forEach((item) => { rejected.push(item); emit({ type: 'rejected', item }); });
   emit({ type: 'step', text: `目标：${plan.goal}` });
 
@@ -531,6 +641,13 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
     hooks: plan.advanceHooks,
     passages: true,
   });
+  // 词条：计划里提到的优先，其次是方向和最近原文的结尾，最后是写作提示词里别的地方提到的
+  const writeLore = loreInto(writeSections, lore.entries, [
+    [planText, ...plan.mustAvoid].join('\n'), direction, recentTail, Object.values(writeSections.vars).join('\n'),
+  ]);
+  if (writeLore.used.length) {
+    emit({ type: 'step', text: `用到的词条：${writeLore.used.map((h) => h.name).join('、')}${writeLore.cut.length ? `（放不下、没用上：${writeLore.cut.map((h) => h.name).join('、')}）` : ''}` });
+  }
   const found = writeSections.recovered();
   if (Object.keys(found).length) {
     const NAMES: Record<string, string> = { characters: '人物', hooks: '悬念', facts: '事实', summaries: '摘要', passages: '原文' };
@@ -551,9 +668,15 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
   const addressRuns: (AddressResult & { attempt: number })[] = [];
   /** 这一场前几版查出的叫错，重写提示里的“各人该怎么叫”按它们写 */
   const addrFindings: AddressFinding[] = [];
-  const attempts: (AttemptInfo & { text: string; score: number; checked: boolean })[] = [];
+  const attempts: (AttemptInfo & { text: string; score: number; checked: boolean; unusable: string })[] = [];
   const checks: { attempt: number; counted: Issue[]; dropped: Check[]; error?: string }[] = [];
   let checkSections: Sections | undefined;
+  /** 每次一致性检查给它看了哪些词条 */
+  const checkLore: { attempt: number; used: LoreSection['used']; cut: LoreSection['cut'] }[] = [];
+  /** 每一版和词条冲突的地方、照抄词条的那一段 */
+  const loreRuns: { attempt: number; conflicts: LoreConflict[]; copied: string }[] = [];
+  /** 这一场各版出过的词条冲突，重写提示里一直带着 */
+  const loreSeen: LoreConflict[] = [];
   /** 查称呼、做一致性检查。查出的问题和要加的分返回给调用的地方 */
   const deepCheck = async (attempt: number, text: string): Promise<{ issues?: Issue[]; problems: string[]; penalty: number }> => {
     let issues: Issue[] | undefined;
@@ -572,8 +695,10 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
     if (cfg.consistencyCheck) {
       emit({ type: 'step', text: '检查和前文有没有矛盾' });
       try {
-        const chk = await checkScene(book, llm, state, text, `check-${attempt}`, plan.characters, mem, planText);
+        checkMem ??= await Memory.load(book, state, { passages: true, skipText: openingClip });
+        const chk = await checkScene(book, llm, state, text, `check-${attempt}`, plan.characters, checkMem, planText);
         checkSections = chk.sections;
+        checkLore.push({ attempt, used: chk.lore.used, cut: chk.lore.cut });
         issues = chk.counted;
         checks.push({ attempt, counted: chk.counted, dropped: chk.dropped });
         emit({ type: 'check', attempt, issues, dropped: chk.dropped.length });
@@ -596,6 +721,12 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
     return { issues, problems, penalty };
   };
   let retryNote = '';
+  /** 前几版查出的矛盾（不含称呼） */
+  const earlierIssues: Issue[] = [];
+  // 查重和照抄：除了最近的 8000 字，写作提示词里给模型看过的开头片段和较早场次的原文也算，
+  // 书长了以后它们早就不在最近 8000 字里，整段照抄也查不出
+  const shown = [writeSections.vars.opening, writeSections.vars.passages].filter((x) => x && x !== '（暂无）');
+  const repSource = [previousForRepetition, ...shown].join('\n');
   for (let attempt = 1; attempt <= 1 + cfg.maxRetries; attempt++) {
     emit({ type: 'step', text: attempt === 1 ? '写作' : `重写（第 ${attempt} 版）` });
     emit({ type: 'draft', attempt });
@@ -612,7 +743,7 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
       if (end > 0) text = text.slice(0, end + 1);
       problems.push('写到长度上限被截断');
     }
-    const rep = repetition(text, previousForRepetition);
+    const rep = repetition(text, repSource);
     const chars = countChars(text);
     if (rep.selfRepeat > cfg.selfRepeatMax) problems.push(`这一场内部重复 ${pct(rep.selfRepeat)}`);
     if (rep.overlapPrev > cfg.overlapPrevMax) problems.push(`和前文重合 ${pct(rep.overlapPrev)}`);
@@ -621,11 +752,24 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
     if (chars < target * 0.5) problems.push(`只有 ${chars} 字`);
     const leaks = leakedNotes(text);
     if (leaks.length) problems.push(`正文里出现了写作资料的说法：${leaks.slice(0, 3).map((l) => `“${clip(l.snippet.trim(), 30)}”`).join('、')}`);
+    // 词条：触发词和“不能同段出现”的词写在了同一段；或者把词条的原话整句搬进了正文
+    const conflicts = offLore(text);
+    if (conflicts.length) problems.push(`和词条冲突：${conflictSummary(conflicts)}写在了同一段`);
+    const loreCopy = loreCopied(lore.entries, writeLore.used.map((h) => h.name), text);
+    const copiedLore = loreCopy.length > cfg.copyCharsMax ? loreCopy : '';
+    if (copiedLore) problems.push(`照抄词条连续 ${copiedLore.length} 字`);
+    if (lore.entries.length) loreRuns.push({ attempt, conflicts, copied: copiedLore });
     emit({ type: 'attempt', attempt, chars, rep, problems: [...problems] });
-    // 分数越低越好：没过代码检查的先加 1，每处矛盾加 0.5，再按重复率细分。
-    // 漏了写作资料的版本排在最后：小说里出现“H81的谜团”比一处细节矛盾更伤
+    // 不能用的版本：几乎是空的、一半以上在复读、一半以上照抄前文。存下来会变成下一场的“最近的原文”，把后面也带歪。
+    // 书的配置把查重阈值放得比一半还宽的，按配置来
+    const unusable = chars < target * 0.25 ? `只有 ${chars} 字`
+      : rep.selfRepeat > Math.max(0.5, cfg.selfRepeatMax) ? `内部重复 ${pct(rep.selfRepeat)}`
+        : rep.overlapPrev > Math.max(0.5, cfg.overlapPrevMax) ? `和前文重合 ${pct(rep.overlapPrev)}` : '';
+    // 分数越低越好：没过代码检查的先加 1，每处矛盾、每处词条冲突加 0.5，再按重复率细分。
+    // 漏了写作资料的版本排在后面：小说里出现“H81的谜团”比一处细节矛盾更伤。不能用的版本排在所有能用的版本后面
     let score = (problems.length ? 1 : 0) + rep.selfRepeat + rep.overlapPrev
-      + (chars < target * 0.5 ? 1 : 0) + (rec.stopReason === 'length' ? 0.5 : 0) + (leaks.length ? 2 : 0);
+      + (chars < target * 0.5 ? 1 : 0) + (rec.stopReason === 'length' ? 0.5 : 0) + (leaks.length ? 2 : 0) + (unusable ? 100 : 0)
+      + 0.5 * conflicts.length;
 
     // 便宜的代码检查通过了，才查称呼、做一致性检查
     const checked = problems.length === 0;
@@ -636,14 +780,23 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
       problems.push(...d.problems);
       score += d.penalty;
     }
-    attempts.push({ attempt, chars, selfRepeat: rep.selfRepeat, overlapPrev: rep.overlapPrev, copyChars: rep.longestCopy.length, problems, ...(issues ? { issues } : {}), text, score, checked });
+    attempts.push({ attempt, chars, selfRepeat: rep.selfRepeat, overlapPrev: rep.overlapPrev, copyChars: rep.longestCopy.length, problems, ...(issues ? { issues } : {}), ...(conflicts.length ? { loreConflicts: conflicts } : {}), text, score, checked, unusable });
     if (problems.length === 0) break;
     const guide = addrInfo && addrFindings.length ? callGuide(addrInfo, addrFindings, namesIn(state, text)) : '';
-    retryNote = retryNoteFor(problems, rep, copied, issues, leaks.length > 0, guide);
+    for (const c of conflicts) if (!loreSeen.some((x) => x.name === c.name && x.term === c.term)) loreSeen.push(c);
+    const loreNote = (loreSeen.length ? `${conflictNote(lore.entries, loreSeen, 200)}。` : '')
+      + (copiedLore ? `照抄词条的是这一段：“${clip(copiedLore, 40)}”，词条只是参考，换成故事里的人和事来写。` : '');
+    retryNote = retryNoteFor(problems, rep, copied, issues, { leaked: leaks.length > 0, guide, earlier: earlierIssues, target, lore: loreNote });
+    // 这一版查出的矛盾记下来：后面哪一版没过代码检查、没法再查时，提示里照样带着
+    for (const i of issues ?? []) if (i.type !== '称呼' && !earlierIssues.some((e) => e.fact === i.fact && e.evidence === i.evidence)) earlierIssues.push(i);
   }
   // 分数一样时取前面的版本
   const lowest = () => attempts.reduce((a, b) => (b.score < a.score ? b : a));
   let best = lowest();
+  // 每一版都不能用：不保存，书不变。空的一场、整场复读存下来，比这一次没写成更糟
+  if (best.unusable) {
+    throw new Error(`第 ${index} 场写了 ${attempts.length} 版都不能用（${attempts.map((a) => `第 ${a.attempt} 版${a.unusable}`).join('；')}），没有保存。可以换个方向，或者把篇幅调小再试`);
+  }
   // 没过代码检查的版本没查称呼和矛盾，分数可能反而比查过的低：要保存它，先补查，再重新比
   while (!best.checked && (addrInfo || cfg.consistencyCheck)) {
     emit({ type: 'step', text: `第 ${best.attempt} 版没过代码检查，没查称呼和矛盾，但分数最低：保存前补查` });
@@ -655,6 +808,7 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
     if (d.issues) best.issues = d.issues;
     best = lowest();
   }
+  if (best.loreConflicts?.length) emit({ type: 'step', text: `注意：每一版都有不合词条的地方，保存的这一版里${conflictSummary(best.loreConflicts)}还写在同一段，需要自己改` });
   const bestLeaks = leakedNotes(best.text);
   if (bestLeaks.length) emit({ type: 'step', text: `注意：每一版都有写作资料漏进正文，保存的这一版里还有：${bestLeaks.map((l) => `“${l.snippet.trim()}”`).join('、')}，需要自己改` });
 
@@ -678,7 +832,7 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
     revision: sceneRevision(next.scenes.at(-1)!),
     chars: best.chars,
     plan,
-    attempts: attempts.map(({ text: _t, score: _s, checked: _c, ...a }) => a),
+    attempts: attempts.map(({ text: _t, score: _s, checked: _c, unusable: _u, ...a }) => a),
     chosenAttempt: best.attempt,
     ...(best.issues ? { issues: best.issues } : {}),
     drafts: attempts.map((a) => a.text),
@@ -699,6 +853,18 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
       'extract.json': ex,
       ...(cfg.consistencyCheck ? { 'check.json': checks } : {}),
       ...(addrInfo ? { 'address.json': addressRuns } : {}),
+      // 词条：每一步给模型看了哪几条、哪几条放不下，规划和每一版正文各有哪些冲突
+      ...(lore.entries.length ? {
+        'lore.json': {
+          problems: lore.problems,
+          // 作者在方向或当前重点里自己写在一起的，这一场没查
+          allowed: allowedPairs,
+          plan: { used: (replanLore ?? planLore).used, cut: (replanLore ?? planLore).cut, conflicts: firstPlanConflicts, replanned: replanLore !== undefined, left: planConflicts },
+          write: { used: writeLore.used, cut: writeLore.cut },
+          attempts: loreRuns,
+          check: checkLore,
+        },
+      } : {}),
       'context.json': {
         plan: planSections.trace, write: writeSections.trace, extract: extractSections.trace,
         ...(checkSections ? { check: checkSections.trace } : {}),
@@ -721,17 +887,22 @@ export async function importText(
 
 async function importTextLocked(book: Book, llm: Llm, text: string, onEvent: (e: PipelineEvent) => void) {
   const cfg = await book.config();
-  const paragraphs = singleSpaced(text).split('\n');
+  // 每一块都不超过 LIMITS.scene：提取只看得到这么多字，超出的部分会存下来却没有摘要、人物和事实。
+  // 一段话就超长（或者整篇没有换行）的，在句末切开
+  const size = Math.min(cfg.importChunk, LIMITS.scene);
+  const paragraphs = singleSpaced(text).split('\n').flatMap((p) => splitAtSentences(p, size));
   const chunks: string[] = [];
   let cur: string[] = [];
   let n = 0;
   for (const p of paragraphs) {
+    if (cur.length && n + p.length + 1 > LIMITS.scene) { chunks.push(cur.join('\n')); cur = []; n = 0; }
     cur.push(p);
     n += p.length + 1;
-    if (n >= cfg.importChunk) { chunks.push(cur.join('\n')); cur = []; n = 0; }
+    if (n >= size) { chunks.push(cur.join('\n')); cur = []; n = 0; }
   }
   if (cur.length) {
-    if (chunks.length && n < cfg.importChunk * 0.3) chunks[chunks.length - 1] += '\n' + cur.join('\n');
+    const last = chunks.at(-1);
+    if (last !== undefined && n < size * 0.3 && last.length + n <= LIMITS.scene) chunks[chunks.length - 1] = `${last}\n${cur.join('\n')}`;
     else chunks.push(cur.join('\n'));
   }
   const runDir = await book.newRunDir('import');

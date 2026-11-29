@@ -4,14 +4,16 @@
  */
 import { access } from 'node:fs/promises';
 import { relative } from 'node:path';
-import { sceneRevision, type Book, type SceneTarget, type Undone } from './book.js';
+import { sceneRevision, type Book, type SceneTarget, type State, type Undone } from './book.js';
 import { LIMITS, Sections, fill, loadPrompt } from './context.js';
-import { checkGenre, genreCheckText, readGenreCheck, summarize as summarizeGenreCheck } from './genre-check.js';
+import { checkGenre, genreCheckText, readGenreCheck, summarize as summarizeGenreCheck, genreChanged } from './genre-check.js';
 import type { Llm } from './llm.js';
+import { loreSection, parseLore } from './lore.js';
 import { focusForPrompt, writeNextScene, type PipelineEvent, type SceneReport } from './pipeline.js';
 import { authoredFor, authoredLines } from './relations.js';
-import { Memory, namesIn, recentStart } from './retrieve.js';
-import { clip, tailParagraphs } from './text.js';
+import { findRecords, putBackFact, putBackHook, removeFact, removeHook, type Found } from './removed.js';
+import { Memory, namesIn } from './retrieve.js';
+import { clip, normalize, tailParagraphs } from './text.js';
 
 export type Action =
   | { type: 'next'; direction: string }
@@ -23,6 +25,12 @@ export type Action =
   | { type: 'ask'; question: string }
   /** 按题材约定回头检查已经写好的场次、悬念和事实；不给范围就查全书 */
   | { type: 'genreCheck'; from?: number; to?: number }
+  /** 找事实和悬念，写着的和删掉的都找；只看不改 */
+  | { type: 'find'; text: string }
+  /** 删掉记错的事实或悬念：悬念编号，或者这一条里的几个字。只对上一条才删 */
+  | { type: 'remove'; text: string }
+  /** 把删掉的放回去；text 为空就列出删掉的 */
+  | { type: 'putBack'; text: string }
   | { type: 'help' };
 
 export const CHAT_HELP = `直接输入这一场的方向，就写下一场，比如“让林晚去灯塔”。以问号结尾就是提问，比如“林晚现在知道哪些事？”
@@ -34,6 +42,9 @@ export const CHAT_HELP = `直接输入这一场的方向，就写下一场，比
   /focus 文字       改“当前重点”，之后每一场都会参考
   /genre-check [起-止]  按题材约定检查已经写好的场次、悬念和事实（比如 /genre-check 14-22）；没变的场次沿用上次的结果
   /status          查看人物、悬念、事实和最近几场
+  /find 文字        找事实和悬念，写着的和删掉的都找；也可以写悬念编号（H3）或者“第12场”
+  /remove 文字      删掉记错的事实或悬念：写悬念编号，或者这一条里的几个字。只对上一条才删，正文不动
+  /putback [文字]   把删掉的放回去，写法同上；不带字就列出删掉的
   /help            显示这段说明`;
 
 const ALIASES: Record<string, Action['type']> = {
@@ -44,6 +55,9 @@ const ALIASES: Record<string, Action['type']> = {
   focus: 'focus', 重点: 'focus',
   ask: 'ask', 问: 'ask',
   'genre-check': 'genreCheck', 题材检查: 'genreCheck',
+  find: 'find', 找: 'find', 查: 'find', 查找: 'find',
+  remove: 'remove', 删: 'remove', 删掉: 'remove', 删除: 'remove',
+  putback: 'putBack', 放回: 'putBack', 放回去: 'putBack',
   help: 'help', 帮助: 'help',
 };
 
@@ -61,6 +75,12 @@ export function parseInput(line: string): Action | { type: 'error'; message: str
       case 'focus': return arg ? { type: 'focus', text: arg } : { type: 'error', message: '/focus 后面要写新的当前重点' };
       case 'ask': return arg ? { type: 'ask', question: arg } : { type: 'error', message: '/ask 后面要写问题' };
       case 'genreCheck': return parseRange(arg);
+      case 'find': return arg ? { type: 'find', text: arg } : { type: 'error', message: '/find 后面要写要找的字：事实或悬念里的几个字、悬念编号（H3），或者“第12场”' };
+      case 'remove': case 'putBack':
+        if (kind === 'putBack' && !arg) return { type: 'putBack', text: '' };
+        // 只写一个字太容易对上不相干的一条
+        if (normalize(arg).length < 2) return { type: 'error', message: `/${m[1]} 后面要写悬念编号（H3），或者这一条里的几个字（至少两个字）。不记得原话可以先用 /find 找` };
+        return { type: kind, text: arg };
       default: return { type: 'error', message: `不认识的命令：/${m[1]}。输入 /help 查看可用的命令。` };
     }
   }
@@ -88,6 +108,9 @@ export function describeAction(a: Action): string {
     case 'focus': return `改当前重点：${a.text}`;
     case 'ask': return `提问：${a.question}`;
     case 'genreCheck': return a.from === undefined ? '题材检查' : `题材检查：第 ${a.from}–${a.to ?? '最后'} 场`;
+    case 'find': return `找事实和悬念：${a.text}`;
+    case 'remove': return `删掉事实或悬念：${a.text}`;
+    case 'putBack': return a.text ? `放回去：${a.text}` : '查看删掉的事实和悬念';
     case 'help': return '帮助';
   }
 }
@@ -113,7 +136,7 @@ export async function statusText(book: Book): Promise<string> {
   const genre = await book.controlDoc('genre');
   out.push(`题材约定：${genre || '（还没写，下一场之前会根据作者意图和开头自动写一句）'}`);
   const gc = await readGenreCheck(book, s);
-  if (gc) out.push(`${summarizeGenreCheck(gc)}${gc.genre === genre ? '' : '（查完以后题材约定改过，结果可能过时）'}每一条的原文在 genre-check.json 里，网页右边的“意图与重点”里也能看到。`);
+  if (gc) out.push(`${summarizeGenreCheck(gc)}${genreChanged(gc, genre) ? '（查完以后题材约定改过，结果可能过时）' : ''}每一条的原文在 genre-check.json 里，网页右边的“意图与重点”里也能看到。`);
   out.push(`\n人物（${s.characters.length}）：`);
   for (const c of s.characters) out.push(`  ${c.name}${c.aliases?.length ? `（也叫${c.aliases.join('、')}）` : ''}（第 ${c.firstScene}–${c.lastScene} 场）${c.traits ? `：${c.traits}` : ''}${c.status ? `｜现状：${c.status}` : ''}`);
   const authored = authoredLines(await book.controlDoc('relations'));
@@ -125,11 +148,18 @@ export async function statusText(book: Book): Promise<string> {
     const covered = authoredFor(authored, r.a, r.b) ? '；作者写过这两人，写作时用作者的' : '';
     out.push(`  ${r.a}是${r.b}的${r.relation}（第 ${r.since} 场起${prev.length ? `，之前是${prev.map((x) => x.relation).join('、')}` : ''}${covered}）`);
   }
+  const lore = parseLore(await book.controlDoc('lore'));
+  if (lore.entries.length || lore.problems.length) {
+    out.push(`\n词条（${lore.entries.length} 条，提到时才放进提示词）：${lore.entries.map((e) => e.name).join('、')}`);
+    for (const p of lore.problems) out.push(`  注意：${p}`);
+  }
   const open = s.hooks.filter((h) => h.status === 'open');
   out.push(`\n未解决的悬念（${open.length}，已解决 ${s.hooks.length - open.length}）：`);
   for (const h of open) out.push(`  ${h.id}（第 ${h.opened} 场）：${h.text}`);
   out.push(`\n已确立的事实（最近 8 条，共 ${s.facts.length}）：`);
   for (const f of s.facts.slice(-8)) out.push(`  第 ${f.scene} 场：${f.text}`);
+  const gone = s.removed;
+  if (gone) out.push(`\n删掉的：事实 ${gone.facts.length} 条，悬念 ${gone.hooks.length} 条（写作和检查不再用；/putback 可以看、可以放回去，网页的“事实”“悬念”里也可以）`);
   out.push('\n最近 5 场：');
   for (const sc of s.scenes.slice(-5)) {
     const m = sc.metrics
@@ -141,6 +171,49 @@ export async function statusText(book: Book): Promise<string> {
   const orphans = await book.orphanScenes(s);
   if (orphans.length) out.push(`\n注意：scenes/ 里有中断留下的文件：${orphans.join('、')}`);
   return out.join('\n');
+}
+
+const recordLine = (x: Found): string => x.kind === 'fact'
+  ? `事实，第 ${x.item.scene} 场：${x.item.text}`
+  : `悬念 ${x.item.id}（第 ${x.item.opened} 场${x.item.status === 'resolved' ? `，第 ${x.item.resolved} 场已解决` : ''}）：${x.item.text}`;
+
+const LIST_MAX = 30;
+function recordLines(found: Found[]): string[] {
+  const lines = found.slice(0, LIST_MAX).map((x) => `  ${recordLine(x)}`);
+  if (found.length > LIST_MAX) lines.push(`  ……还有 ${found.length - LIST_MAX} 条没列出来，写得再具体一点`);
+  return lines;
+}
+
+type Records = Pick<State, 'facts' | 'hooks'>;
+const NONE: Records = { facts: [], hooks: [] };
+
+/** /find：按文字、悬念编号或者“第12场”找，写着的和删掉的分开列 */
+function findText(s: State, query: string): string {
+  const scene = /^第\s*(\d+)\s*场$/.exec(query.trim());
+  const pick = (r: Records): Found[] => {
+    if (!scene) return findRecords(r, query);
+    const n = Number(scene[1]);
+    return [
+      ...r.facts.filter((f) => f.scene === n).map((item): Found => ({ kind: 'fact', item })),
+      ...r.hooks.filter((h) => h.opened === n).map((item): Found => ({ kind: 'hook', item })),
+    ];
+  };
+  const now = pick(s);
+  const gone = pick(s.removed ?? NONE);
+  const what = scene ? `第 ${scene[1]} 场记下的事实和悬念` : `带“${query}”的事实或悬念`;
+  if (!now.length && !gone.length) return `没有找到${what}。`;
+  const out: string[] = [];
+  if (now.length) out.push(`${what}，${now.length} 条：`, ...recordLines(now));
+  if (gone.length) out.push(`${now.length ? '' : `${what}，`}删掉的里面有 ${gone.length} 条：`, ...recordLines(gone));
+  out.push('删掉用 /remove，放回去用 /putback，后面写悬念编号或者这一条里的几个字。');
+  return out.join('\n');
+}
+
+/** 没有对上恰好一条时，告诉作者对上了哪些；对上一条就返回它 */
+function onlyOne(found: Found[], query: string, nothing: string, done: string): Found | string {
+  if (found.length === 1) return found[0]!;
+  if (!found.length) return nothing;
+  return [`“${query}”对上了 ${found.length} 条，${done}。写得再具体一点：这一条里别的字，或者把整条抄上；悬念可以写编号。`, ...recordLines(found)].join('\n');
 }
 
 /** 重写没写成、又没能放回去时，告诉作者各个文件现在在哪（只列真的在的） */
@@ -160,7 +233,10 @@ async function whereUndone(book: Book, u: Undone): Promise<string> {
 export async function askBook(book: Book, llm: Llm, question: string, onDelta?: (d: string) => void): Promise<string> {
   const state = await book.state();
   // 按问题去找：问到的人物必须在，和问题有关的旧事实、旧悬念、旧场次原文也放进来
-  const mem = await Memory.load(book, state, { passages: true, passagesBefore: recentStart(state, LIMITS.recent) });
+  const recent = await book.recentText(state, LIMITS.recent * 2);
+  const usedRecent = tailParagraphs(recent, LIMITS.recent);
+  // 已经在【最近的原文】里的段落不重复找；事实带上第几场，回答时才说得出场次
+  const mem = await Memory.load(book, state, { passages: true, skipText: usedRecent, factScenes: true });
   const query = mem.query([{ text: question, weight: 1 }]);
   const focus = focusForPrompt(await book.controlDoc('focus'), state);
   const s = new Sections()
@@ -173,8 +249,10 @@ export async function askBook(book: Book, llm: Llm, question: string, onDelta?: 
     .picked('summaries', mem.summaries, { max: LIMITS.summaries, query, newestShare: 0.4, display: 'oldest' })
     .picked('passages', mem.passages, { max: LIMITS.passages, query: mem.plotQuery(query), fill: false, minRelative: 0.35, display: 'oldest' })
     .text('question', question, LIMITS.question);
-  const recent = await book.recentText(state, LIMITS.recent * 2);
-  s.add('recent', recent, tailParagraphs(recent, LIMITS.recent));
+  s.add('recent', recent, usedRecent);
+  // 问到的词条：作者写定的写法也是回答的依据
+  const lore = loreSection(parseLore(await book.controlDoc('lore')).entries, [question], LIMITS.lore);
+  s.add('lore', lore.allChars, lore.text);
   const rec = await llm.call({
     step: 'ask', prompt: fill(await loadPrompt(book, 'ask'), s.vars), temperature: 0.3, maxTokens: 800,
     ...(onDelta ? { onDelta } : {}),
@@ -223,6 +301,48 @@ async function runActionInner(book: Book, makeLlm: () => Promise<Llm>, action: A
       emit({ type: 'info', text: text.length > LIMITS.focus
         ? `当前重点已更新，有 ${text.length} 字，超过 ${LIMITS.focus} 字：规划会先去掉已经做到的行，还放不下就截掉末尾。`
         : '当前重点已更新，之后每一场都会参考。' });
+      emit({ type: 'state' });
+      return;
+    }
+    case 'find':
+      emit({ type: 'info', text: findText(await book.state(), action.text) });
+      return;
+    case 'remove': {
+      const s = await book.state();
+      const already = findRecords(s.removed ?? NONE, action.text);
+      const it = onlyOne(findRecords(s, action.text), action.text, already.length
+        ? [`“${action.text}”已经删掉了，什么都没改：`, ...recordLines(already)].join('\n')
+        : `没有找到带“${action.text}”的事实或悬念，什么都没删。可以先用 /find 找。`, '什么都没删');
+      if (typeof it === 'string') { emit({ type: 'info', text: it }); return; }
+      await book.updateState((st) => (it.kind === 'fact' ? removeFact(st, it.item) : removeHook(st, it.item)));
+      emit({ type: 'info', text: `已删掉${recordLine(it)}\n之后的规划、写作和检查不再用它，正文没有动。删错了用 /putback ${it.kind === 'hook' ? it.item.id : '加这一条里的几个字'} 放回去。` });
+      emit({ type: 'state' });
+      return;
+    }
+    case 'putBack': {
+      const gone = (await book.state()).removed ?? NONE;
+      if (!action.text) {
+        const all: Found[] = [...gone.facts.map((item): Found => ({ kind: 'fact', item })), ...gone.hooks.map((item): Found => ({ kind: 'hook', item }))];
+        emit({ type: 'info', text: all.length
+          ? [`删掉的有 ${all.length} 条（写作和检查不再用）。放回去：/putback 加悬念编号或者这一条里的几个字。`, ...recordLines(all)].join('\n')
+          : '没有删掉的事实和悬念。' });
+        return;
+      }
+      const it = onlyOne(findRecords(gone, action.text), action.text, `删掉的里面没有带“${action.text}”的事实或悬念，什么都没改。/putback 不带字可以列出删掉的。`, '什么都没放回去');
+      if (typeof it === 'string') { emit({ type: 'info', text: it }); return; }
+      if (it.kind === 'fact') {
+        await book.updateState((st) => putBackFact(st, it.item));
+        emit({ type: 'info', text: `已放回去：${recordLine(it)}` });
+      } else {
+        let id = it.item.id;
+        await book.updateState((st) => {
+          const r = putBackHook(st, it.item);
+          id = r.id;
+          return r.state;
+        });
+        emit({ type: 'info', text: `已放回去：${recordLine({ kind: 'hook', item: { ...it.item, id } })}`
+          + (id === it.item.id ? '' : `\n编号从 ${it.item.id} 换成了 ${id}：撤回或改稿以后编号重新发过，原来的编号不能再用。`) });
+      }
       emit({ type: 'state' });
       return;
     }

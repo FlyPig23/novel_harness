@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createModels, fauxAssistantMessage, fauxProvider } from '@earendil-works/pi-ai';
@@ -7,6 +7,7 @@ import { Book, type State } from '../src/book.js';
 import { promptCap } from '../src/context.js';
 import { checkGenre, genreCheckPath, genreCheckText, readGenreCheck, summarize } from '../src/genre-check.js';
 import { Llm } from '../src/llm.js';
+import { putBackHook, removeHook } from '../src/removed.js';
 import { serve } from '../src/server.js';
 import { parseInput, runAction, statusText, type ChatEvent } from '../src/session.js';
 
@@ -69,6 +70,43 @@ const threadsAnswer = json({ items: [
 ] });
 
 describe('题材检查', () => {
+  it.each([true, false])('同场同名的伏笔分别显示和删除，有可区分的原文依据：%s', async (distinct) => {
+    const book = await threeScenes();
+    const first = { id: 'H1', opened: 3, status: 'open' as const, text: '门后是谁', evidence: '她听见了敲门声' };
+    const second = { ...first, id: 'H2', evidence: distinct ? '门缝里透出一束光' : first.evidence };
+    await book.updateState((s) => ({ ...s, hooks: [first, second], nextHookId: 3 }));
+    const flagged = json({ items: [{ id: 'H1', reason: '第一条的原因' }, { id: 'H2', reason: '第二条的原因' }] });
+    await checkGenre(book, fake([none, none, none, flagged]));
+    const visible = async () => (await readGenreCheck(book))!.threads.map((t) => [t.id, t.reason]);
+    expect(await visible()).toEqual([['H1', '第一条的原因'], ['H2', '第二条的原因']]);
+    await book.updateState((s) => removeHook(s, first));
+    expect(await visible()).toEqual([['H2', '第二条的原因']]);
+    expect((await readGenreCheck(book))!.outdated).toBeUndefined();
+
+    // H1 已经发给另一条同名伏笔；从回收站放回的原件只能使用 H3。
+    await book.updateState((s) => ({ ...s, hooks: [...s.hooks, { ...first, evidence: distinct ? '玻璃窗上有一片倒影' : first.evidence }] }));
+    await book.updateState((s) => putBackHook(s, first).state);
+    expect(await visible()).toEqual(distinct ? [['H3', '第一条的原因'], ['H2', '第二条的原因']] : []);
+    if (!distinct) expect((await readGenreCheck(book))!.outdated).toBe(true);
+  });
+
+  it('旧报告没有伏笔来源指纹，同场同名时失效，回收站里的同名项也参与核对', async () => {
+    const book = await threeScenes();
+    const first = { id: 'H1', opened: 3, status: 'open' as const, text: '影子去了哪里', evidence: '墙上的影子消失了' };
+    const second = { ...first, id: 'H2', evidence: '灯下有一串模糊的脚印' };
+    const unique = { ...first, id: 'H3', text: '灯为什么熄灭' };
+    await book.updateState((s) => ({ ...s, hooks: [first, second, unique], nextHookId: 4 }));
+    const flagged = json({ items: [first, unique].map((h) => ({ id: h.id, reason: '检查结果' })) });
+    const cached = await checkGenre(book, fake([none, none, none, flagged]));
+    for (const t of cached.threads) delete t.hookSource;
+    await writeFile(genreCheckPath(book), JSON.stringify(cached));
+    expect((await readGenreCheck(book))!.threads.map((t) => t.id)).toEqual(['H3']);
+    await book.updateState((s) => removeHook(s, first));
+    const current = (await readGenreCheck(book))!;
+    expect(current.threads.map((t) => t.id)).toEqual(['H3']);
+    expect(current.outdated).toBe(true);
+  });
+
   it('逐场找超出约定的描写，引用核对不上的不算；悬念和事实按编号对，结果存进书里', async () => {
     const book = await threeScenes();
     const llm = fake([none, scene2Answer, scene3Answer, threadsAnswer]);
@@ -101,6 +139,18 @@ describe('题材检查', () => {
     expect(text).toContain('H2（第 3 场）：水珠为什么会逆着重力往上爬');
     expect(text).not.toContain('过时');
     expect(genreCheckText(r, '东方奇幻')).toContain('题材约定改过');
+  });
+
+  it('题材约定比上限长：检查用的是前面一截，查完不会一直提示“改过”', async () => {
+    const book = await threeScenes();
+    const long = `${GENRE}${'另外，故事里的每一件怪事都要在后面给出现实的解释，不能留到结尾还说不清。'.repeat(8)}`;
+    expect(long.length).toBeGreaterThan(200);
+    await book.setControlDoc('genre', long);
+    const r = await checkGenre(book, fake([none, none, none, JSON.stringify({ items: [] })]));
+    expect(r.genre.length).toBeLessThan(long.length);
+    expect(genreCheckText(r, long)).not.toContain('题材约定改过');
+    expect(await statusText(book)).not.toContain('题材约定改过');
+    expect(genreCheckText(r, `改了开头。${long}`)).toContain('题材约定改过');
   });
 
   it('再查时没变的场次沿用上次的结果：新写的场次和改过约定之后才重新查', async () => {

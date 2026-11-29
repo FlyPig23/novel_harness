@@ -54,6 +54,30 @@ export function clipWhole(text: string, max: number): string {
   return t.slice(0, cut);
 }
 
+/** 按 UTF-16 长度分块，优先在句末（含右引号）断开；超长句硬切时保留完整码点。 */
+export function splitAtSentences(text: string, max: number): string[] {
+  if (!Number.isSafeInteger(max) || max < 1) throw new RangeError('分块长度必须是正整数');
+  if (text.length <= max) return [text];
+  const out: string[] = [];
+  let cur = '';
+  let from = 0;
+  for (const end of text.matchAll(/[。！？!?…]+[”’」』）)]*|$/g)) {
+    const to = end.index + end[0].length;
+    const sentence = text.slice(from, to);
+    from = to;
+    if (cur && cur.length + sentence.length > max) { out.push(cur); cur = ''; }
+    cur += sentence;
+    while (cur.length > max) {
+      let cut = max;
+      if (/[\uD800-\uDBFF]/.test(cur[cut - 1]!) && /[\uDC00-\uDFFF]/.test(cur[cut]!)) cut = max === 1 ? 2 : max - 1;
+      out.push(cur.slice(0, cut));
+      cur = cur.slice(cut);
+    }
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
 /** 段落格式统一成“段与段之间单个换行”。 */
 export const singleSpaced = (s: string): string => s.trim().replace(/\n\s*\n+/g, '\n');
 
@@ -182,40 +206,180 @@ export function quoteFound(quote: string, source: string): boolean {
   return q.length >= 8 && substringDistance(q, src) / q.length <= 0.2;
 }
 
-/** 保留完整数值、带单位的数量，以及连续的年月日。单个汉字只在有明确单位时算数。 */
-function numericMentions(text: string): Set<string> {
-  const mentions = new Set<string>();
-  // 2024-02-01 这样的日期也要整串核对，月份和日期互换后仍是同一组数字。
+const DIGIT: Record<string, number> = { 零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+/** 十百千万亿各是 10 的几次方 */
+const POWER: Record<string, number> = { 十: 1, 百: 2, 千: 3, 万: 4, 亿: 8 };
+
+/** 汉字写的整数换成阿拉伯数字。读不成一个数的（“万一”“一五一十”“七八十”）返回 null。 */
+function chineseInteger(s: string): string | null {
+  // 没有“十百千万亿”的，一个字一位：“二〇一九”是 2019。开头的零留着：“〇七年”是 07 年，不是 7 年
+  if (!/[十百千万亿]/.test(s)) return [...s].map((c) => DIGIT[c]).join('');
+  let total = 0;      // 已经过了“万”“亿”的部分
+  let section = 0;    // 还没到“万”“亿”的几千几百几十
+  let digit: number | null = null;
+  let afterZero = false;
+  let last = 0;
+  for (const c of s) {
+    const d = DIGIT[c];
+    if (d !== undefined) {
+      if (digit !== null) return null;
+      if (d === 0) afterZero = true;
+      else digit = d;
+      continue;
+    }
+    const power = POWER[c]!;
+    if (power < 4) {
+      // 只有“十”前面可以不带数字（十五、一百十五）；“百万”“千万”多半不是在报数
+      if (digit === null && power > 1) return null;
+      section += (digit ?? 1) * 10 ** power;
+    } else {
+      const part = section + (digit ?? 0) + (power === 8 ? total : 0);
+      if (!part) return null;
+      total = (power === 8 ? 0 : total) + part * 10 ** power;
+      section = 0;
+    }
+    digit = null;
+    afterZero = false;
+    last = power;
+  }
+  // 末尾不带单位的那个数字：“三万五”是三万五千，“一百二”是一百二十；前面有“零”的（“三万零五”）才是个位
+  if (digit !== null) section += digit * (afterZero ? 1 : 10 ** Math.max(0, last - 1));
+  total += section;
+  return Number.isSafeInteger(total) ? String(total) : null;
+}
+
+/**
+ * 同一个数不管怎么写，都换成同一种写法：“二〇一九”“２０１９”“2019”都是 2019，“五万”“5万”“50,000”都是 50000，
+ * “三点五”是 3.5，“3.5万”“三万五”是 35000。
+ * 为什么要换：正文写“二〇一九年”，模型提取事实时常写成“2019年”，按字面比就成了“数字和正文对不上”，这条事实记不进书里。
+ * 读不成一个数的原样返回，还是按字面比。
+ */
+function sameNumber(raw: string): string {
+  let integer: string;
+  let fraction: string;
+  let scale: string;
+  if (/[0-9０-９]/.test(raw)) {
+    // NFKC 把全角的数字、逗号、小数点换成半角
+    const m = /^(\d+)(?:\.(\d+))?([十百千万亿]*)$/.exec(raw.normalize('NFKC').replace(/,/g, ''));
+    if (!m) return raw;
+    integer = m[1]!;
+    fraction = m[2] ?? '';
+    scale = m[3]!;
+  } else {
+    const m = /^([^点]+)(?:点([零〇一二三四五六七八九]+)([百千万亿]*))?$/.exec(raw);
+    if (!m) return raw;
+    const value = chineseInteger(m[1]!);
+    if (value === null) return raw;
+    integer = value;
+    fraction = [...(m[2] ?? '')].map((c) => DIGIT[c]).join('');
+    scale = m[3] ?? '';
+  }
+  if (!scale) return fraction ? `${integer}.${fraction}` : integer;
+  // 将小数点按量级右移，避免大数和小数的浮点误差。
+  let shift = 0;
+  for (const unit of scale) shift += POWER[unit]!;
+  const whole = (integer + fraction.slice(0, shift).padEnd(shift, '0')).replace(/^0+(?=\d)/, '');
+  return fraction.length > shift ? `${whole}.${fraction.slice(shift)}` : whole;
+}
+
+/**
+ * 约数的两头：“两三”是 2 和 3，“七八十”是 70 和 80，“十七八”是 17 和 18，“一百二三十”是 120 和 130。不是约数返回 null。
+ * 认法：汉字数字里有两个数字连着（正常的数不会这样写）。连着三个以上的，去掉一个还是读不成数，不算。
+ * 没有“十百千万亿”的只认两个字、差一的（“两三”“七八”）和“三五”：“一九”“二〇一九”是年份。
+ */
+function approximate(raw: string): [string, string] | null {
+  if (/[0-9０-９点]/.test(raw)) return null;
+  const nonZero = (c: string | undefined) => c !== undefined && (DIGIT[c] ?? 0) > 0;
+  let at = raw.length - 2;
+  while (at >= 0 && !(nonZero(raw[at]) && nonZero(raw[at + 1]))) at--;
+  if (at < 0) return null;
+  const low = chineseInteger(raw.slice(0, at + 1) + raw.slice(at + 2));
+  const high = chineseInteger(raw.slice(0, at) + raw.slice(at + 1));
+  if (low === null || high === null) return null;
+  if (!/[十百千万亿]/.test(raw) && !(raw.length === 2 && (Number(high) - Number(low) === 1 || raw === '三五'))) return null;
+  return [low, high];
+}
+
+/** 一处数字或日期。parts：约数的两头，两头都找得到也算对得上（“两三个”对“2-3个”） */
+interface Mention { text: string; parts?: string[] }
+
+const COUNT_WORD = /^\s*(?:公里|公斤|小时|分钟|厘米|毫米|公顷|[个名位人家户件只条枚把本张辆间栋层斤克吨米里寸天周场次道座双对套份瓶碗根封台箱支盏匹册艘楼组杯朵棵颗页秒])/;
+
+/**
+ * 保留完整数值、带单位的数量，以及连续的年月日。数值按 sameNumber 换成同一种写法再比。
+ * 原文里的独立数词、序数和量词也能为阿拉伯数字作依据；普通词语中的“一”“三”不算。
+ */
+function numericMentions(text: string, loose = false): Mention[] {
+  const mentions: Mention[] = [];
+  const add = (value: string, parts?: string[]) => mentions.push(parts ? { text: value, parts } : { text: value });
+  // 2024-02-01、2024/2/1、2024.02.01 换成“2024年2月1日”再比：同一天不管怎么写都算一致，月份和日期互换就不是同一天。
+  // 这一段从下面的数字里拿掉，不然“02”“01”会被当成另外两个数
+  let rest = text;
   const numericDate = /(?<![0-9０-９])[0-9０-９]{4}([-/.／．－])[0-9０-９]{1,2}\1[0-9０-９]{1,2}(?![0-9０-９])/g;
-  for (const date of text.matchAll(numericDate)) mentions.add(date[0]);
-  const numbers = /([0-9０-９]+(?:[,，][0-9０-９]{3})*(?:[.．][0-9０-９]+)?[十百千万亿]*|[零〇一二三四五六七八九十百千万亿两]+(?:点[零〇一二三四五六七八九]+)?)(?:[ \t]*(年|月|日|号|岁|元|块))?/g;
+  for (const date of text.matchAll(numericDate)) {
+    const [y, m, d] = date[0].normalize('NFKC').split(/[-/.]/).map((part) => String(Number(part))) as [string, string, string];
+    if (Number(m) < 1 || Number(m) > 12 || Number(d) < 1 || Number(d) > 31) continue;
+    for (const part of [y, `${y}年`, m, `${m}月`, d, `${d}日`, `${y}年${m}月`, `${m}月${d}日`, `${y}年${m}月${d}日`]) add(part);
+    rest = rest.slice(0, date.index) + '#'.repeat(date[0].length) + rest.slice(date.index + date[0].length);
+  }
+  const numbers = /([0-9０-９]+(?:[,，][0-9０-９]{3})*(?:[.．][0-9０-９]+)?[十百千万亿]*|[零〇一二三四五六七八九十百千万亿两]+(?:点[零〇一二三四五六七八九]+[百千万亿]*)?)(?:[ \t]*(年|月|日|号|岁|元|块|两))?/g;
   let dateParts: string[] = [];
   let previousUnit = '';
   let previousEnd = 0;
-  for (const match of text.matchAll(numbers)) {
-    const value = match[1]!;
-    const unit = match[2] === '号' ? '日' : match[2] ?? '';
-    if (unit || value.length > 1 || /[0-9０-９]/.test(value)) mentions.add(value);
+  for (const match of rest.matchAll(numbers)) {
+    let raw = match[1]!;
+    let unit = match[2] === '号' ? '日' : match[2] ?? '';
+    const before = rest.slice(Math.max(0, match.index - 8), match.index);
+    const after = rest.slice(match.index + match[0].length);
+    const identifier = /(?:编号|号码|房号|门牌号?|代号)\s*[是为：:]?\s*$/.test(before);
+    // “一两天”是一到两天，也可能是“一两银子”，两种读法都留着
+    const range = identifier ? null : approximate(raw);
+    // “十两银子”“三百两”：跟在数字后面的“两”是量词，不是二
+    const tael = !unit && raw.length > 1 && raw.endsWith('两');
+    if (tael) {
+      raw = raw.slice(0, -1);
+      unit = '两';
+    }
+    // “七八年”可以指 78 年，但“两三个”不能证明有 23 个；编号里的数字也可以逐位读。
+    const duration = /(?:了|历时|时隔|长达|足足|整整|将近|大约|每隔|已经有)$/.test(before) || /^(?:以前|以后|之前|之后|时间|之久)/.test(after);
+    const shortYear = unit === '年' && !duration && !raw.includes('两');
+    let value = range && !tael && !shortYear ? range.join('~') : sameNumber(raw);
+    if ((unit === '月' || unit === '日') && /^0\d$/.test(value)) value = value.slice(1);
+    const standalone = /(?:^|[\s，、：:（(])$/.test(before) && /^(?:$|[\s，、。；：:）)！？!?])/.test(after);
+    const singleCount = loose && (COUNT_WORD.test(after) || standalone || identifier || before.endsWith('第'));
+    if (unit || raw.length > 1 || /[0-9０-９]/.test(raw) || singleCount) add(value, range ?? undefined);
     // 口语常把“五万元”说成“五万块”或只说“五万”，金额按完整数值核对。
-    if (unit && unit !== '元' && unit !== '块') mentions.add(value + unit);
+    if (unit && unit !== '元' && unit !== '块') {
+      add(value + unit, range ? [range[0], tael ? range[1] : range[1] + unit] : undefined);
+      // 原文“两三年”，事实写“2年到3年”：两头带单位的都算原文里有
+      if (loose && range && !tael) add(range[0] + unit);
+    }
 
     // 既可单独引用“十月”，也可引用“十月十七日”，但不能从两处日期各取一半。
-    const adjacent = text.slice(previousEnd, match.index).trim() === '';
+    const adjacent = rest.slice(previousEnd, match.index).trim() === '';
     const continuesDate = (previousUnit === '年' && unit === '月') || (previousUnit === '月' && unit === '日');
     if (!adjacent || !continuesDate) dateParts = [];
     dateParts.push(value + unit);
-    for (let i = 0; i < dateParts.length - 1; i++) mentions.add(dateParts.slice(i).join(''));
+    for (let i = 0; i < dateParts.length - 1; i++) add(dateParts.slice(i).join(''));
     previousUnit = unit;
     previousEnd = match.index + match[0].length;
   }
   return mentions;
 }
 
+/**
+ * 这句话里的数字和日期，是不是都能在原文里找到。写法不同、说的是同一个数或同一天的算找到（见 sameNumber）；
+ * 约数按两头比：“两三个”和“2-3个”是一个意思，原文“七八十个”，事实写“70到80个”也算找到。
+ */
 export function numbersGrounded(claim: string, source: string): boolean {
   const claimed = numericMentions(claim);
-  if (!claimed.size) return true;
-  const recorded = numericMentions(source);
-  return [...claimed].every((mention) => recorded.has(mention));
+  if (!claimed.length) return true;
+  const recorded = new Set<string>();
+  for (const m of numericMentions(source, true)) {
+    recorded.add(m.text);
+    for (const part of m.parts ?? []) recorded.add(part);
+  }
+  return claimed.every((m) => recorded.has(m.text) || (m.parts?.every((part) => recorded.has(part)) ?? false));
 }
 
 /** 去掉 ```json 之类的代码块包裹。 */
@@ -232,15 +396,19 @@ export function stripFences(s: string): string {
  * 返回漏出来的片段（带一点上下文），没有就是空数组。
  */
 const PROMPT_SECTIONS = ['最近的原文', '这一场的计划', '题材约定', '作者意图', '当前重点', '人物', '人物关系', '已知的人物关系', '已经确立的事实', '前情摘要',
-  '还没解决的悬念', '开头片段', '较早场次里相关的原文', '上一版的问题', '基本规则', '本次方向'];
+  '还没解决的悬念', '开头片段', '较早场次里相关的原文', '上一版的问题', '上一版规划的问题', '基本规则', '本次方向', '词条'];
 const LEAK_PATTERNS: [RegExp, string][] = [
-  [/(?<![A-Za-z0-9])H\d{1,4}(?!\d)/g, '悬念编号'],
+  [/(?<![A-Za-z0-9])H\d{1,4}(?![\dA-Za-z])/g, '悬念编号'],
   [/第\s*[0-9０-９]+\s*(?:[-–~、至到]\s*[0-9０-９]+\s*)?场/g, '场次编号'],
-  [/前文|上文/g, '“前文”'],
+  // 只认写作资料里的用法（“前文已确立”“如前文所述”）：“信纸上文字”“桌上文件”“之前文件袋”是正常的叙述
+  [/(?<=[如据见按照同承接与和跟])(?:前文|上文)|(?:前文|上文)(?=[已提所中里确说写交设的述讲曾])/g, '“前文”'],
   [/资料(?:称|里说|上说|中说|明确|记载)|根据资料/g, '“资料”'],
+  // “词条”也只认写作资料里的用法：人物在手机上查百科词条是正常的叙述
+  [/(?<=[按照据如见])词条|词条(?=[里中上]?(?:写定|写明|规定|要求|所述|记载))/g, '“词条”'],
   [/确立的[^，。！？\n]{0,20}(?:事实|设定)/g, '“确立的事实”'],
   [/一致性检查|情节点|悬念编号|题材约定|作者意图/g, '写作工具的说法'],
-  [new RegExp(`【(?:${PROMPT_SECTIONS.join('|')})】`, 'g'), '提示词的段落名'],
+  // 段落名后面可能带括号说明：【词条（作者写定，以这里为准）】
+  [new RegExp(`【(?:${PROMPT_SECTIONS.join('|')})(?:（[^】\\n]*）)?】`, 'g'), '提示词的段落名'],
   [/（[^）\n]{0,40}(?:此处|正文|设定)[^）\n]{0,40}）/g, '括号里的说明'],
 ];
 

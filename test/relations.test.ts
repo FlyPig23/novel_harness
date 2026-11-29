@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { emptyState, type State } from '../src/book.js';
 import {
-  authoredLines, cleanRelation, findCharacter, mergeCharacters, mergeRelations, relationItems, relationLine, relationPins,
+  authoredLines, cleanRelation, findCharacter, mergeCharacters, mergeRelations, relationItems, relationLine, relationPins, sameRelation,
   type MergeNote, type RelationClaim, type RelationReject,
 } from '../src/relations.js';
-import { characterLine, namesIn } from '../src/retrieve.js';
+import { Index, buildQuery, characterLine, namesIn, pick } from '../src/retrieve.js';
 
 const SCENE = [
   '周叙把伞收起来，站在门口没进来。“你堂哥还好吗？”他问。',
@@ -91,6 +91,24 @@ describe('mergeRelations：只记正文里核对得上的关系', () => {
     expect(items.map((i) => i.line)).toEqual(['- 周叙是林晚的前男友（之前是表哥）']);
   });
 
+  it('多出来的字说明关系变了：男友→前男友、朋友→女朋友、前男友→男友 都要记下', () => {
+    for (const [from, to] of [['男友', '前男友'], ['同事', '前同事'], ['未婚夫', '前未婚夫'], ['朋友', '女朋友'], ['前男友', '男友'], ['搭档', '曾经的搭档']] as const) {
+      const s = state();
+      merge(s, [claim('周叙', '林晚', from)], 2);
+      merge(s, [claim('周叙', '林晚', to)], 9);
+      expect(s.relations.map((r) => [r.relation, r.since, r.until]), `${from}→${to}`).toEqual([[from, 2, 9], [to, 9, undefined]]);
+      expect(relationItems(s, []).map((i) => i.line), `${from}→${to}`).toEqual([`- 周叙是林晚的${to}（之前是${from}）`]);
+    }
+    // 只是修饰的不算变化
+    for (const [from, to] of [['朋友', '好朋友'], ['同学', '老同学'], ['上司', '直属上司'], ['姐姐', '亲姐姐']] as const) {
+      const s = state();
+      merge(s, [claim('周叙', '林晚', from)], 2);
+      merge(s, [claim('周叙', '林晚', to)], 9);
+      expect(s.relations, `${from}→${to}`).toHaveLength(1);
+      expect(sameRelation(from, to)).toBe(true);
+    }
+  });
+
   it('关系按方向记：反过来的说法另记一条，不关掉原来那条', () => {
     const s = state();
     merge(s, [claim('周叙', '林晚', '表哥')], 2);
@@ -143,6 +161,25 @@ describe('放进提示词的人物关系', () => {
     ]);
     // 只给一个人：和他无关的不放
     expect(relationPins(items, ['林晓'])).toEqual([keyOf('- 林晓是林晚的妹妹')]);
+  });
+
+  it('只有一个人在场的关系很多时，固定放的只有最新的 10 条：早先记下的靠检索找回来，不会被挤掉', () => {
+    const s = state();
+    s.relations.push({ a: '周叙', b: '林晚', relation: '父亲', since: 2, evidence: '周叙是她的父亲' });
+    for (let i = 0; i < 40; i++) {
+      s.characters.push({ name: `路人${i}`, traits: '', status: '', firstScene: 3, lastScene: 3 });
+      s.relations.push({ a: `路人${i}`, b: '林晚', relation: '邻居', since: 3 + i });
+    }
+    const items = relationItems(s, []);
+    const pins = relationPins(items, ['林晚']);
+    expect(pins).toHaveLength(10);
+    const father = items.find((i) => i.line === '- 周叙是林晚的父亲')!;
+    expect(pins).not.toContain(father.key);
+    // 按“她死去的父亲”去找，这一条能进 500 字的人物关系
+    const r = pick(new Index(items), { max: 500, query: buildQuery([{ text: '她在灯塔下想起死去的父亲', weight: 1 }]), pinned: pins });
+    expect(r.lines).toContain('- 周叙是林晚的父亲');
+    // 两个人都在场的不受这个限制
+    expect(relationPins(items, ['林晚', ...Array.from({ length: 15 }, (_, i) => `路人${i}`)]).length).toBe(15 + 10);
   });
 
   it('relationLine 没有之前的关系时只写现在的', () => {
@@ -259,6 +296,34 @@ describe('亲属称呼只在第一次出场时记', () => {
     mergeCharacters(s, [{ name: '沈知秋', aliases: ['表姐', '知秋姐', '老沈'], status: '', traits: '' }], TEXT, 5, rejected, []);
     expect(s.characters[0]!.aliases).toEqual(['老沈']);
     expect(rejected.map((r) => r.text)).toEqual(['沈知秋：表姐', '沈知秋：知秋姐']);
+  });
+
+  it('两个人被同一个人叫“表姐”：不是同一个人，不合并，关系也不挪', () => {
+    const s = emptyState();
+    s.characters.push(
+      { name: '沈知秋', traits: '', status: '', firstScene: 1, lastScene: 1 },
+      { name: '沈若溪', aliases: ['表姐'], traits: '', status: '', firstScene: 1, lastScene: 1 },
+      { name: '陆衡', traits: '', status: '', firstScene: 1, lastScene: 1 },
+    );
+    s.relations.push({ a: '陆衡', b: '沈若溪', relation: '未婚夫', since: 1 });
+    const rejected: RelationReject[] = [];
+    const merged: MergeNote[] = [];
+    mergeCharacters(s, [{ name: '沈知秋', aliases: ['表姐'], status: '', traits: '' }], '“表姐。”韩舟对沈知秋说。沈若溪站在门口。', 5, rejected, merged);
+    expect(merged).toEqual([]);
+    expect(s.characters.map((c) => c.name)).toEqual(['沈知秋', '沈若溪', '陆衡']);
+    expect(s.relations[0]).toMatchObject({ a: '陆衡', b: '沈若溪' });
+    expect(rejected.map((r) => r.text)).toEqual(['沈知秋：表姐']);
+  });
+
+  it('新人物的称呼撞上别人的“二叔”“女儿”：记成新人物，不把原来那个人改名', () => {
+    const s = emptyState();
+    s.characters.push({ name: '沈立言', aliases: ['二叔'], traits: '', status: '', firstScene: 1, lastScene: 1 }, { name: '周晓', aliases: ['女儿'], traits: '', status: '', firstScene: 1, lastScene: 1 });
+    const merged: MergeNote[] = [];
+    mergeCharacters(s, [{ name: '陆建国', aliases: ['二叔'], status: '', traits: '' }, { name: '许念', aliases: ['女儿'], status: '', traits: '' }],
+      '陆建国进了门，孩子们都叫他二叔。许念是许医生的女儿。沈立言和周晓没来。', 6, [], merged);
+    expect(merged).toEqual([]);
+    expect(s.characters.map((c) => c.name)).toEqual(['沈立言', '周晓', '陆建国', '许念']);
+    expect(s.characters[0]!.aliases).toEqual(['二叔']);
   });
 
   it('第一次出场时的亲属称呼照记（“二叔沈立言”）', () => {

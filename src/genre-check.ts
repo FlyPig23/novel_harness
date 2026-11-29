@@ -13,7 +13,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { writeAtomic, type Book, type State } from './book.js';
+import { sceneRevision, writeAtomic, type Book, type State } from './book.js';
 import { LIMITS, fill, loadPrompt } from './context.js';
 import { LlmError, type Llm } from './llm.js';
 import { ensureGenre, type PipelineEvent } from './pipeline.js';
@@ -46,6 +46,8 @@ export interface ThreadGenreCheck {
   scene: number;
   text: string;
   reason: string;
+  /** 悬念来源的指纹，用来区分同场同名的两条伏笔。早期报告没有这一项。 */
+  hookSource?: string;
 }
 
 export interface GenreCheck {
@@ -82,10 +84,27 @@ async function loadGenreCache(book: Book): Promise<GenreCheck | null> {
 const save = (book: Book, r: GenreCheck) => writeAtomic(genreCheckPath(book), JSON.stringify(r, null, 2) + '\n');
 const fingerprint = (...parts: string[]) => createHash('sha256').update(parts.join('\u0000')).digest('hex').slice(0, 16);
 
-function currentThreads(state: State): Omit<ThreadGenreCheck, 'reason'>[] {
+type ThreadItem = Omit<ThreadGenreCheck, 'reason'>;
+interface StoredThread { item: ThreadItem; status: 'open' | 'resolved' | 'removed' }
+
+function threadRecords(state: State): StoredThread[] {
+  const revisions = new Map(state.scenes.map((s) => [s.index, sceneRevision(s)]));
+  const hooks = [
+    ...state.hooks.map((h) => ({ h, status: h.status })),
+    ...(state.removed?.hooks ?? []).map((h) => ({ h, status: 'removed' as const })),
+  ].map(({ h, status }) => ({ h, status, source: fingerprint(String(h.opened), revisions.get(h.opened) ?? '', h.text, h.evidence ?? '') }));
+  const indistinguishable = new Map<string, string>();
+  for (const [source, siblings] of Map.groupBy(hooks, (x) => x.source)) {
+    if (siblings.length > 1) indistinguishable.set(source, fingerprint(...siblings.map(({ h }) => h.id).sort()));
+  }
   return [
-    ...state.hooks.filter((h) => h.status === 'open').map((h) => ({ kind: 'hook' as const, id: h.id, scene: h.opened, text: h.text })),
-    ...state.facts.map((f, i) => ({ kind: 'fact' as const, id: `F${i + 1}`, scene: f.scene, text: f.text })),
+    ...hooks.map(({ h, status, source }) => ({
+      status, item: { kind: 'hook' as const, id: h.id, scene: h.opened, text: h.text,
+        // 来源完全一样的兄弟只能用原编号区分，放回时若换了号就让旧结果失效。
+        hookSource: indistinguishable.has(source) ? fingerprint(source, indistinguishable.get(source)!, h.id) : source },
+    })),
+    ...state.facts.map((f, i) => ({ status: 'open' as const, item: { kind: 'fact' as const, id: `F${i + 1}`, scene: f.scene, text: f.text } })),
+    ...(state.removed?.facts ?? []).map((f) => ({ status: 'removed' as const, item: { kind: 'fact' as const, id: '', scene: f.scene, text: f.text } })),
   ];
 }
 
@@ -106,13 +125,38 @@ export async function readGenreCheck(book: Book, state?: State): Promise<GenreCh
       if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
     }
   }
-  const byId = new Map(currentThreads(current).map((t) => [t.id, t]));
-  const threads = cached.threads.filter((t) => {
-    const current = byId.get(t.id);
-    return current?.kind === t.kind && current.scene === t.scene && current.text === t.text;
+  const key = (t: ThreadItem) => JSON.stringify([t.kind, t.scene, t.text]);
+  const groups = Map.groupBy(threadRecords(current), (r) => key(r.item));
+  const checkedGroups = Map.groupBy(cached.threads, key);
+  const checkedScenes = new Set(scenes.map((s) => s.index));
+  const shown = new Set<string>();
+  let stale = cached.scenes.length - scenes.length;
+  let moved = false;
+  const threads = cached.threads.flatMap((t) => {
+    const group = groups.get(key(t)) ?? [];
+    const unique = group.length === 1 && checkedGroups.get(key(t))!.length === 1;
+    let matches: StoredThread[];
+    if (t.kind === 'hook' && t.hookSource) {
+      matches = group.filter((r) => r.item.hookSource === t.hookSource);
+    } else if (t.kind === 'hook') {
+      // 旧报告没有引用指纹；仅当原场正文仍相同、编号也对得上且无同名项时采用。
+      matches = unique && checkedScenes.has(t.scene) && group[0]!.item.id === t.id ? group : [];
+    } else {
+      // 事实编号是数组位置，删去前面的条目以后会移动。
+      matches = unique ? group : group.filter((r) => r.item.id === t.id);
+    }
+    const now = matches.length === 1 ? matches[0] : undefined;
+    if (now?.status === 'removed') return [];
+    if (now?.status !== 'open' || shown.has(now.item.id)) {
+      stale++;
+      return [];
+    }
+    shown.add(now.item.id);
+    if (now.item.id !== t.id) moved = true;
+    return [{ ...t, id: now.item.id }];
   });
-  if (threads.length === cached.threads.length && scenes.length === cached.scenes.length) return cached;
-  return { ...cached, threads, scenes, outdated: true };
+  if (!stale && !moved && threads.length === cached.threads.length) return cached;
+  return { ...cached, threads, scenes, ...(stale ? { outdated: true } : {}) };
 }
 
 /** 一场有没有超出约定：违反的条数（存疑另算）。 */
@@ -134,7 +178,7 @@ async function checkGenreLocked(book: Book, llm: Llm, opts: GenreCheckOptions): 
   const emit = opts.emit ?? (() => {});
   const state = await book.state();
   if (!state.scenes.length) throw new Error('书里还没有任何一场，没有可以检查的');
-  const genre = clip(await ensureGenre(book, llm, state, emit), LIMITS.genre);
+  const genre = genreUsed(await ensureGenre(book, llm, state, emit));
   if (!genre) throw new Error('还没有题材约定：先写 genre.md，或者在网页右边的“意图与重点”里写');
 
   const from = opts.from ?? state.scenes[0]!.index;
@@ -181,7 +225,7 @@ async function checkGenreLocked(book: Book, llm: Llm, opts: GenreCheckOptions): 
   }
 
   emit({ type: 'step', text: '检查未解决的悬念和已经确立的事实' });
-  const items = currentThreads(state);
+  const items = threadRecords(state).filter((r) => r.status === 'open').map((r) => r.item);
   const threadTpl = await loadPrompt(book, 'genre-threads');
   for (const batch of batches(items, LIMITS.threads)) {
     const known = new Map(batch.map((it) => [it.id, it]));
@@ -275,10 +319,16 @@ export function summarize(r: GenreCheck, reused = 0): string {
   ].filter(Boolean).join('；') + '。';
 }
 
+/** 检查时实际用的题材约定：genre.md 超过上限时只用得上前面一截，存下来、拿来比的都是这一截 */
+export const genreUsed = (doc: string): string => clip(doc, LIMITS.genre);
+
+/** 查完以后题材约定改没改过。genre.md 比上限长时也拿截过的比，不然每次都会被当成“改过” */
+export const genreChanged = (r: GenreCheck, currentGenre: string): boolean => r.genre !== genreUsed(currentGenre);
+
 /** 详细的文字版：每一场的引用、每一条悬念和事实。 */
 export function genreCheckText(r: GenreCheck, currentGenre: string): string {
   const out = [summarize(r)];
-  if (r.genre !== currentGenre) out.push('注意：查完以后题材约定改过，这份结果可能过时了，再查一次就好。');
+  if (genreChanged(r, currentGenre)) out.push('注意：查完以后题材约定改过，这份结果可能过时了，再查一次就好。');
   for (const s of r.scenes) {
     if (!s.findings.length && !s.error) continue;
     out.push(`\n第 ${s.index} 场：${describeScene(s)}`);

@@ -31,6 +31,13 @@ const ALIAS_MAX = 6;
  */
 const KINSHIP = /(?:[叔伯婶姑姨舅爷奶公婆哥姐弟妹嫂兄爸妈父母]|婶子|嫂子|姑父|姨父)$|^[表堂]/;
 
+/** 说的是和别人的关系，换一个人说指的就是另一个人：不能凭这种叫法认定两个人物是同一个 */
+const RELATIONAL = new Set([
+  '女儿', '儿子', '丈夫', '妻子', '老公', '老婆', '爱人', '孙子', '孙女', '外孙', '外孙女', '侄子', '侄女', '外甥', '外甥女',
+  '女婿', '儿媳', '儿媳妇', '未婚夫', '未婚妻', '男友', '女友', '男朋友', '女朋友', '前夫', '前妻', '徒弟', '师父', '上司', '同事', '同学', '邻居', '朋友',
+]);
+const speakerRelative = (form: string) => KINSHIP.test(form) || RELATIONAL.has(form);
+
 /** 这个人物的名字和全部称呼。 */
 export const formsOf = (c: Character): string[] => [c.name, ...(c.aliases ?? [])].filter((x) => x.length >= 2);
 
@@ -97,7 +104,16 @@ export function mergeCharacters(
       if (!raw || raw === name || target?.name === raw) continue;
       if (raw.length < 2 || raw.length > ALIAS_MAX || GENERIC.has(raw) || !sceneText.includes(raw)) continue;
       const other = findCharacter(next.characters, raw);
-      if (other && other !== target) { if (!same.includes(other)) same.push(other); continue; }
+      if (other && other !== target) {
+        // 只是和另一个人的称呼撞了，而且是看谁在叫的称呼（韩舟管沈若溪、沈知秋都叫“表姐”）：不是同一个人，不合并。
+        // 撞的是对方的名字（已知人物就叫“二叔”，这次给了真名），才是在说两个是同一个人
+        if (other.name !== raw && speakerRelative(raw)) {
+          rejected.push({ kind: '称呼', text: `${name}：${raw}`, reason: `${other.name}也被这么叫，要看是谁在叫，不当成同一个人` });
+          continue;
+        }
+        if (!same.includes(other)) same.push(other);
+        continue;
+      }
       const clash = next.characters.find((x) => x !== target && formsOf(x).some((f) => f !== raw && (f.includes(raw) || raw.includes(f))));
       if (clash) { rejected.push({ kind: '称呼', text: `${name}：${raw}`, reason: `和${clash.name}的名字太像，分不清是谁` }); continue; }
       aliases.push(raw);
@@ -184,12 +200,29 @@ export function cleanRelation(relation: string, a: string, b: string): string {
   return r.replace(/关系$/, '').trim() || r;
 }
 
+/** 多出来的这些字说明关系变了：前男友、旧同事、曾经的搭档、已故的丈夫 */
+const CHANGED = /前|原|旧|曾|昔|过去|以前|已故|亡|准|假|名义/;
+
+/**
+ * 两个说法是不是同一种关系：一个包含另一个，多出来的字只是修饰（“姐姐”和“亲姐姐”、“同学”和“老同学”）。
+ * 多出来的字说明关系变了的不算：“男友”和“前男友”、“朋友”和“女朋友”。分手、复合、朋友变恋人，正是要记下的变化。
+ */
+export function sameRelation(x: string, y: string): boolean {
+  if (x === y) return true;
+  const [longer, shorter] = x.length >= y.length ? [x, y] : [y, x];
+  if (!shorter || !longer.includes(shorter)) return false;
+  const extra = longer.replace(shorter, '');
+  if (CHANGED.test(extra)) return false;
+  if (/^[男女]$/.test(extra) && /朋友$|^友$/.test(shorter)) return false;
+  return true;
+}
+
 /**
  * 把提取出来的关系合并进 next.relations（直接修改 next），被拒绝的记进 rejected。
  * 规则：
  * - 两个名字都得是已知人物（包括这一场新出场的），而且都在正文里出现；依据要能在正文里找到。
  * - 作者写定过的一对，不记；提取的和作者写的不一样时记一条说明。
- * - 关系按方向记。同一个方向和现在的关系一样（一个包含另一个）就不记，不一样就把旧的记上到这一场为止，再加新的。
+ * - 关系按方向记。同一个方向和现在的关系一样（见 sameRelation）就不记，不一样就把旧的记上到这一场为止，再加新的。
  *   反过来的方向字完全一样的（“同事”“邻居”）也不记；字不一样的另记一条，不关掉原来那条。
  * - 同一场里同一个方向出现两条，合成一条（“前女友，同事”）。
  * - check 给出原因的不记：亲属关系和已经记下的对不上（address.ts 的 kinGuard）。原来那条关系也不关掉。
@@ -225,8 +258,8 @@ export function mergeRelations(
     }
     const evidence = clip(c.evidence.trim(), 60);
     const cur = currentRelation(next.relations, a, b);
-    // 一个包含另一个就算没变（“姐姐”“亲姐姐”）；反过来的方向字完全一样也算（“同事”“邻居”）
-    if (cur && (cur.relation.includes(relation) || relation.includes(cur.relation))) continue;
+    // 一个包含另一个、多出来的字只是修饰，就算没变（“姐姐”“亲姐姐”）；反过来的方向字完全一样也算（“同事”“邻居”）
+    if (cur && sameRelation(cur.relation, relation)) continue;
     if (currentRelation(next.relations, b, a)?.relation === relation) continue;
     const bad = check?.(a, b, relation);
     if (bad) { rejected.push({ kind: '人物关系', text, reason: bad }); continue; }
@@ -285,5 +318,10 @@ export function relationPins(items: RelationItem[], names: string[]): string[] {
     .map((it) => ({ it, n: names.filter((x) => it.mentions(x)).length }))
     .filter((x) => x.n > 0);
   scored.sort((x, y) => (y.n - x.n) || (Number(y.it.authored) - Number(x.it.authored)) || (y.it.order - x.it.order));
-  return scored.map((x) => x.it.key);
+  // 只有一个人在场的最多固定放 ONE_SIDED_PINS 条：书长了以后主角的关系很多，全都固定放进去，
+  // 最早记下的（“某某是她的父亲”）反而被挤掉，检索也没有名额把它找回来。剩下的按和这一场有没有关系挑
+  const both = scored.filter((x) => x.n >= 2);
+  const one = scored.filter((x) => x.n < 2).slice(0, ONE_SIDED_PINS);
+  return [...both, ...one].map((x) => x.it.key);
 }
+const ONE_SIDED_PINS = 10;

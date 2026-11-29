@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readdir, readFile, rename, rm, access } from 'node:fs/p
 import { join } from 'node:path';
 import { z } from 'zod';
 import { manuscriptJournal, publishManuscript, recoverManuscript, writeAtomic } from './manuscript-storage.js';
+import { rebase } from './removed.js';
 export { writeAtomic } from './manuscript-storage.js';
 
 export const CharacterSchema = z.object({
@@ -69,9 +70,15 @@ export const StateSchema = z.object({
   /** 加入人物关系之前写的书没有这一项 */
   relations: z.array(RelationSchema).default([]),
   nextHookId: z.number().int().min(1),
+  /**
+   * 作者删掉的事实和悬念（见 removed.ts）。留着才能放回去，撤回和改稿重新整理资料时也靠它不让删掉的回来。
+   * 没删过的书没有这一项
+   */
+  removed: z.object({ facts: z.array(FactSchema), hooks: z.array(HookSchema) }).optional(),
 });
 export type Character = z.infer<typeof CharacterSchema>;
 export type Hook = z.infer<typeof HookSchema>;
+export type Fact = z.infer<typeof FactSchema>;
 export type Relation = z.infer<typeof RelationSchema>;
 export type SceneMeta = z.infer<typeof SceneMetaSchema>;
 export const SceneTargetSchema = SceneMetaSchema.pick({ index: true }).extend({ revision: z.string() });
@@ -151,12 +158,18 @@ const RELATIONS_TEMPLATE = `# 人物关系
 （作者写定的人物关系，一行一条，比如“周叙是林晚的表哥，林晚还不知道”。规划、写作和一致性检查都以这里为准；这里写到的两个人，写作时不再从正文里记他们的关系。不写也可以：写作时会从正文里记下人物关系。）
 `;
 
-export type ControlDoc = 'intent' | 'focus' | 'genre' | 'relations';
+const LORE_TEMPLATE = `# 词条
+
+（作者写定的专业词、自造词和情境该怎么写。每条以“## 名称”开头，下面写三行：“触发：”写方向和正文里提到哪些词时要用这一条，用顿号隔开，名称本身不用再写；“写法：”写该怎么写，不超过 150 字；“不能同段出现：”写不该和它写在同一段的词，可以不写。提到触发词的时候，规划、写作和一致性检查都以这里为准。）
+`;
+
+export type ControlDoc = 'intent' | 'focus' | 'genre' | 'relations' | 'lore';
 const CONTROL_DOCS: Record<ControlDoc, { file: string; title: string; template: string }> = {
   intent: { file: 'intent.md', title: '# 作者意图', template: INTENT_TEMPLATE },
   focus: { file: 'focus.md', title: '# 当前重点', template: FOCUS_TEMPLATE },
   genre: { file: 'genre.md', title: '# 题材约定', template: GENRE_TEMPLATE },
   relations: { file: 'relations.md', title: '# 人物关系', template: RELATIONS_TEMPLATE },
+  lore: { file: 'lore.md', title: '# 词条', template: LORE_TEMPLATE },
 };
 
 const templateLines = (t: string): string[] => t.split('\n').map((l) => l.trim()).filter(Boolean);
@@ -357,7 +370,8 @@ export class Book {
     const snap = this.historyPath(last.index);
     if (!(await exists(snap))) throw new Error(`第 ${last.index} 场没有撤回记录（可能是加入撤回功能之前写的），没法安全撤回`);
     const snapshot = await readFile(snap, 'utf8');
-    const prev = StateSchema.parse(JSON.parse(snapshot));
+    // 快照是写这一场之前的样子：作者后来删掉的事实和悬念不能跟着回来
+    const prev = rebase(StateSchema.parse(JSON.parse(snapshot)), state.removed, last.index);
     if (prev.scenes.length !== state.scenes.length - 1 || prev.scenes.at(-1)?.index !== state.scenes.at(-2)?.index) {
       throw new Error(`第 ${last.index} 场的撤回记录和当前状态对不上，没有改动任何文件`);
     }
@@ -408,6 +422,17 @@ export class Book {
     }
     await Promise.all(u.backups.map((b) => rm(b, { force: true }).catch(() => {})));
     return { restored: true, ...(leftover ? { leftover } : {}) };
+  }
+
+  /**
+   * 只改资料、不动正文的修改（删掉或放回一条事实、悬念）：读出状态，交给 change，把结果写回去。
+   * 和写作、撤回、改稿共用一把锁，所以不会改到写了一半的状态。
+   */
+  async updateState(change: (state: State) => State): Promise<State> {
+    if (!this.holdsWriteLock) return this.withWriteLock((book) => book.updateState(change));
+    const next = StateSchema.parse(change(await this.state()));
+    await writeAtomic(this.statePath, JSON.stringify(next, null, 2) + '\n');
+    return next;
   }
 
   /** 改写控制文档，保留标题行。 */

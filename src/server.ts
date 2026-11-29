@@ -10,21 +10,30 @@ import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { sceneRevision, SceneTargetSchema, type Book } from './book.js';
 import { LIMITS } from './context.js';
-import { readGenreCheck } from './genre-check.js';
+import { readGenreCheck, genreUsed } from './genre-check.js';
 import type { Llm } from './llm.js';
+import { LORE_TEXT_MAX, parseLore } from './lore.js';
 import { editParagraph, removeScene, truncateScenes } from './manuscript.js';
 import { searchManuscript } from './manuscript-search.js';
+import { putBackFact, putBackHook, removeFact, removeHook } from './removed.js';
 import { describeAction, parseInput, runAction } from './session.js';
 import { countChars } from './text.js';
 
 const PAGE = join(dirname(fileURLToPath(import.meta.url)), '..', 'web', 'index.html');
 const MAX_BODY = 64 * 1024;
-// 编辑时同时提交原段和新段；导入的旧稿可以有很长的自然段。
-const MAX_PARAGRAPH_BODY = 4 * 1024 * 1024;
+// 段落编辑会同时提交原段和新段，词条编辑会提交整份文档。
+const MAX_TEXT_BODY = 4 * 1024 * 1024;
 const ParagraphSchema = z.object({
   start: z.number().int().nonnegative(), end: z.number().int().positive(),
   original: z.string().min(1), replacement: z.string(),
 });
+
+/** 场次前移、重写后，编号和文字都可能相同，必须同时确认页面看到的来源场版本。 */
+const RecordSchema = z.discriminatedUnion('kind', [
+  z.object({ op: z.enum(['remove', 'putBack']), kind: z.literal('fact'), scene: z.number().int(), text: z.string().min(1), revision: z.string().min(1) }),
+  z.object({ op: z.enum(['remove', 'putBack']), kind: z.literal('hook'), id: z.string().min(1), opened: z.number().int(), text: z.string().min(1),
+    evidence: z.string().nullable().optional(), revision: z.string().min(1) }),
+]);
 
 function send(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
@@ -68,12 +77,21 @@ async function bookInfo(book: Book, busy: string | null) {
     genre: await book.controlDoc('genre'),
     focus: await book.controlDoc('focus'),
     relations: await book.controlDoc('relations'),
+    lore: await book.controlDoc('lore'),
+    /** 保存下来的词条解析成了哪几条、哪些地方没用上 */
+    loreInfo: parseLore(await book.controlDoc('lore')),
     /** 关掉人物关系时，写作不记也不用 */
     relationsOn: cfg.relations,
     /** 最近一次题材检查的结果；没查过是 null */
     genreCheck: await readGenreCheck(book, state),
+    /** 检查时实际用的题材约定（genre.md 超过上限时只用前面一截）：页面拿它判断查完以后改没改过 */
+    genreUsed: genreUsed(await book.controlDoc('genre')),
     /** 写作时每份控制文档最多用多少字，超出的部分会被截掉 */
-    limits: { intent: LIMITS.intent, genre: LIMITS.genre, focus: LIMITS.focus, relations: LIMITS.relations },
+    limits: {
+      intent: LIMITS.intent, genre: LIMITS.genre, focus: LIMITS.focus, relations: LIMITS.relations, direction: LIMITS.direction,
+      /** 一次调用里词条合计最多放多少字、一条词条的写法最多用多少字 */
+      lore: LIMITS.lore, loreText: LORE_TEXT_MAX,
+    },
     totalChars: state.scenes.reduce((n, s) => n + s.chars, 0),
     orphans: await book.orphanScenes(state),
     busy,
@@ -126,7 +144,8 @@ export function createBookServer(book: Book, opts: ServeOptions): Server {
       const origin = req.headers.origin;
       if (origin && origin !== `http://${host}`) return send(res, 403, { error: '只接受本页发来的请求' });
       const manuscriptRoute = url.pathname.match(/^\/api\/scenes\/(\d+)\/(paragraph|remove|truncate)$/);
-      const body = await readJson(req, manuscriptRoute?.[2] === 'paragraph' ? MAX_PARAGRAPH_BODY : MAX_BODY);
+      const textBody = manuscriptRoute?.[2] === 'paragraph' || url.pathname === '/api/doc';
+      const body = await readJson(req, textBody ? MAX_TEXT_BODY : MAX_BODY);
 
       if (manuscriptRoute) {
         if (busy) return send(res, 409, { error: `正在处理：${busy}` });
@@ -176,9 +195,31 @@ export function createBookServer(book: Book, opts: ServeOptions): Server {
       if (url.pathname === '/api/doc') {
         if (busy) return send(res, 409, { error: `正在处理“${busy}”，处理完再保存` });
         const which = body.which;
-        if (which !== 'intent' && which !== 'genre' && which !== 'focus' && which !== 'relations') return send(res, 400, { error: 'which 只能是 intent、genre、focus 或 relations' });
+        if (which !== 'intent' && which !== 'genre' && which !== 'focus' && which !== 'relations' && which !== 'lore') return send(res, 400, { error: 'which 只能是 intent、genre、focus、relations 或 lore' });
         await book.setControlDoc(which, String(body.text ?? ''));
         return send(res, 200, { ok: true });
+      }
+
+      if (url.pathname === '/api/removed') {
+        if (busy) return send(res, 409, { error: `正在处理“${busy}”，处理完再改` });
+        const change = RecordSchema.safeParse(body);
+        if (!change.success) return send(res, 400, { error: '缺少有效的操作、条目或来源场版本。请刷新页面，再选择要修改的记录。' });
+        const c = change.data;
+        // 悬念放回去时编号可能要换（原来的号被别的悬念用了），告诉页面现在是几号
+        let id: string | undefined;
+        await book.updateState((state) => {
+          const index = c.kind === 'fact' ? c.scene : c.opened;
+          const scene = state.scenes.find((s) => s.index === index);
+          if (!scene || sceneRevision(scene) !== c.revision) {
+            throw Object.assign(new Error(`第 ${index} 场的版本已变化，请刷新后重新选择记录。`), { status: 409 });
+          }
+          if (c.kind === 'fact') return c.op === 'remove' ? removeFact(state, c) : putBackFact(state, c);
+          if (c.op === 'remove') return removeHook(state, c);
+          const put = putBackHook(state, c);
+          id = put.id;
+          return put.state;
+        });
+        return send(res, 200, { ok: true, ...(id ? { id } : {}) });
       }
 
       if (url.pathname === '/api/act') {

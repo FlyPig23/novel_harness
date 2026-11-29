@@ -79,6 +79,10 @@ const INLAW: Record<string, Record<string, string>> = {
 };
 
 const set = (s: string) => new Set(s.split(' '));
+const STEP_PARENT = set('继父 继母 后爸 后妈 后爹 后娘 继爸爸 继妈妈');
+const STEP_CHILD = set('继子 继女');
+const stepKin = (term: string) => STEP_PARENT.has(term) || STEP_CHILD.has(term);
+const formerSpouse = (term: string) => term === '前夫' || term === '前妻';
 /** 称呼说的是这个人的配偶（婶婶是叔叔的妻子）：年纪、排行看的是配偶 */
 const SPOUSE_PIVOT = set('婶 婶婶 婶子 婶娘 伯母 舅妈 舅母 姑父 姑丈 姨父 姨丈 嫂 嫂子 弟媳 弟妹 姐夫 妹夫');
 const OLDER_THAN_EGO = set('哥 哥哥 兄 兄长 姐 姐姐 堂哥 堂兄 堂姐 表哥 表兄 表姐 嫂 嫂子 姐夫');
@@ -160,6 +164,10 @@ interface Node { F?: string; M?: string; Sp?: string; g?: 'm' | 'f'; /** 父母�
  * 只记血缘和婚姻，不记同父异母这类情况。
  */
 export class Family {
+  /** 继亲可以有多种叫法；不能从父母的婚姻把继亲推成血亲。键按孩子、继父母排列。 */
+  private stepParents = new Set<string>();
+  private exSpouses = new Set<string>();
+
   private uf = new Map<string, string>();
   private nodes = new Map<string, Node>();
   private fresh = 0;
@@ -242,6 +250,23 @@ export class Family {
     let cur = this.node(e);
     const steps = [...path];
     steps.forEach((s, i) => { cur = this.step(cur, s, i === steps.length - 1 ? this.node(x) : undefined); });
+  }
+
+  record({ x, e, term }: KinStatement): void {
+    if (stepKin(term)) {
+      const parent = STEP_PARENT.has(term);
+      this.node(e);
+      this.gender(this.node(x), /父|爸|爹|子/.test(term) ? 'm' : 'f');
+      this.stepParents.add(parent ? `${e}|${x}` : `${x}|${e}`);
+      this.dirty();
+    } else if (formerSpouse(term)) {
+      this.exSpouses.add(`${x}|${e}`);
+      this.exSpouses.add(`${e}|${x}`);
+      this.dirty();
+    } else {
+      const paths = kinPaths(term);
+      if (paths?.length === 1) this.relate(x, e, paths[0]!);
+    }
   }
 
   private step(n: string, s: string, t?: string): string {
@@ -366,6 +391,32 @@ export class Family {
       }
       if (n.Sp !== undefined && this.find(n.Sp) !== k) add(k, letter(n.Sp, 'H', 'W', 'E'), this.find(n.Sp));
     }
+    // 只在找亲属路径时这样推断，不写进家谱（写进去的话，后来记下父亲另有妻子，继母和生母会被当成一个人）：
+    // - 同一个孩子的父亲和母亲，两人都没记配偶的，当成夫妻；
+    // - 只记了父母中的一方、这一方有配偶的，配偶当成另一方。
+    // 不然“堂哥管我母亲叫婶婶”“我管母亲丈夫的哥哥叫大伯”这种对的叫法，家谱里接不上，会被说成叫错
+    const couples = new Set<string>();
+    for (const k of this.nodes.keys()) {
+      if (this.find(k) !== k) continue;
+      const n = this.nodes.get(k)!;
+      const f = n.F === undefined ? undefined : this.find(n.F);
+      const m = n.M === undefined ? undefined : this.find(n.M);
+      if (f !== undefined && m !== undefined && f !== m) {
+        if (this.nodes.get(f)!.Sp === undefined && this.nodes.get(m)!.Sp === undefined && !couples.has(`${f}|${m}`) && !this.exSpouses.has(`${f}|${m}`)) {
+          couples.add(`${f}|${m}`);
+          add(f, letter(m, 'H', 'W', 'E'), m);
+          add(m, letter(f, 'H', 'W', 'E'), f);
+        }
+        continue;
+      }
+      const one = f ?? m;
+      const sp = one === undefined ? undefined : this.nodes.get(one)!.Sp;
+      if (one === undefined || sp === undefined || this.find(sp) === k || n.up.some((p) => this.find(p) === this.find(sp))) continue;
+      const other = this.find(sp);
+      if (this.stepParents.has(`${k}|${other}`)) continue;
+      add(k, f === undefined ? 'F' : 'M', other);
+      add(other, letter(k, 'S', 'D', 'C'), k);
+    }
     return (this.adj = adj);
   }
 
@@ -423,6 +474,8 @@ export class Family {
 
   private clone(): Family {
     const f = new Family();
+    f.stepParents = new Set(this.stepParents);
+    f.exSpouses = new Set(this.exSpouses);
     f.uf = new Map(this.uf);
     f.nodes = new Map([...this.nodes].map(([k, n]) => [k, { ...n, up: [...n.up] }]));
     f.fresh = this.fresh;
@@ -485,12 +538,22 @@ export class Family {
       const n = this.nodes.get(r)!;
       if (n.F !== undefined && n.M !== undefined && this.find(n.F) === this.find(n.M)) return `${this.who(r)}的父亲和母亲会是同一个人`;
       const ps = parents(r);
+      for (const p of ps) if (this.stepParents.has(`${r}|${p}`)) return `${this.who(p)}已经记为${this.who(r)}的继父母`;
+      // 只记了“是谁的儿子/女儿”、还不知道那位是父亲还是母亲时，“父亲”“母亲”位置上没名字的人可能就是他：
+      // 这两个不能当成两个人去比，不然“舅舅是母亲的哥哥”这种对的关系会被说成“父母是兄妹”
+      const unsexed = new Set(n.up.map((p) => this.find(p)).filter((p) => !this.nodes.get(p)!.g));
+      const maybeSame = (a: string, b: string) => (a.startsWith('#') && unsexed.has(b)) || (b.startsWith('#') && unsexed.has(a));
       for (let i = 0; i < ps.length; i++) {
         for (let j = i + 1; j < ps.length; j++) {
+          if (maybeSame(ps[i]!, ps[j]!)) continue;
           const k = related(ps[i]!, ps[j]!);
           if (k) return `${this.who(r)}的父母${two(ps[i]!, ps[j]!)}会是${k}`;
         }
       }
+    }
+    // 父母的问题先全部查完再查夫妻：同一个孩子的父母会被当成夫妻，“某某的父母会是兄妹”比“夫妻又是兄妹”好懂
+    for (const r of roots) {
+      const n = this.nodes.get(r)!;
       if (n.Sp === undefined) continue;
       const sp = this.find(n.Sp);
       const back = this.nodes.get(sp)!.Sp;
@@ -507,13 +570,10 @@ export class Family {
    * 原来的家谱已经说不通（作者写的就矛盾）时，只看合人和男女。
    */
   tryAdd(items: KinStatement[], withOrder = true): string | undefined {
-    const related = items.some((s) => kinPaths(s.term)?.length === 1);
+    const related = items.some(({ term }) => kinPaths(term)?.length === 1 || stepKin(term) || formerSpouse(term));
     if (!related && !withOrder) return undefined;
     const f = this.clone();
-    for (const s of items) {
-      const p = kinPaths(s.term);
-      if (p?.length === 1) f.relate(s.x, s.e, p[0]!);
-    }
+    for (const s of items) f.record(s);
     if (related) {
       f.settle();
       const why = f.clash ?? (this.problem() ? undefined : f.problem());
@@ -526,6 +586,8 @@ export class Family {
     this.older = f.older;
     this.ranks = f.ranks;
     this.siblings = f.siblings;
+    this.stepParents = f.stepParents;
+    this.exSpouses = f.exSpouses;
     this.dirty();
     return undefined;
   }
@@ -553,6 +615,11 @@ export class Family {
 
   /** 这份家谱里，从 p 的角度管 x 叫 t 说得通吗。连不上的算说不通。 */
   private fitsHere(t: Term, p: string, x: string): boolean {
+    if (!t.rank && this.stepParents.has(`${p}|${x}`)) {
+      const g = this.get(x).g;
+      if (g !== 'f' && (t.paths.includes('F') || t.paths.includes('FB'))) return true;
+      if (g !== 'm' && (t.paths.includes('M') || t.paths.includes('MZ'))) return true;
+    }
     const wants = [...t.paths, ...(t.rank && INLAW[t.rank]?.[t.base] ? [INLAW[t.rank]![t.base]!] : [])];
     for (const path of this.paths(p, x)) {
       for (const want of wants) {
@@ -653,6 +720,10 @@ export class Family {
    * 不知道男女的地方两种都试；sex 是用错的称呼透露的男女（“妹妹”是女的），对得上就用它。
    */
   describe(p: string, x: string, sex?: 'm' | 'f'): { rel: string; call?: string } {
+    if (this.stepParents.has(`${p}|${x}`)) {
+      const gender = this.get(x).g;
+      return { rel: gender === 'f' ? '继母' : gender === 'm' ? '继父' : '继父母' };
+    }
     const path = this.paths(p, x)[0];
     if (!path) return { rel: '亲戚' };
     let codes = [''];
@@ -794,6 +865,11 @@ export interface FamilyInfo {
   viewpoint?: string;
   /** 和先记下的对不上、没进家谱的（人物称呼带出来的、提取记下的） */
   dropped: (KinStatement & { reason: string })[];
+  /**
+   * 记下过是亲戚、却放不进家谱的人：只用“表弟”“侄女”这种有几种走法的称呼记过，或者那条关系没收。
+   * 他们不是外人，只是不知道具体是哪一支：他们怎么叫别人，判断不了，不能按外人去查
+   */
+  unplaced?: Set<string>;
 }
 
 /**
@@ -810,7 +886,6 @@ export function buildFamily(state: State, authored: string[]): FamilyInfo {
 }
 
 function build(state: State, authored: string[]): { info: FamilyInfo; notKin: Set<string> } {
-  const family = new Family();
   const fromAuthor: KinStatement[] = [];
   const rules: AddressRule[] = [];
   const subjects = new Set<string>();
@@ -822,16 +897,17 @@ function build(state: State, authored: string[]): { info: FamilyInfo; notKin: Se
   }
   // 作者写到了、但没写成亲戚的人（前男友、律师、“不是亲戚”）：提取记下的他的亲属关系不用，
   // 那多半是从叫错的正文里记下来的（陆衡说“二伯”，就记了“沈立言是陆衡的二伯”）
-  const kinByAuthor = new Set(fromAuthor.filter((s) => kinPaths(s.term)).flatMap((s) => [s.x, s.e]));
+  const kinByAuthor = new Set(fromAuthor.filter((s) => kinPaths(s.term) || stepKin(s.term)).flatMap((s) => [s.x, s.e]));
   const notKin = new Set([...subjects].filter((n) => !kinByAuthor.has(n)));
   const extracted: KinStatement[] = [];
   for (const r of state.relations.filter((x) => x.until === undefined).sort((p, q) => p.since - q.since)) {
     for (const raw of r.relation.split(/[，,、；;]/)) {
       const term = raw.trim();
-      if (!term || (kinPaths(term) && (notKin.has(r.a) || notKin.has(r.b)))) continue;
+      if (!term || ((kinPaths(term) || stepKin(term)) && (notKin.has(r.a) || notKin.has(r.b)))) continue;
       extracted.push({ x: r.a, e: r.b, term });
     }
   }
+  const family = new Family();
   // 视角人物：称呼和关系对得上的，至少两条，而且占三分之二以上
   const votes = new Map<string, number>();
   for (const s of [...fromAuthor, ...extracted]) {
@@ -851,10 +927,7 @@ function build(state: State, authored: string[]): { info: FamilyInfo; notKin: Se
     }
   }
   // 表哥这种有几种走法的，推不出是哪边，不记关系（年纪照样记）
-  for (const s of fromAuthor) {
-    const paths = kinPaths(s.term);
-    if (paths?.length === 1) family.relate(s.x, s.e, paths[0]!);
-  }
+  for (const s of fromAuthor) family.record(s);
   family.settle();
   const dropped: FamilyInfo['dropped'] = [];
   const kept: KinStatement[] = [];
@@ -865,7 +938,9 @@ function build(state: State, authored: string[]): { info: FamilyInfo; notKin: Se
   // 年纪和排行等全部关系记完再记（要用到 e 的父亲是谁）；作者写的相反了也不报
   for (const s of fromAuthor) family.noteOrder(s.x, s.e, s.term);
   for (const s of kept) if (!family.noteOrder(s.x, s.e, s.term)) dropped.push({ ...s, reason: '年纪或排行和已经记下的相反' });
-  return { info: { family, rules, ...(viewpoint ? { viewpoint } : {}), dropped }, notKin };
+  const unplaced = new Set([...fromAuthor, ...fromAliases, ...extracted]
+    .filter((s) => kinPaths(s.term) || stepKin(s.term)).flatMap((s) => [s.x, s.e]).filter((n) => !family.has(n)));
+  return { info: { family, rules, ...(viewpoint ? { viewpoint } : {}), dropped, unplaced }, notKin };
 }
 
 /**
@@ -876,7 +951,7 @@ export function kinGuard(state: State, authored: string[]): (a: string, b: strin
   const { info, notKin } = build(state, authored);
   return (a, b, relation) => {
     if (notKin.has(a) || notKin.has(b)) return undefined;
-    const items = relation.split(/[，,、；;]/).map((t) => t.trim()).filter((t) => kinPaths(t)).map((term) => ({ x: a, e: b, term }));
+    const items = relation.split(/[，,、；;]/).map((t) => t.trim()).filter((t) => kinPaths(t) || stepKin(t) || formerSpouse(t)).map((term) => ({ x: a, e: b, term }));
     if (!items.length) return undefined;
     const why = info.family.tryAdd(items);
     return why ? `和已经记下的亲属关系对不上：${why}` : undefined;
@@ -902,6 +977,8 @@ export interface AddressCandidate {
 
 /** “你二叔”“她爷爷”“他们外婆”：说的是别人的亲戚 */
 const OTHERS = /(?:你|您|他|她)们?(?:的|家的?)?$/;
+/** 记下的称呼后面跟着这些字，是另一个词：小姑娘、小姑子、二叔公、堂妹夫、姑妈的“姑”后面的“妈” */
+const LONGER_AFTER = '们子兄弟姐妹侄甥嫂俩娘母父叔伯姑舅姨婶公婆夫爷奶妈爸';
 /** 名字后面跟的称呼：“周岚婶”“知秋姐”“立言叔” */
 const SUFFIX = ['哥哥', '姐姐', '弟弟', '妹妹', '叔叔', '伯伯', '婶婶', '婶子', '嫂子', '哥', '姐', '弟', '妹', '叔', '伯', '婶', '姨', '嫂'];
 /** 单独出现时要问指的是谁的称呼：兄弟姐妹、叔伯姑舅姨和他们的配偶、堂表、侄甥、嫂子姐夫。父母祖辈默认是说话人自己的，不问 */
@@ -962,6 +1039,18 @@ export function findCandidates(scene: string, state: State, info: FamilyInfo): O
   nameForms.sort((a, b) => b.form.length - a.form.length);
   const allForms = state.characters.flatMap((c) => formsOf(c)).filter((f) => f.length >= 2);
   const suffixRe = new RegExp(`^([二三四五六七八九十大小]?)(${SUFFIX.join('|')})`);
+  // 前面是“某人的”：说的是那个人的亲戚（“知秋姐的二叔”“表姐的二叔”“你二叔”），不是说话人自己这么叫。
+  // “我的二叔”“咱家的二叔”是自己的；“昨天来的二叔”里的“的”不是这个意思，照查
+  const owners = [...new Set(state.characters.flatMap((c) => [c.name, ...(c.name.length === 3 ? [c.name.slice(1)] : []), ...(c.aliases ?? [])]))].filter((f) => f.length >= 2);
+  const others = (quote: string, i: number): boolean => {
+    const before = quote.slice(Math.max(0, i - 12), i);
+    if (OTHERS.test(before.slice(-4))) return true;
+    const m = /(?:的|家的?)$/.exec(before);
+    if (!m) return false;
+    const owner = before.slice(0, m.index);
+    if (!owner || /(?:我|我们|咱|咱们|俺|自己)$/.test(owner)) return false;
+    return owners.some((f) => owner.endsWith(f)) || [3, 2, 1].some((n) => owner.length >= n && kinPaths(owner.slice(-n)) !== undefined);
+  };
 
   const out: Omit<AddressCandidate, 'n'>[] = [];
   for (const m of scene.matchAll(/“([^“”]{1,600})”/g)) {
@@ -979,7 +1068,9 @@ export function findCandidates(scene: string, state: State, info: FamilyInfo): O
     for (const f of allForms) for (let i = quote.indexOf(f); i >= 0; i = quote.indexOf(f, i + 1)) cover(i, f.length);
     for (const f of known) {
       for (let i = quote.indexOf(f.form); i >= 0; i = quote.indexOf(f.form, i + 1)) {
-        if (OTHERS.test(quote.slice(Math.max(0, i - 4), i)) || corrected(scene, at + 1 + i + f.form.length, f.form)) continue;
+        const next = quote[i + f.form.length];
+        if (next !== undefined && LONGER_AFTER.includes(next)) continue;
+        if (others(quote, i) || corrected(scene, at + 1 + i + f.form.length, f.form)) continue;
         push({ pos: i, form: f.form, target: f.target, ...(f.rule ? { rule: f.rule } : {}) });
         break;
       }
@@ -991,7 +1082,7 @@ export function findCandidates(scene: string, state: State, info: FamilyInfo): O
         if (!s) continue;
         // “你若溪姐”说的是听话人的姐姐：不查，也不再当成单独的称呼问
         cover(j, s[0].length);
-        if (stopAfter(quote[j + s[0].length]) || OTHERS.test(quote.slice(Math.max(0, i - 4), i)) || corrected(scene, at + 1 + j + s[0].length, s[0])) continue;
+        if (stopAfter(quote[j + s[0].length]) || others(quote, i) || corrected(scene, at + 1 + j + s[0].length, s[0])) continue;
         push({ pos: j, form: s[0], target: nf.target });
       }
     }
@@ -1002,7 +1093,7 @@ export function findCandidates(scene: string, state: State, info: FamilyInfo): O
       const base = b[2]!;
       if (covered.slice(i, i + form.length).some(Boolean)) continue;
       if (stopAfter(quote[i + form.length]) || (i > 0 && STOP_BEFORE.includes(quote[i - 1]!))) continue;
-      if (social(rank, base) || OTHERS.test(quote.slice(Math.max(0, i - 4), i)) || corrected(scene, at + 1 + i + form.length, form)) continue;
+      if (social(rank, base) || others(quote, i) || corrected(scene, at + 1 + i + form.length, form)) continue;
       push({ pos: i, form });
     }
   }
@@ -1023,6 +1114,8 @@ export function verdict(speaker: string, c: Omit<AddressCandidate, 'n'>, info: F
   const fam = info.family;
   if (!x || !t || !fam.has(x)) return undefined;
   if (!fam.has(speaker)) {
+    // 是亲戚、只是放不进家谱：判断不了
+    if (info.unplaced?.has(speaker)) return undefined;
     // 外人：只查带排行的；家里有人这么叫就算对
     if (!t.rank || t.rank === '大' || t.rank === '老') return undefined;
     if (fam.anyoneCalls(t, x) !== false) return undefined;
