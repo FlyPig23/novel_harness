@@ -3,6 +3,8 @@
  * 每条输入经 parseInput 变成一个固定动作，由 runAction 执行，进度按行写成 JSON 流给页面。
  * 同一时间只执行一个动作；页面断开不会中断正在写的一场，写完照常保存。
  */
+import { createHash } from 'node:crypto';
+import { realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { dirname, join } from 'node:path';
@@ -16,8 +18,8 @@ import { LORE_TEXT_MAX, parseLore } from './lore.js';
 import { editParagraph, removeScene, truncateScenes } from './manuscript.js';
 import { searchManuscript } from './manuscript-search.js';
 import { putBackFact, putBackHook, removeFact, removeHook } from './removed.js';
-import { describeAction, parseInput, runAction } from './session.js';
-import { countChars } from './text.js';
+import { describeAction, parseInput, runAction, withDraft } from './session.js';
+import { countChars, diffText } from './text.js';
 
 const PAGE = join(dirname(fileURLToPath(import.meta.url)), '..', 'web', 'index.html');
 const MAX_BODY = 64 * 1024;
@@ -65,10 +67,11 @@ async function readJson(req: IncomingMessage, limit: number): Promise<Record<str
 }
 
 /** 页面需要的全部状态：书的配置、控制文档、人物、悬念、事实、各场。 */
-async function bookInfo(book: Book, busy: string | null) {
+async function bookInfo(book: Book, busy: string | null, bookId: string) {
   const cfg = await book.config();
   const state = await book.state();
   return {
+    bookId,
     title: cfg.title,
     model: cfg.model,
     sceneChars: cfg.sceneChars,
@@ -89,6 +92,8 @@ async function bookInfo(book: Book, busy: string | null) {
     /** 写作时每份控制文档最多用多少字，超出的部分会被截掉 */
     limits: {
       intent: LIMITS.intent, genre: LIMITS.genre, focus: LIMITS.focus, relations: LIMITS.relations, direction: LIMITS.direction,
+      /** 辅助创作：作者交来的一场或框架最多多少字 */
+      draft: LIMITS.draft,
       /** 一次调用里词条合计最多放多少字、一条词条的写法最多用多少字 */
       lore: LIMITS.lore, loreText: LORE_TEXT_MAX,
     },
@@ -103,6 +108,7 @@ export interface ServeOptions { makeLlm: () => Promise<Llm> }
 
 export function createBookServer(book: Book, opts: ServeOptions): Server {
   let busy: string | null = null;
+  const bookId = createHash('sha256').update(realpathSync(book.dir)).digest('hex');
 
   return createServer(async (req, res) => {
     try {
@@ -116,7 +122,7 @@ export function createBookServer(book: Book, opts: ServeOptions): Server {
           res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
           return res.end(await readFile(PAGE));
         }
-        if (url.pathname === '/api/book') return send(res, 200, await book.readConsistent(() => bookInfo(book, busy)));
+        if (url.pathname === '/api/book') return send(res, 200, await book.readConsistent(() => bookInfo(book, busy, bookId)));
         if (url.pathname === '/api/scenes/search') {
           const query = url.searchParams.get('q') ?? '';
           return send(res, 200, await searchManuscript(book, query));
@@ -130,7 +136,11 @@ export function createBookServer(book: Book, opts: ServeOptions): Server {
             if (!meta) return null;
             const rawText = await book.sceneText(index);
             const last = scenes.at(-1)!;
+            // 照作者原稿润色、扩写出来的一场：把原稿一起给页面，可以对照着看
+            const draft = meta.assist ? await book.readDraft(meta.assist.draft).catch(() => undefined) : undefined;
             return { index, text: rawText.trim(), rawText, chars: countChars(rawText), meta,
+              // 正文文件结尾有一个换行。其他空白（含作者改段时的缩进和空行）也参与对照。
+              ...(draft !== undefined ? { draft, diff: diffText(draft, rawText.replace(/\r?\n$/, '')) } : {}),
               last: { index: last.index, revision: sceneRevision(last) } };
           });
           return scene ? send(res, 200, scene) : send(res, 404, { error: `没有第 ${index} 场` });
@@ -144,7 +154,8 @@ export function createBookServer(book: Book, opts: ServeOptions): Server {
       const origin = req.headers.origin;
       if (origin && origin !== `http://${host}`) return send(res, 403, { error: '只接受本页发来的请求' });
       const manuscriptRoute = url.pathname.match(/^\/api\/scenes\/(\d+)\/(paragraph|remove|truncate)$/);
-      const textBody = manuscriptRoute?.[2] === 'paragraph' || url.pathname === '/api/doc';
+      // 辅助创作时 /api/act 里带着作者写的一整场
+      const textBody = manuscriptRoute?.[2] === 'paragraph' || url.pathname === '/api/doc' || url.pathname === '/api/act';
       const body = await readJson(req, textBody ? MAX_TEXT_BODY : MAX_BODY);
 
       if (manuscriptRoute) {
@@ -223,8 +234,16 @@ export function createBookServer(book: Book, opts: ServeOptions): Server {
       }
 
       if (url.pathname === '/api/act') {
-        const action = parseInput(String(body.input ?? ''));
-        if (action.type === 'error') return send(res, 400, { error: action.message });
+        if (body.bookId !== undefined && body.bookId !== bookId) {
+          return send(res, 409, { error: '这个地址已打开另一本书。草稿还在，请回到原书提交。' });
+        }
+        const parsed = parseInput(String(body.input ?? ''));
+        if (parsed.type === 'error') return send(res, 400, { error: parsed.message });
+        // 辅助创作：作者写的那一场在请求的 draft 里，命令后面的字是这一次的要求
+        if (parsed.type === 'assist' && typeof body.draft !== 'string') {
+          return send(res, 400, { error: '润色、扩写和原样收下要用对话框下面的“我来写这一场”：把你写的文字贴在那里。' });
+        }
+        const action = parsed.type === 'assist' ? withDraft(parsed, String(body.draft)) : parsed;
         if ('expectedScene' in body) {
           const target = SceneTargetSchema.safeParse(body.expectedScene);
           if (!target.success || (action.type !== 'undo' && action.type !== 'rewrite')) {

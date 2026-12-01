@@ -28,6 +28,8 @@ beforeEach(async () => {
   makeLlm.mockClear();
   book = await Book.create(await mkdtemp(join(tmpdir(), 'nh-scene-actions-')), '测试', { sceneChars: 500, consistencyCheck: false, maxRetries: 0 });
   await book.setControlDoc('genre', '写实悬疑。');
+  // 空书没写作者意图、也不给方向的话，/next 只提醒不写
+  await book.setControlDoc('intent', '一个发生在海边小城的悬疑故事。');
   ({ server, url } = await serve(book, { port: 0, makeLlm }));
 });
 afterEach(async () => {

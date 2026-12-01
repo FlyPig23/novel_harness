@@ -6,9 +6,9 @@ import { parseArgs } from 'node:util';
 import { Book } from './book.js';
 import { Llm } from './llm.js';
 import { readMeta, readRounds, rejudge, runEval, type Arm } from './eval.js';
-import { importText, writeNextScene, type PipelineEvent } from './pipeline.js';
+import { NothingToStartFrom, importText, writeNextScene, type PipelineEvent } from './pipeline.js';
 import { checkGenre, genreCheckText } from './genre-check.js';
-import { describeAction, parseInput, parseRange, runAction, statusText, type ChatEvent } from './session.js';
+import { describeAction, parseInput, parseRange, runAction, statusText, withDraft, type Action, type ChatEvent } from './session.js';
 import { serve } from './server.js';
 import { writeReport } from './report.js';
 import { countChars, repetition } from './text.js';
@@ -18,6 +18,9 @@ const HELP = `novel-harness：给本地小模型用的长篇写作工具
   init   <书的文件夹> --title 书名 [--from 旧稿.txt] [--model 模型]   新建一本书；给了旧稿就先导入
   import <书的文件夹> <旧稿.txt>                                      导入已有正文（调用模型提取人物、悬念、事实）
   next   <书的文件夹> [-d 剧情方向] [-n 字数] [-k 场数] [--model 模型] 续写下一场（或连续 k 场）
+  polish <书的文件夹> <你写的.txt> [-d 要求] [--model 模型]            你自己写了下一场：照原稿润色，只改文字，不改内容
+  expand <书的文件夹> <框架.txt> [-d 要求] [-n 字数] [--model 模型]     你写了下一场的框架：扩写成完整的一场，不加框架里没有的情节
+  keep   <书的文件夹> <你写的.txt>                                    你自己写的下一场原样收下，只记人物、悬念和事实
   chat   <书的文件夹> [--model 模型]                                  在终端里对话：输入方向就写一场，/help 看命令
   serve  <书的文件夹> [--port 4321] [--model 模型]                     打开本地网页：左边对话，右边人物、悬念、事实和各场
   status <书的文件夹>                                                 查看人物、悬念、事实和各场情况
@@ -57,6 +60,7 @@ function printer(): (e: PipelineEvent | ChatEvent) => void {
     if (e.type === 'step') err(`· ${e.text}`);
     else if (e.type === 'attempt') {
       err(`  第 ${e.attempt} 版：${e.chars} 字，内部重复 ${pct(e.rep.selfRepeat)}，和前文重合 ${pct(e.rep.overlapPrev)}`
+        + (e.kept === undefined ? '' : e.mode === 'expand' ? `，框架里的字用上了 ${pct(e.kept)}` : `，${pct(e.kept)} 的字是原稿的`)
         + (e.problems.length ? ` → ${e.problems.join('；')}` : ' → 通过'));
       if (e.problems.some((p) => p.startsWith('照抄前文'))) err(`    照抄的一段：“${e.rep.longestCopy}”`);
     } else if (e.type === 'check') {
@@ -68,8 +72,29 @@ function printer(): (e: PipelineEvent | ChatEvent) => void {
       const r = e.scene;
       err(`✓ 第 ${r.index} 场已保存：${r.chars} 字，用了第 ${r.chosenAttempt} 版（共写 ${r.attempts.length} 版），${(r.ms / 1000).toFixed(0)} 秒`
         + (r.issues?.length ? `；仍有 ${r.issues.length} 处可能的矛盾` : ''));
+      if (r.assist) {
+        err(`  你写的${r.assist.mode === 'polish' ? '原稿' : '框架'}（${r.assist.draftChars} 字）存在 drafts/${r.assist.draft}，没有动。`
+          + (r.assist.mode === 'polish' ? `保存的这一版里 ${pct(r.assist.kept)} 的字是原稿的。` : `框架里的字用上了 ${pct(r.assist.kept)}。`)
+          + '不合适就撤回，或者重写时加上要求再来一次');
+      }
     }
   };
+}
+
+/**
+ * 终端里的辅助创作：对话框里一行放不下一场正文，命令后面先写文件名，再写要求（“/polish 第八场.txt 对话再短一点”）。
+ * 把文件读进来放进动作里；文件名有空格的用引号括起来。
+ */
+async function readDraftFile(action: Action): Promise<Action | { type: 'error'; message: string }> {
+  if (action.type !== 'assist' || action.draft) return action;
+  const m = action.note.match(/^(?:"([^"]+)"|“([^”]+)”|'([^']+)'|(\S+))\s*([\s\S]*)$/);
+  const file = m?.[1] ?? m?.[2] ?? m?.[3] ?? m?.[4];
+  if (!file) return { type: 'error', message: '命令后面要写你写的那个文件，比如：/polish 第八场.txt（后面还可以接着写要求）' };
+  try {
+    return withDraft(action, await readFile(resolveUserPath(file), 'utf8'), m![5]!.trim());
+  } catch (e) {
+    return { type: 'error', message: `读不了文件 ${file}：${e instanceof Error ? e.message : String(e)}` };
+  }
 }
 
 async function llmFor(book: Book, model?: string): Promise<Llm> {
@@ -125,6 +150,17 @@ async function main(argv: string[]): Promise<number> {
       }
       return 0;
     }
+    case 'polish': case 'expand': case 'keep': {
+      if (!extra) { err(`缺少你写的文件：bin/nh ${cmd} <书的文件夹> <文件.txt>`); return 1; }
+      const words = v.words === undefined ? undefined : positiveInt(v.words, 0, '-n（扩写到多少字）');
+      const action: Action = {
+        type: 'assist', mode: cmd, draft: await readFile(resolveUserPath(extra), 'utf8'), note: v.direction ?? '',
+        ...(words !== undefined && cmd === 'expand' ? { sceneChars: words } : {}),
+      };
+      err(`· ${describeAction(action)}`);
+      await runAction(book, () => llmFor(book, v.model), action, printer());
+      return 0;
+    }
     case 'status':
       err(await statusText(book));
       return 0;
@@ -151,7 +187,8 @@ async function main(argv: string[]): Promise<number> {
       rl.on('close', () => { closed = true; });
       rl.prompt();
       for await (const line of rl) {
-        const action = parseInput(line);
+        const parsed = parseInput(line);
+        const action = parsed.type === 'error' ? parsed : await readDraftFile(parsed);
         if (action.type === 'error') err(action.message);
         else {
           err(`· ${describeAction(action)}`);
@@ -233,5 +270,10 @@ async function main(argv: string[]): Promise<number> {
 
 main(process.argv.slice(2)).then(
   (code) => { process.exitCode = code; },
-  (e: unknown) => { err(`出错：${e instanceof Error ? e.message : String(e)}`); process.exitCode = 1; },
+  (e: unknown) => {
+    // 空书上什么都没交代：是提醒，不是出错
+    if (e instanceof NothingToStartFrom) err(`${e.message}\n在这里给方向：加上 -d "第一场写什么"`);
+    else err(`出错：${e instanceof Error ? e.message : String(e)}`);
+    process.exitCode = 1;
+  },
 );

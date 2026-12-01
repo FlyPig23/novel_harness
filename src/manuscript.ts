@@ -1,11 +1,9 @@
 import { readFile } from 'node:fs/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { Book, emptyState, sceneRevision, StateSchema, type SceneMeta, type SceneTarget, type State } from './book.js';
-import { LIMITS } from './context.js';
 import type { Llm } from './llm.js';
-import { applyExtract, extract, relationOptions } from './pipeline.js';
-import { matchRemovedHooks, moveRemoved, rebase } from './removed.js';
-import { clip, countChars } from './text.js';
+import { extractSceneState, relationOptions } from './pipeline.js';
+import { moveRemoved, rebase } from './removed.js';
 
 export interface ParagraphChange {
   start: number;
@@ -70,39 +68,19 @@ async function startingState(book: Book, current: State, position: number) {
   return { state: emptyState(), position: 0 };
 }
 
-/** 超长的一场也要提取到末段。能在段末分开就不拆句，切长行时保留完整的 Unicode 字符。 */
-function* extractionChunks(text: string): Generator<string> {
-  let start = 0;
-  while (text.length - start > LIMITS.scene) {
-    const limit = start + LIMITS.scene;
-    const newline = text.slice(start, limit).lastIndexOf('\n');
-    let end = newline >= 0 ? start + newline + 1 : limit;
-    if (end === limit && /[\uD800-\uDBFF]/.test(text[end - 1]!)) end--;
-    yield text.slice(start, end);
-    start = end;
-  }
-  yield text.slice(start);
-}
-
 async function replayScene(book: Book, llm: Llm, before: State, original: SceneMeta, index: number, raw: string,
     relations: Awaited<ReturnType<typeof relationOptions>>, preserveMeta: boolean): Promise<State> {
-  let state = before;
-  let meta: SceneMeta | undefined;
-  const summaries: string[] = [];
-  const removedHook = matchRemovedHooks(before.removed, index);
-  for (const chunk of extractionChunks(raw.trim())) {
-    const { ex } = await extract(book, llm, state, chunk);
-    const { next } = applyExtract(state, ex, chunk, index, original.source, undefined, relations, removedHook);
-    meta = next.scenes.pop()!;
-    summaries.push(meta.summary);
-    state = next;
-  }
+  const { next } = await extractSceneState(book, llm, before, raw, index, original.source, relations);
   // 重放缺快照的前缀时，那里已经发布的场次没有改动；从编辑点起则生成新版本。
-  state.scenes.push(preserveMeta ? original : {
-    ...meta!, chars: countChars(raw), summary: clip(summaries.join(' '), 160),
-    createdAt: original.createdAt, direction: original.direction,
-  });
-  return state;
+  const meta = next.scenes.at(-1)!;
+  if (preserveMeta) next.scenes[next.scenes.length - 1] = original;
+  else {
+    meta.createdAt = original.createdAt;
+    meta.direction = original.direction;
+    if (original.assist) meta.assist = original.assist;
+    if (original.keepGroup) meta.keepGroup = original.keepGroup;
+  }
+  return next;
 }
 
 async function changeManuscript(book: Book, makeLlm: () => Promise<Llm>, target: SceneTarget, change: ManuscriptChange, onRebuild?: RebuildProgress): Promise<void> {

@@ -1,6 +1,6 @@
 /** 一本书在磁盘上的样子：配置、控制文档、权威状态、分场正文、运行记录。 */
 import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, readFile, rename, rm, access } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, access, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { manuscriptJournal, publishManuscript, recoverManuscript, writeAtomic } from './manuscript-storage.js';
@@ -49,8 +49,15 @@ export const SceneMetaSchema = z.object({
   createdAt: z.string(),
   /** 每次保存一场都换一个标识，供网页识别重写后的同一场。旧书沿用 createdAt。 */
   revision: z.string().optional(),
-  /** 写这一场时用户给的方向；重写时沿用 */
+  /** 写这一场时用户给的方向；重写时沿用。辅助创作的场次里是作者对这一次润色、扩写的要求 */
   direction: z.string().optional(),
+  /**
+   * 辅助创作：这一场是照作者自己写的稿子润色（polish）或者照作者的框架扩写（expand）出来的。
+   * draft 是原稿在 drafts/ 里的文件名；重写这一场时还是照这份原稿来。
+   */
+  assist: z.object({ mode: z.enum(['polish', 'expand']), draft: z.string(), sceneChars: z.number().int().positive().optional() }).optional(),
+  /** 同一次“原样收下”的各场共用一个标识，导出时连回作者交来的原文。 */
+  keepGroup: z.string().optional(),
   metrics: z.object({
     selfRepeat: z.number(),
     overlapPrev: z.number(),
@@ -317,6 +324,7 @@ export class Book {
     const previous = new Set((await this.state()).scenes.map((s) => s.index));
     for (const i of new Set([...indexes, ...previous])) {
       if (indexes.has(i) !== previous.has(i) && !changes.scenes.has(i)) throw new Error(`缺少第 ${i} 场的正文变更`);
+      if (!previous.has(i) && await exists(this.scenePath(i))) throw new Error(`第 ${i} 场已有未登记的正文，请先核对原稿。`);
     }
     for (const [i, snapshot] of changes.history) {
       files.set(`history/${slot(i)}.json`, snapshot === null ? null : JSON.stringify(StateSchema.parse(snapshot), null, 2) + '\n');
@@ -340,8 +348,14 @@ export class Book {
 
   async fullText(state: State): Promise<string> {
     const parts: string[] = [];
-    for (const s of state.scenes) parts.push((await this.sceneText(s.index)).trim());
-    return parts.join('\n') + (parts.length ? '\n' : '');
+    let previousGroup: string | undefined;
+    for (const s of state.scenes) {
+      const raw = await this.sceneText(s.index);
+      if (previousGroup && previousGroup !== s.keepGroup && !/[\r\n]$/.test(parts.at(-1)!)) parts.push('\n');
+      parts.push(s.keepGroup ? raw : raw.trim() + '\n');
+      previousGroup = s.keepGroup;
+    }
+    return parts.join('');
   }
 
   /**
@@ -445,7 +459,31 @@ export class Book {
   async orphanScenes(state: State): Promise<string[]> {
     const known = new Set(state.scenes.map((s) => `${pad(s.index)}.txt`));
     const files = await readdir(join(this.dir, 'scenes')).catch(() => [] as string[]);
-    return files.filter((f) => /^\d{4}\.txt$/.test(f) && !known.has(f));
+    return files.filter((f) => /^\d{4,}\.txt$/.test(f) && !known.has(f));
+  }
+
+  /**
+   * 辅助创作：把作者交来的原稿存进 drafts/，返回文件名。只存不删：撤回、重写、改稿都不动它，作者写的东西不会因为模型改过就找不到。
+   * 文件名带时间不带场号以外的含义：后面删掉一场、场号往前挪了，场次里记的文件名照样对得上。
+   */
+  async saveDraft(index: number, text: string): Promise<string> {
+    const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '');
+    await mkdir(join(this.dir, 'drafts'), { recursive: true });
+    for (let n = 0; ; n++) {
+      const name = `${stamp}-${pad(index)}${n ? `-${n}` : ''}.txt`;
+      try {
+        await writeFile(join(this.dir, 'drafts', name), text, { encoding: 'utf8', flag: 'wx' });
+        return name;
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+      }
+    }
+  }
+
+  /** 读回 drafts/ 里的一份原稿；name 是 saveDraft 返回的文件名 */
+  async readDraft(name: string): Promise<string> {
+    if (!/^[\w-]+\.txt$/.test(name)) throw new Error(`原稿的文件名不对：${name}`);
+    return readFile(join(this.dir, 'drafts', name), 'utf8');
   }
 
   async newRunDir(label: string): Promise<string> {

@@ -8,7 +8,7 @@ import { Book, type Config, type State } from '../src/book.js';
 import { CHECK_RULES, LIMITS, fill, promptCap } from '../src/context.js';
 import { clip } from '../src/text.js';
 import { Llm } from '../src/llm.js';
-import { applyExtract, focusForPrompt, importText, retryNoteFor, sanitizePlan, writeNextScene, type Extract, type Plan } from '../src/pipeline.js';
+import { NothingToStartFrom, applyExtract, focusForPrompt, importText, retryNoteFor, sanitizePlan, writeNextScene, type Extract, type Plan } from '../src/pipeline.js';
 import { Memory } from '../src/retrieve.js';
 
 const opening = await readFile(new URL('./fixtures/opening.txt', import.meta.url), 'utf8');
@@ -293,6 +293,17 @@ describe('writeNextScene', () => {
 
     const runFiles = await readdir(report.runDir);
     expect(runFiles.sort()).toEqual(['calls.json', 'check.json', 'context.json', 'extract.json', 'plan-raw.json', 'report.json']);
+  });
+
+  it('普通续写遵守书里设定的严格重复率', async () => {
+    const book = await seededBook({ selfRepeatMax: 0 });
+    const first = clean + '\n冰箱压缩机发出的嗡嗡声消失了。';
+    const { llm } = fakeLlm([JSON.stringify(plan), first, clean, noIssues, JSON.stringify(extract)]);
+    const report = await writeNextScene(book, llm, { sceneChars: 500 });
+    expect(report.attempts[0]!.selfRepeat).toBeGreaterThan(0);
+    expect(report.attempts[0]!.selfRepeat).toBeLessThan(0.03);
+    expect(report.attempts[0]!.problems.join()).toContain('内部重复');
+    expect(report.chosenAttempt).toBe(2);
   });
 
   it('一致性检查找到矛盾就带着问题重写；编出来的、核对不上的矛盾不算', async () => {
@@ -796,7 +807,7 @@ describe('题材约定', () => {
   it('新书还没有作者意图和正文时不写', async () => {
     const book = await Book.create(await mkdtemp(join(tmpdir(), 'nh-')), '空书');
     const { llm } = fakeLlm([JSON.stringify(plan), clean, noIssues, JSON.stringify(extract)]);
-    await writeNextScene(book, llm, { sceneChars: 500 });
+    await writeNextScene(book, llm, { sceneChars: 500, direction: '林晚回到灯塔' });
     expect(llm.calls[0]!.step).toBe('plan');
     expect(await book.controlDoc('genre')).toBe('');
   });
@@ -985,6 +996,62 @@ describe('新书的第一场', () => {
     for (const step of ['plan', 'write-1']) expect(prompt(step)).toContain('这是全书的第一场，还没有前文');
     expect(prompt('plan')).toContain('按作者意图开篇。');
     expect(prompt('plan')).not.toContain('根据前文合理发挥');
+  });
+
+  // 真模型：空书什么都不写直接 nh next，写出来的是一个人在没有窗户的库房里醒来、怀表倒着走
+  const first = { ...plan, characters: [], advanceHooks: [] };
+  const oneScene = () => fakeLlm([JSON.stringify(first), clean, noIssues, JSON.stringify({ ...extract, resolvedHooks: [] })]);
+  const blank = async () => Book.create(await mkdtemp(join(tmpdir(), 'nh-')), '空书');
+
+  it.each([
+    ['什么都没写', async (_: Book) => {}, undefined],
+    ['方向只有空格', async (_: Book) => {}, '  \n '],
+    ['只写了题材约定：它只说不能出现什么，没说写什么', async (b: Book) => b.setControlDoc('genre', GENRE), undefined],
+  ])('空书上%s：先提醒，不调用模型，什么都不存', async (_name, prepare, direction) => {
+    const book = await blank();
+    await prepare(book);
+    const before = await readFile(join(book.dir, 'state.json'), 'utf8');
+    const { llm } = oneScene();
+    const error = await writeNextScene(book, llm, { sceneChars: 500, ...(direction === undefined ? {} : { direction }) }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(NothingToStartFrom);
+    expect((error as Error).message).toMatch(/还没有正文.*没有写。\n给第一场一个方向，或者先写几句作者意图/s);
+    expect(llm.calls).toHaveLength(0);
+    expect(await readFile(join(book.dir, 'state.json'), 'utf8')).toBe(before);
+    expect(await readdir(join(book.dir, 'scenes'))).toEqual([]);
+  });
+
+  it.each([
+    ['给了方向', async (_: Book) => {}, '林晚回到灯塔'],
+    ['写了作者意图', async (b: Book) => b.setControlDoc('intent', '一个发生在海边小城的悬疑故事。'), undefined],
+    ['写了当前重点', async (b: Book) => b.setControlDoc('focus', '第一场写林晚回到灯塔。'), undefined],
+  ])('空书上%s：照常写第一场', async (_name, prepare, direction) => {
+    const book = await blank();
+    await book.setControlDoc('genre', GENRE);
+    await prepare(book);
+    const { llm } = oneScene();
+    const r = await writeNextScene(book, llm, { sceneChars: 500, ...(direction === undefined ? {} : { direction }) });
+    expect(r.index).toBe(1);
+    expect((await book.state()).scenes).toHaveLength(1);
+  });
+
+  it('书里已经有正文：没写作者意图、没给方向也照常接着写', async () => {
+    const book = await seededBook();
+    expect(await book.controlDoc('intent')).toBe('');
+    const { llm } = fakeLlm([JSON.stringify(plan), clean, noIssues, JSON.stringify(extract)]);
+    expect((await writeNextScene(book, llm, { sceneChars: 500 })).index).toBe(2);
+  });
+
+  it('终端里 nh next：打出提醒和 -d 的写法，不写“出错”，退出码 1', async () => {
+    const book = await blank();
+    const run = (...args: string[]) => spawnSync(process.execPath, ['--import', 'tsx', 'src/cli.ts', 'next', book.dir, ...args], { encoding: 'utf8' });
+    for (const args of [[], ['-k', '3']]) {
+      const r = run(...args);
+      expect(r.status).toBe(1);
+      expect(r.stderr).toContain('这本书还没有正文');
+      expect(r.stderr).toContain('加上 -d "第一场写什么"');
+      expect(r.stderr).not.toContain('出错');
+    }
+    expect((await book.state()).scenes).toEqual([]);
   });
 });
 

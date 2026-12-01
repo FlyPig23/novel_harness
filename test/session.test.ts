@@ -221,6 +221,81 @@ describe('撤回', () => {
   });
 });
 
+describe('空书上什么都没交代', () => {
+  const blank = async () => Book.create(await mkdtemp(join(tmpdir(), 'nh-chat-')), '空书', { sceneChars: 500 });
+  const first = [json({ goal: '开篇', beats: ['翻开日记'], characters: [], newCharacter: '', advanceHooks: [], mustAvoid: [], ending: '合上日记' }),
+    clean, noIssues, json({ summary: '她找到了日记。', characters: [], newHooks: [], resolvedHooks: [], facts: [] })];
+  /** 执行一句话，返回事件和有没有去准备模型 */
+  async function say(book: Book, line: string, responses: string[] = first) {
+    const events: ChatEvent[] = [];
+    let made = 0;
+    await runAction(book, async () => { made++; return fake(responses); }, parseInput(line) as never, (e) => events.push(e));
+    return { events, made, info: events.filter((e) => e.type === 'info').map((e) => (e as { text: string }).text).join('\n') };
+  }
+
+  it('/next 不带方向：只提醒，不准备模型，不当成出错', async () => {
+    const book = await blank();
+    const r = await say(book, '/next');
+    expect(r.info).toContain('这本书还没有正文，作者意图和当前重点都没写，这一场也没给方向');
+    expect(r.info).toContain('所以没有写');
+    expect(r.made).toBe(0);
+    expect(r.events.map((e) => e.type)).toEqual(['info']);
+    expect((await book.state()).scenes).toEqual([]);
+  });
+
+  it('给了方向就写；写了作者意图以后 /next 也写', async () => {
+    const a = await blank();
+    expect((await say(a, '她在阁楼里翻出一本日记')).events.find((e) => e.type === 'scene')).toMatchObject({ scene: { index: 1 } });
+    const b = await blank();
+    await b.setControlDoc('intent', '一个发生在海边小城的悬疑故事。');
+    // 写了作者意图：先写题材约定，再写第一场
+    expect((await say(b, '/next', [GENRE, ...first])).events.find((e) => e.type === 'scene')).toMatchObject({ scene: { index: 1 } });
+  });
+
+  it('重写全书唯一的一场，原来和这次都没给方向：提醒，不撤回，这一场原样留着', async () => {
+    const book = await blank();
+    await book.setControlDoc('intent', '一个发生在海边小城的悬疑故事。');
+    await say(book, '/next', [GENRE, ...first]);
+    // 作者后来把意图删空了
+    await book.setControlDoc('intent', '');
+    const before = await readFile(join(book.dir, 'state.json'), 'utf8');
+    const r = await say(book, '/rewrite');
+    expect(r.info).toContain('要重写的是全书的第一场');
+    expect(r.info).toContain('所以没有重写，第 1 场没有动');
+    expect(r.made).toBe(0);
+    expect(await readFile(join(book.dir, 'state.json'), 'utf8')).toBe(before);
+    expect((await book.sceneText(1)).trim()).toBe(clean.trim());
+    expect((await readdir(join(book.dir, 'trash')).catch(() => [])).filter((f) => f.endsWith('.txt'))).toEqual([]);
+    // 这次给了方向：照常撤回再写
+    const again = await say(book, '/rewrite 她在阁楼里翻出一本日记');
+    expect(again.events.find((e) => e.type === 'scene')).toMatchObject({ scene: { index: 1 } });
+    expect(again.made).toBe(1);
+  });
+
+  it('重写全书唯一的一场，原来给过方向：沿用原来的方向照常重写', async () => {
+    const book = await blank();
+    await say(book, '她在阁楼里翻出一本日记');
+    const llm = fake(first);
+    const events: ChatEvent[] = [];
+    await runAction(book, async () => llm, { type: 'rewrite', direction: '' }, (e) => events.push(e));
+    expect(llm.calls[0]!.prompt).toContain('她在阁楼里翻出一本日记');
+    expect(events.find((e) => e.type === 'scene')).toMatchObject({ scene: { index: 1 } });
+  });
+
+  it('网页的对话框：返回提醒，最后是 done，不是 error', async () => {
+    const book = await blank();
+    let made = 0;
+    const { server, url } = await serve(book, { port: 0, makeLlm: async () => { made++; return fake(first); } });
+    try {
+      const res = await fetch(`${url}api/act`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ input: '/next' }) });
+      const events = (await res.text()).split('\n').filter(Boolean).map((l) => JSON.parse(l));
+      expect(events.map((e) => e.type)).toEqual(['action', 'info', 'done']);
+      expect(events[1].text).toContain('这本书还没有正文');
+      expect(made).toBe(0);
+    } finally { server.close(); }
+  });
+});
+
 describe('提问', () => {
   it('只把状态和最近的原文发给模型，回答流式返回', async () => {
     const book = await seededBook();
@@ -302,7 +377,7 @@ describe('本地网页的服务', () => {
     const { book, url } = await start([]);
     const before = await (await fetch(`${url}api/book`)).json();
     expect(before.intent).toBe('');                       // 模板里的说明行不算作者写的
-    expect(before.limits).toEqual({ intent: 600, genre: 200, focus: 400, relations: 500, direction: 500, lore: 600, loreText: 150 });
+    expect(before.limits).toEqual({ draft: 6000, intent: 600, genre: 200, focus: 400, relations: 500, direction: 500, lore: 600, loreText: 150 });
     const text = '写实悬疑，基调克制。\n（不要出现超自然的东西）\n# 结局\n揭开真相，但留一点遗憾。';
     expect((await post(`${url}api/doc`, { which: 'intent', text })).status).toBe(200);
     expect(await book.controlDoc('intent')).toBe(text);

@@ -9,11 +9,11 @@ import { LIMITS, Sections, fill, loadPrompt } from './context.js';
 import { checkGenre, genreCheckText, readGenreCheck, summarize as summarizeGenreCheck, genreChanged } from './genre-check.js';
 import type { Llm } from './llm.js';
 import { loreSection, parseLore } from './lore.js';
-import { focusForPrompt, writeNextScene, type PipelineEvent, type SceneReport } from './pipeline.js';
+import { ASSIST_NAME, blankStart, draftProblem, focusForPrompt, keepText, writeNextScene, type AssistMode, type PipelineEvent, type SceneReport } from './pipeline.js';
 import { authoredFor, authoredLines } from './relations.js';
 import { findRecords, putBackFact, putBackHook, removeFact, removeHook, type Found } from './removed.js';
 import { Memory, namesIn } from './retrieve.js';
-import { clip, normalize, tailParagraphs } from './text.js';
+import { clip, countChars, normalize, tailParagraphs } from './text.js';
 
 export type Action =
   | { type: 'next'; direction: string }
@@ -25,6 +25,12 @@ export type Action =
   | { type: 'ask'; question: string }
   /** 按题材约定回头检查已经写好的场次、悬念和事实；不给范围就查全书 */
   | { type: 'genreCheck'; from?: number; to?: number }
+  /**
+   * 辅助创作：作者自己写了下一场。polish 照原稿润色，expand 把框架扩写成一场，keep 原样收下（只记人物、悬念和事实）。
+   * draft 是作者写的文字；note 是对这一次润色、扩写的要求。
+   * 对话框里一行放不下一场正文：网页把原稿放在请求的 draft 里，终端在 note 的位置写文件名、由终端读进来（见 withDraft）
+   */
+  | { type: 'assist'; mode: AssistMode | 'keep'; draft: string; note: string; /** 扩写到多少字；不给就按书的每场字数 */ sceneChars?: number }
   /** 找事实和悬念，写着的和删掉的都找；只看不改 */
   | { type: 'find'; text: string }
   /** 删掉记错的事实或悬念：悬念编号，或者这一条里的几个字。只对上一条才删 */
@@ -38,6 +44,10 @@ export const CHAT_HELP = `直接输入这一场的方向，就写下一场，比
   /next [方向]      写下一场（不给方向就让模型按前文发挥）
   /rewrite [方向]   撤回最后一场再重写；不给方向就沿用原来的
   /undo            撤回最后一场（正文移到 trash/）
+  /polish 文件 [要求]  你自己写了下一场：照你的原稿润色，只改文字，不改内容
+  /expand 文件 [要求]  你写了下一场的框架：照框架扩写成完整的一场，不加框架里没有的情节
+  /keep 文件          你自己写的下一场原样收下，只记人物、悬念和事实
+                   这三个在网页上用对话框下面的“我来写这一场”；重写（/rewrite）润色、扩写出来的一场，还是照你的原稿来
   /ask 问题         根据人物、悬念、事实和摘要回答，不读全文
   /focus 文字       改“当前重点”，之后每一场都会参考
   /genre-check [起-止]  按题材约定检查已经写好的场次、悬念和事实（比如 /genre-check 14-22）；没变的场次沿用上次的结果
@@ -51,6 +61,7 @@ const ALIASES: Record<string, Action['type']> = {
   next: 'next', 写: 'next', 续写: 'next',
   rewrite: 'rewrite', 重写: 'rewrite',
   undo: 'undo', 撤回: 'undo',
+  polish: 'assist', 润色: 'assist', expand: 'assist', 扩写: 'assist', keep: 'assist', 收下: 'assist', 原样收下: 'assist',
   status: 'status', 状态: 'status',
   focus: 'focus', 重点: 'focus',
   ask: 'ask', 问: 'ask',
@@ -72,6 +83,11 @@ export function parseInput(line: string): Action | { type: 'error'; message: str
     switch (kind) {
       case 'next': case 'rewrite': return { type: kind, direction: arg };
       case 'undo': case 'status': case 'help': return { type: kind };
+      case 'assist': {
+        const word = m[1]!.toLowerCase();
+        const mode = /^(polish|润色)$/.test(word) ? 'polish' : /^(expand|扩写)$/.test(word) ? 'expand' : 'keep';
+        return { type: 'assist', mode, draft: '', note: arg };
+      }
       case 'focus': return arg ? { type: 'focus', text: arg } : { type: 'error', message: '/focus 后面要写新的当前重点' };
       case 'ask': return arg ? { type: 'ask', question: arg } : { type: 'error', message: '/ask 后面要写问题' };
       case 'genreCheck': return parseRange(arg);
@@ -104,6 +120,7 @@ export function describeAction(a: Action): string {
     case 'next': return a.direction ? `写下一场：${a.direction}` : '写下一场';
     case 'rewrite': return a.direction ? `重写最后一场：${a.direction}` : '重写最后一场';
     case 'undo': return '撤回最后一场';
+    case 'assist': return `${assistLabel(a.mode)}：${countChars(a.draft)} 字${a.note ? `，要求：${a.note}` : ''}`;
     case 'status': return '查看状态';
     case 'focus': return `改当前重点：${a.text}`;
     case 'ask': return `提问：${a.question}`;
@@ -113,6 +130,16 @@ export function describeAction(a: Action): string {
     case 'putBack': return a.text ? `放回去：${a.text}` : '查看删掉的事实和悬念';
     case 'help': return '帮助';
   }
+}
+
+const assistLabel = (mode: AssistMode | 'keep') => (mode === 'keep' ? '原样收下我写的这一场' : mode === 'polish' ? '润色我写的这一场' : '扩写我写的框架');
+
+/**
+ * 辅助创作的动作还没带上原稿时（对话框里只写了命令），把原稿放进去。
+ * 终端：note 的第一段是文件名，读进来，后面的才是要求；网页：原稿在请求里单独给。
+ */
+export function withDraft(action: Action, draft: string, note = action.type === 'assist' ? action.note : ''): Action {
+  return action.type === 'assist' ? { ...action, draft, note } : action;
 }
 
 export type SceneSummary = Omit<SceneReport, 'drafts' | 'plan' | 'rejected'> & { goal: string; rejected: number };
@@ -361,23 +388,61 @@ async function runActionInner(book: Book, makeLlm: () => Promise<Llm>, action: A
       emit({ type: 'answer', text: answer });
       return;
     }
+    case 'assist': {
+      if (action.mode === 'keep') {
+        if (!countChars(action.draft)) throw new Error('没有收到原稿：要收下的文字是空的。');
+        const r = await keepText(book, await makeLlm(), action.draft, emit);
+        const scenes = r.added;
+        emit({ type: 'info', text: `已原样收下：${scenes.length === 1 ? `第 ${scenes[0]!.index} 场` : `第 ${scenes[0]!.index}–${scenes.at(-1)!.index} 场（太长，分成了 ${scenes.length} 场）`}，`
+          + `共 ${scenes.reduce((n, x) => n + x.chars, 0)} 字，正文一个字没改。记下了人物、悬念和事实${r.rejected.length ? `，有 ${r.rejected.length} 条没通过核对、没有记` : ''}。` });
+        emit({ type: 'state' });
+        return;
+      }
+      // 原稿不能用的话，先说清楚，不去准备模型
+      const bad = draftProblem(action.mode, action.draft);
+      if (bad) throw new Error(bad);
+      const report = await writeNextScene(book, await makeLlm(), {
+        assist: { mode: action.mode, draft: action.draft }, ...(action.note ? { direction: action.note } : {}),
+        ...(action.sceneChars ? { sceneChars: action.sceneChars } : {}), onEvent: emit,
+      });
+      emit({ type: 'scene', scene: summarize(report) });
+      emit({ type: 'state' });
+      return;
+    }
     case 'next':
     case 'rewrite': {
       let direction = action.direction;
+      const scenes = (await book.state()).scenes;
+      /** 重写润色、扩写出来的一场：还是照作者的原稿来 */
+      let assist: { mode: AssistMode; draft: string } | undefined;
+      let sceneChars: number | undefined;
+      if (action.type === 'rewrite') {
+        const last = scenes.at(-1);
+        if (!last || last.source !== 'generated') throw new Error('最后一场不是写出来的（或者还没有任何一场），没有可以重写的');
+        direction ||= last.direction ?? '';
+        if (last.assist) {
+          const draft = await book.readDraft(last.assist.draft).catch(() => '');
+          if (!draft) throw new Error(`第 ${last.index} 场是照你的原稿${ASSIST_NAME[last.assist.mode]}出来的，但原稿（drafts/${last.assist.draft}）找不到了，没法照它重写。这一场没有动。把原稿再交一次就行`);
+          assist = { mode: last.assist.mode, draft };
+          sceneChars = last.assist.sceneChars;
+        }
+      }
+      // 空书上什么都没交代：先提醒，不调用模型；重写的话也不撤回
+      const blank = assist ? '' : await blankStart(book, scenes.length - (action.type === 'rewrite' ? 1 : 0), direction, action.type === 'rewrite');
+      if (blank) { emit({ type: 'info', text: blank }); return; }
       // 先准备好模型（比如环境变量没设就在这里报错），再撤回
       const llm = await makeLlm();
       let undone: Undone | undefined;
       if (action.type === 'rewrite') {
-        const last = (await book.state()).scenes.at(-1);
-        if (!last || last.source !== 'generated') throw new Error('最后一场不是写出来的（或者还没有任何一场），没有可以重写的');
-        direction ||= last.direction ?? '';
         undone = await book.undo();
-        emit({ type: 'info', text: `已撤回第 ${undone.index} 场，开始重写${direction ? `，方向：${direction}` : ''}` });
+        emit({ type: 'info', text: assist
+          ? `已撤回第 ${undone.index} 场，照你的原稿重新${ASSIST_NAME[assist.mode]}${direction ? `，要求：${direction}` : ''}`
+          : `已撤回第 ${undone.index} 场，开始重写${direction ? `，方向：${direction}` : ''}` });
         emit({ type: 'state' });
       }
       let report: SceneReport;
       try {
-        report = await writeNextScene(book, llm, { ...(direction ? { direction } : {}), onEvent: emit });
+        report = await writeNextScene(book, llm, { ...(direction ? { direction } : {}), ...(assist ? { assist, sceneChars } : {}), onEvent: emit });
       } catch (e) {
         // 重写没写成：把撤回的那一场放回去，书和重写之前一样
         if (undone) {

@@ -61,7 +61,7 @@ export function splitAtSentences(text: string, max: number): string[] {
   const out: string[] = [];
   let cur = '';
   let from = 0;
-  for (const end of text.matchAll(/[。！？!?…]+[”’」』）)]*|$/g)) {
+  for (const end of text.matchAll(/[。！？!?…]+[”’」』）)]*|\r\n|[\r\n]|$/g)) {
     const to = end.index + end[0].length;
     const sentence = text.slice(from, to);
     from = to;
@@ -309,7 +309,7 @@ const COUNT_WORD = /^\s*(?:公里|公斤|小时|分钟|厘米|毫米|公顷|[个
  * 保留完整数值、带单位的数量，以及连续的年月日。数值按 sameNumber 换成同一种写法再比。
  * 原文里的独立数词、序数和量词也能为阿拉伯数字作依据；普通词语中的“一”“三”不算。
  */
-function numericMentions(text: string, loose = false): Mention[] {
+function numericMentions(text: string, loose = false, countQuantities = false): Mention[] {
   const mentions: Mention[] = [];
   const add = (value: string, parts?: string[]) => mentions.push(parts ? { text: value, parts } : { text: value });
   // 2024-02-01、2024/2/1、2024.02.01 换成“2024年2月1日”再比：同一天不管怎么写都算一致，月份和日期互换就不是同一天。
@@ -346,7 +346,11 @@ function numericMentions(text: string, loose = false): Mention[] {
     let value = range && !tael && !shortYear ? range.join('~') : sameNumber(raw);
     if ((unit === '月' || unit === '日') && /^0\d$/.test(value)) value = value.slice(1);
     const standalone = /(?:^|[\s，、：:（(])$/.test(before) && /^(?:$|[\s，、。；：:）)！？!?])/.test(after);
-    const singleCount = loose && (COUNT_WORD.test(after) || standalone || identifier || before.endsWith('第'));
+    // 核对作者的原稿时，“三把钥匙”“第七页”也是明确数量。“一把钥匙”的“一”常是不定指，“四周”也常指周围。
+    const counted = COUNT_WORD.test(after);
+    const around = raw === '四' && after.startsWith('周') && !/^周(?:之?[前后内]|以[前后内]|时间)/.test(after);
+    const authorCount = countQuantities && counted && (raw !== '一' || before.endsWith('第')) && !around;
+    const singleCount = authorCount || (loose && (counted || standalone || identifier || before.endsWith('第')));
     if (unit || raw.length > 1 || /[0-9０-９]/.test(raw) || singleCount) add(value, range ?? undefined);
     // 口语常把“五万元”说成“五万块”或只说“五万”，金额按完整数值核对。
     if (unit && unit !== '元' && unit !== '块') {
@@ -372,14 +376,157 @@ function numericMentions(text: string, loose = false): Mention[] {
  * 约数按两头比：“两三个”和“2-3个”是一个意思，原文“七八十个”，事实写“70到80个”也算找到。
  */
 export function numbersGrounded(claim: string, source: string): boolean {
-  const claimed = numericMentions(claim);
-  if (!claimed.length) return true;
+  return numbersNotIn(claim, source).length === 0;
+}
+
+/** claim 里有、source 里找不到的数字和日期（换成阿拉伯数字的写法，不重复）。怎么算找到，和 numbersGrounded 一样。 */
+export function numbersNotIn(claim: string, source: string, { countQuantities = false } = {}): string[] {
+  const claimed = numericMentions(claim, false, countQuantities);
+  if (!claimed.length) return [];
   const recorded = new Set<string>();
   for (const m of numericMentions(source, true)) {
     recorded.add(m.text);
     for (const part of m.parts ?? []) recorded.add(part);
   }
-  return claimed.every((m) => recorded.has(m.text) || (m.parts?.every((part) => recorded.has(part)) ?? false));
+  const missing = [...new Set(claimed.filter((m) => !(recorded.has(m.text) || (m.parts?.every((part) => recorded.has(part)) ?? false))).map((m) => m.text))];
+  // 带单位的数字会记两次（“10”和“10年”）：只留长的那个
+  return missing.filter((x) => !missing.some((y) => y !== x && y.startsWith(x)));
+}
+
+/** 两段文字的差别里的一段：same 两边都有，del 只有前一段有，ins 只有后一段有 */
+export interface DiffOp { type: 'same' | 'del' | 'ins'; text: string }
+
+/** 按句末标点和换行切句；标点和后面的引号跟着前一句 */
+const sentencesOf = (t: string): string[] => t.match(/[^。！？!?\n]*[。！？!?\n]+[”’」』）)]*|[^。！？!?\n]+$/g) ?? [];
+
+/** 按先后顺序对齐两列东西（最长公共子序列），连着的同一类合成一组。 */
+function alignItems<T>(x: T[], y: T[]): { type: DiffOp['type']; items: T[] }[] {
+  const n = x.length;
+  const m = y.length;
+  const w = m + 1;
+  const t = new Uint16Array((n + 1) * w);
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) t[i * w + j] = x[i] === y[j] ? t[(i + 1) * w + j + 1]! + 1 : Math.max(t[(i + 1) * w + j]!, t[i * w + j + 1]!);
+  }
+  const out: { type: DiffOp['type']; items: T[] }[] = [];
+  const push = (type: DiffOp['type'], item: T) => {
+    const last = out.at(-1);
+    if (last?.type === type) last.items.push(item);
+    else out.push({ type, items: [item] });
+  };
+  let i = 0;
+  let j = 0;
+  while (i < n && j < m) {
+    if (x[i] === y[j]) { push('same', x[i]!); i++; j++; }
+    else if (t[(i + 1) * w + j]! >= t[i * w + j + 1]!) push('del', x[i++]!);
+    else push('ins', y[j++]!);
+  }
+  while (i < n) push('del', x[i++]!);
+  while (j < m) push('ins', y[j++]!);
+  return out;
+}
+
+/** 逐字比的表格最多多少格（两边字数相乘）。一场 1500 字、每句都改过也放得下 */
+const DIFF_CELLS = 4_000_000;
+
+/**
+ * 逐字比两段话。零零碎碎只对上一个字的不算对上（不然满屏都是隔一个字一变的标记），
+ * 开头和结尾的除外；标点和空白只跟着两边的字走，不单独算一处。
+ */
+function diffChars(a: string, b: string): DiffOp[] {
+  if (a.length * b.length > DIFF_CELLS) return [{ type: 'del', text: a }, { type: 'ins', text: b }];
+  const groups = alignItems([...a], [...b]);
+  const out: DiffOp[] = [];
+  let del = '';
+  let ins = '';
+  const flush = () => {
+    if (del) out.push({ type: 'del', text: del });
+    if (ins) out.push({ type: 'ins', text: ins });
+    del = '';
+    ins = '';
+  };
+  for (const [at, g] of groups.entries()) {
+    const text = g.items.join('');
+    if (g.type === 'del') del += text;
+    else if (g.type === 'ins') ins += text;
+    else if (normalize(text).length < 2 && at > 0 && at < groups.length - 1) { del += text; ins += text; }
+    else { flush(); out.push({ type: 'same', text }); }
+  }
+  flush();
+  return out;
+}
+
+/** 两句话有多像：两字片段重合的比例（0 到 1） */
+function alike(a: Set<string>, b: Set<string>): number {
+  if (!a.size || !b.size) return 0;
+  let both = 0;
+  for (const g of a) if (b.has(g)) both++;
+  return (2 * both) / (a.size + b.size);
+}
+
+/**
+ * 很长的一段对不上时用：把两边意思相近的句子按先后顺序两两配上（配上的句子再逐字比），配不上的整句算删掉或者新加。
+ * 整段逐字比要的表格太大（6000 字对 6000 字是 3600 万格）。
+ */
+function diffLongBlock(x: string[], y: string[]): DiffOp[] {
+  const gx = x.map(bigrams);
+  const gy = y.map(bigrams);
+  const n = x.length;
+  const m = y.length;
+  const w = m + 1;
+  const sim = new Float32Array(n * m);
+  for (let i = 0; i < n; i++) for (let j = 0; j < m; j++) sim[i * m + j] = alike(gx[i]!, gy[j]!);
+  const PAIR_MIN = 0.3;
+  const best = new Float32Array((n + 1) * w);
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      const s = sim[i * m + j]!;
+      best[i * w + j] = Math.max(best[(i + 1) * w + j]!, best[i * w + j + 1]!, s >= PAIR_MIN ? Math.fround(best[(i + 1) * w + j + 1]! + s) : 0);
+    }
+  }
+  const out: DiffOp[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < n && j < m) {
+    const s = sim[i * m + j]!;
+    if (s >= PAIR_MIN && best[i * w + j] === Math.fround(best[(i + 1) * w + j + 1]! + s)) out.push(...diffChars(x[i++]!, y[j++]!));
+    else if (best[(i + 1) * w + j]! >= best[i * w + j + 1]!) out.push({ type: 'del', text: x[i++]! });
+    else out.push({ type: 'ins', text: y[j++]! });
+  }
+  while (i < n) out.push({ type: 'del', text: x[i++]! });
+  while (j < m) out.push({ type: 'ins', text: y[j++]! });
+  return out;
+}
+
+/**
+ * 两段文字的差别，给作者对照原稿用：先按句子对齐，一字不差的句子算一样；对不上的那几句再逐字比。
+ * 返回的各段按先后顺序排：把 same 和 ins 连起来就是 after，把 same 和 del 连起来就是 before；同一处改动先列原来的、再列现在的。
+ */
+export function diffText(before: string, after: string): DiffOp[] {
+  const out: DiffOp[] = [];
+  const put = (op: DiffOp) => {
+    if (!op.text) return;
+    const last = out.at(-1);
+    if (last?.type === op.type) last.text += op.text;
+    else out.push({ ...op });
+  };
+  let gone: string[] = [];
+  let came: string[] = [];
+  const flush = () => {
+    const a = gone.join('');
+    const b = came.join('');
+    if (a && b) (a.length * b.length <= DIFF_CELLS ? diffChars(a, b) : diffLongBlock(gone, came)).forEach(put);
+    else { put({ type: 'del', text: a }); put({ type: 'ins', text: b }); }
+    gone = [];
+    came = [];
+  };
+  for (const g of alignItems(sentencesOf(before), sentencesOf(after))) {
+    if (g.type === 'same') { flush(); put({ type: 'same', text: g.items.join('') }); }
+    else if (g.type === 'del') gone.push(...g.items);
+    else came.push(...g.items);
+  }
+  flush();
+  return out;
 }
 
 /** 去掉 ```json 之类的代码块包裹。 */

@@ -74,11 +74,25 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1
 .answer { white-space: pre-wrap; }
 .error { color: var(--bad); white-space: pre-wrap; }
 
-.composer { border-top: 1px solid var(--line); background: var(--surface); padding: 12px 24px 14px; }
+/* 输入区比对话区还高的时候（窄屏上打开“我来写这一场”），自己滚动，下面的输入框和按钮不会被挤出去 */
+.composer { border-top: 1px solid var(--line); background: var(--surface); padding: 12px 24px 14px; min-height: 0; overflow-y: auto; }
 .composer form { max-width: 760px; margin: 0 auto; display: flex; gap: 8px; align-items: flex-end; }
 .composer textarea { flex: 1; resize: none; overflow-y: hidden; min-height: 42px; max-height: 160px; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--bg); line-height: 1.5; }
 .composer textarea:focus { outline: none; border-color: var(--accent); }
 .composer .input-note { max-width: 760px; margin: 6px auto 0; font-size: 12px; color: var(--warn); }
+/* 我来写这一场：作者自己写的正文或框架 */
+.assist { max-width: 760px; margin: 0 auto 10px; }
+.assist .hint { font-size: 12px; color: var(--muted); margin-bottom: 6px; line-height: 1.6; }
+.assist textarea { display: block; width: 100%; min-height: 150px; max-height: 42vh; resize: vertical; overflow-y: auto; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--bg); font-family: var(--prose); font-size: 15px; line-height: 1.8; }
+.assist input { display: block; width: 100%; margin-top: 6px; padding: 7px 12px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--bg); }
+.assist textarea:focus, .assist input:focus { outline: none; border-color: var(--accent); }
+.assist .foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; font-size: 12px; color: var(--muted); }
+.assist .foot .count { flex: 1; min-width: 120px; }
+.assist .foot .count.over { color: var(--warn); }
+.quick button.on { border-color: var(--accent); color: var(--accent); }
+.prose.diff del { color: var(--bad); background: var(--bad-soft); }
+.prose.diff ins { color: var(--good); background: var(--good-soft); text-decoration: none; }
+.compare { margin-top: 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 13px; color: var(--secondary); }
 .quick { max-width: 760px; margin: 8px auto 0; display: flex; flex-wrap: wrap; gap: 6px; }
 .quick button { font-size: 12px; padding: 3px 10px; border-radius: 14px; color: var(--secondary); }
 
@@ -172,6 +186,8 @@ dialog .summary { color: var(--secondary); font-size: 13px; background: var(--su
   .msg, .composer { padding-left: 16px; padding-right: 16px; }
   header { padding: 10px 16px; }
   header .meta { display: none; }
+  .assist textarea { height: 110px; min-height: 96px; max-height: 24vh; }
+  .assist .hint { line-height: 1.45; }
 }
 </style>
 </head>
@@ -185,6 +201,17 @@ dialog .summary { color: var(--secondary); font-size: 13px; background: var(--su
   <section class="chat">
     <div id="log" aria-live="polite"></div>
     <div class="composer">
+      <div id="assist" class="assist" hidden>
+        <div class="hint">把你自己写的这一场贴在这里，或者只写框架（要点，加上已经写好的句子和对话）。润色：只改文字，不改内容。扩写：照框架写开，不加新的情节。原样收下：一个字不改，只记下人物、悬念和事实。</div>
+        <textarea id="draft" rows="7" aria-label="你写的这一场，或者这一场的框架" placeholder="你写的这一场，或者这一场的框架"></textarea>
+        <input id="assistNote" type="text" aria-label="对这一次润色或扩写的要求" placeholder="对这一次润色或扩写的要求，可以不写。比如“对话再短一点”">
+        <div class="foot">
+          <span id="draftCount" class="count">0 字</span>
+          <button type="button" data-assist="polish" data-busy>润色</button>
+          <button type="button" data-assist="expand" data-busy>扩写</button>
+          <button type="button" data-assist="keep" data-busy>原样收下</button>
+        </div>
+      </div>
       <form id="form">
         <textarea id="input" rows="1" placeholder="这一场的方向，比如“让林晚去灯塔”；以问号结尾是提问"></textarea>
         <button class="primary" id="send" type="submit">发送</button>
@@ -192,6 +219,8 @@ dialog .summary { color: var(--secondary); font-size: 13px; background: var(--su
       <div id="inputNote" class="input-note" hidden></div>
       <div class="quick">
         <button type="button" data-cmd="/next">写下一场</button>
+        <button type="button" id="assistToggle" aria-expanded="false" aria-controls="assist" disabled>我来写这一场</button>
+        <select id="recoverDraft" aria-label="恢复未提交的草稿" hidden></select>
         <button type="button" data-cmd="/rewrite">重写最后一场</button>
         <button type="button" data-cmd="/undo">撤回最后一场</button>
         <button type="button" data-cmd="/help">帮助</button>
@@ -218,6 +247,60 @@ dialog .summary { color: var(--secondary); font-size: 13px; background: var(--su
   </div>
   <div id="readerNote" role="status" aria-live="polite"></div>
 </dialog>
+<script id="draft-storage">
+// 本标签页的副本供刷新恢复。按书分开的本地副本供关掉标签后手动找回。
+class DraftStore {
+  constructor(bookId) {
+    this.key = 'nh-draft-v2:' + bookId;
+    this.current = this.read('sessionStorage', this.key);
+  }
+  read(storage, key) {
+    try {
+      const record = JSON.parse(window[storage].getItem(key));
+      if (record && typeof record.draft === 'string' && typeof record.note === 'string' &&
+          typeof record.slot === 'string' && typeof record.revision === 'string') return record;
+    } catch {}
+    return null;
+  }
+  backupKey(record) { return this.key + ':' + record.slot; }
+  save(draft, note) {
+    if (!draft && !note) { this.clear(this.current); return; }
+    const previous = this.current;
+    // 复制标签页可能连 sessionStorage 也复制了。对方已改过这份稿时另存一份。
+    const reuse = previous && this.read('localStorage', this.backupKey(previous))?.revision === previous.revision;
+    this.current = { slot: reuse ? previous.slot : crypto.randomUUID(), revision: crypto.randomUUID(), draft, note };
+    const raw = JSON.stringify(this.current);
+    try { sessionStorage.setItem(this.key, raw); } catch {}
+    try { localStorage.setItem(this.backupKey(this.current), raw); } catch {}
+  }
+  clear(submitted) {
+    if (!submitted) return;
+    const key = this.backupKey(submitted);
+    if (this.read('localStorage', key)?.revision === submitted.revision) {
+      try { localStorage.removeItem(key); } catch {}
+    }
+    if (this.current?.revision !== submitted.revision) return;
+    this.current = null;
+    try { sessionStorage.removeItem(this.key); } catch {}
+  }
+  backups() {
+    const copies = [];
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (!key?.startsWith(this.key + ':')) continue;
+        const record = this.read('localStorage', key);
+        if (record) copies.push(record);
+      }
+    } catch {}
+    return copies;
+  }
+  recover(copy) {
+    this.current = copy;
+    try { sessionStorage.setItem(this.key, JSON.stringify(copy)); } catch {}
+  }
+}
+</script>
 <script>
 'use strict';
 const $ = (id) => document.getElementById(id);
@@ -262,7 +345,8 @@ function renderTabs() {
 }
 
 function sceneTags(s) {
-  const tags = [el('span', { class: 'tag' }, s.source === 'imported' ? '导入' : '写作')];
+  // 照作者的原稿润色、扩写出来的场次单独标出来
+  const tags = [el('span', { class: 'tag' }, s.source === 'imported' ? '导入' : s.assist ? (s.assist.mode === 'expand' ? '扩写' : '润色') : '写作')];
   if (s.metrics) {
     if (s.metrics.attempts > 1) tags.push(el('span', { class: 'tag' }, `写了 ${s.metrics.attempts} 版`));
     if (s.metrics.issues) tags.push(el('span', { class: 'tag warn' }, `可能矛盾 ${s.metrics.issues} 处`));
@@ -321,7 +405,7 @@ function renderPane() {
     if (!st.scenes.length) return sceneList.replaceChildren(el('div', { class: 'empty' }, '还没有任何一场。输入方向就能写第一场。'));
     sceneList.replaceChildren(...[...st.scenes].reverse().map((s) => el('div', { class: 'item clickable', tabindex: '0', onclick: () => openScene(s.index), onkeydown: (e) => { if (e.key === 'Enter') openScene(s.index); } },
       el('div', { class: 'row' }, el('span', { class: 'name' }, `第 ${s.index} 场`), el('span', { class: 'sub' }, `${num(s.chars)} 字`), ...sceneTags(s)),
-      s.direction ? el('div', { class: 'sub clamp', title: s.direction }, `方向：${s.direction}`) : null,
+      s.direction ? el('div', { class: 'sub clamp', title: s.direction }, `${s.assist ? '要求' : '方向'}：${s.direction}`) : null,
       el('div', { class: 'text clamp' }, s.summary))));
   } else if (tab === 'characters') {
     if (!st.characters.length) return pane.replaceChildren(el('div', { class: 'empty' }, '还没有人物。'));
@@ -813,7 +897,18 @@ function showReader(s) {
     view.paragraphs.push(paragraph);
   }
   $('readerText').replaceChildren(...view.paragraphs.map((p) => p.row));
-  $('readerActions').replaceChildren(...(view.last.index === s.index ? [sceneActions(s.meta, true)] : []));
+  // 照作者原稿润色、扩写出来的一场：可以对照原稿看（在对话里开一张卡片，不占阅读器）
+  const compare = typeof s.draft === 'string' ? el('button', {
+    type: 'button', class: 'small',
+    onclick: () => {
+      if (!closeReader()) return;
+      const what = s.meta.assist?.mode === 'expand' ? '框架' : '原稿';
+      const card = addCard(`第 ${s.index} 场：对照我写的${what}`);
+      card.append(el('div', { class: 'info' }, `红色是${what}里有、现在没有的；绿色是现在多出来的。${what}存在 drafts/${s.meta.assist?.draft ?? ''}。`),
+        el('div', { class: 'draft' }, el('div', { class: 'prose diff' }, ...diffNodes(s.diff ?? []))));
+    },
+  }, `对照我写的${s.meta.assist?.mode === 'expand' ? '框架' : '原稿'}`) : null;
+  $('readerActions').replaceChildren(...[compare, view.last.index === s.index ? sceneActions(s.meta, true) : null].filter(Boolean));
   $('readerRemove').hidden = view.last.index === s.index;
   $('readerTruncate').textContent = view.last.index === s.index ? '删除最后一场' : '从本场删到书末';
   readerNote('');
@@ -1006,6 +1101,7 @@ async function refresh() {
       if (changed) resetBookSearch('书中场次已更新，请重新搜索。');
     }
     book = next;
+    activateDraftBook();
   } catch (e) {
     if (request !== bookRequest) return false;
     $('dot').classList.add('busy');
@@ -1032,6 +1128,8 @@ function setBusy(on, label, fromServer = false) {
   $('statusText').textContent = on ? `正在处理：${label}` : '空闲';
   $('send').disabled = on;
   for (const b of document.querySelectorAll('.quick button, button[data-busy]')) b.disabled = on;
+  $('assistToggle').disabled = !book?.bookId;
+  $('assistToggle').title = book && !book.bookId ? '请重启正在运行的 nh serve，再刷新网页' : '';
   updateSceneActions();
 }
 
@@ -1075,35 +1173,75 @@ async function* jsonLines(response) {
   } finally { reader.releaseLock(); }
 }
 
-/** 把一条输入交给服务端，按行读回进度并画出来。 */
-async function act(input, expectedScene) {
+const ASSIST_LABEL = { polish: '润色我写的这一场', expand: '扩写我写的框架', keep: '原样收下我写的这一场' };
+const countChars = (t) => t.replace(/\s/g, '').length;
+
+/**
+ * 把一条输入交给服务端，按行读回进度并画出来。
+ * assist：辅助创作时作者写的那一场（{ mode, draft }），和命令一起发过去。
+ */
+async function act(input, expectedScene, assist) {
   if (busy) return;
-  addUser(input);
+  const note = assist ? input.replace(/^\S+\s*/, '') : '';
+  addUser(assist ? `${ASSIST_LABEL[assist.mode]}（${num(countChars(assist.draft))} 字）${note ? `\n要求：${note}` : ''}` : input);
   let r;
+  if (assist) setBusy(true, ASSIST_LABEL[assist.mode]);
   try {
-    r = await post('/api/act', { input, expectedScene });
+    r = await post('/api/act', { input, expectedScene, ...(assist ? { draft: assist.draft, bookId: assist.bookId } : {}) });
   } catch (e) {
+    if (assist) setBusy(false);
     addCard('没有执行').append(el('div', { class: 'error' }, '连不上服务，确认 nh serve 还在运行。'));
     return;
   }
   if (!r.ok) {
+    if (assist) setBusy(false);
     const j = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
     addCard('没有执行').append(el('div', { class: 'error' }, j.error));
     return;
   }
-  const view = new Turn();
+  const view = new Turn(assist);
   try {
     for await (const event of jsonLines(r)) await view.handle(event);
   } catch (e) {
     view.fail(`连接断开：${e.message}。正在写的一场会在服务端写完并保存，刷新页面就能看到。`);
   }
   view.finish();
+  if (assist && view.done && !view.failed) {
+    assist.store.clear(assist.snapshot);
+    if (draftStore === assist.store && !draftStore.current) displayDraft();
+  } else if (assist && draftStore === assist.store) showAssist(true);
   await refresh();
+}
+
+/** 服务端算好的差别（见 text.ts 的 diffText）画成节点：原稿里有、现在没有的放在 del 里，现在多出来的放在 ins 里。 */
+const diffNodes = (ops) => ops.map((op) => (op.type === 'same' ? op.text : el(op.type, {}, op.text)));
+
+/**
+ * 对照原稿的开关：按一下把 prose 里的正文换成带增删标记的，再按一下换回来。
+ * diff 是一个 Promise：这一场存下时的差别；这一场后来又被重写、撤回了就是 null。
+ */
+function compareButton(prose, diff, what = '原稿') {
+  const final = prose.textContent;
+  let on = false;
+  const b = el('button', { type: 'button', class: 'small' }, `对照${what}`);
+  b.onclick = async () => {
+    const ops = await diff;
+    if (!Array.isArray(ops)) { b.textContent = '这一场后来改过了，到“各场”里打开再对照'; b.disabled = true; return; }
+    on = !on;
+    prose.classList.toggle('diff', on);
+    prose.replaceChildren(...(on ? diffNodes(ops) : [final]));
+    b.textContent = on ? '只看现在的' : `对照${what}`;
+  };
+  return b;
 }
 
 /** 一次动作对应的一张卡片：步骤、各版正文、结果。 */
 class Turn {
-  constructor() {
+  constructor(assist) {
+    /** 辅助创作：作者写的那一场 */
+    this.assist = assist ?? null;
+    this.done = false;
+    this.failed = false;
     this.card = addCard('…');
     this.steps = el('ul', { class: 'steps' });
     this.card.append(this.steps);
@@ -1120,9 +1258,17 @@ class Turn {
         this.card.firstChild.textContent = e.label;
         setBusy(true, e.label);
         if (e.action.type === 'ask') { this.answer = el('div', { class: 'answer' }); this.card.append(this.answer); }
+        if (this.assist) {
+          // 作者自己的稿子收在卡片里，默认折起来
+          const box = el('div', { class: 'draft discarded' },
+            el('div', { class: 'draft-head' }, `我写的${this.assist.mode === 'expand' ? '框架' : '原稿'} · ${num(countChars(this.assist.draft))} 字`,
+              el('button', { class: 'ghost', type: 'button', onclick: () => box.classList.toggle('open') }, '展开 / 收起')),
+            el('div', { class: 'prose' }, this.assist.draft));
+          this.card.append(box);
+        }
         break;
       case 'step':
-        if (!/^(写作|重写)/.test(e.text)) this.step(e.text);
+        if (!/^(写作|重写|润色$|扩写$|重新润色|重新扩写)/.test(e.text)) this.step(e.text);
         break;
       case 'draft': {
         const head = el('div', { class: 'draft-head' }, `第 ${e.attempt} 版`);
@@ -1141,7 +1287,8 @@ class Turn {
       case 'attempt': {
         const d = this.drafts.get(e.attempt);
         const ok = e.problems.length === 0;
-        d?.head.append(el('span', { class: `tag ${ok ? '' : 'bad'}` }, `${num(e.chars)} 字 · 内部重复 ${pct(e.rep.selfRepeat)} · 和前文重合 ${pct(e.rep.overlapPrev)}`));
+        d?.head.append(el('span', { class: `tag ${ok ? '' : 'bad'}` }, `${num(e.chars)} 字 · 内部重复 ${pct(e.rep.selfRepeat)} · 和前文重合 ${pct(e.rep.overlapPrev)}`
+          + (e.kept === undefined ? '' : e.mode === 'expand' ? ` · 框架里的字用上了 ${pct(e.kept)}` : ` · ${pct(e.kept)} 的字是原稿的`)));
         if (!ok) d?.head.append(el('span', { class: 'tag bad' }, e.problems.join('；')));
         if (e.problems.some((p) => p.startsWith('照抄前文'))) d?.box.append(el('ul', { class: 'issues' }, [el('li', {}, `照抄的一段：“${e.rep.longestCopy}”`)]));
         break;
@@ -1166,6 +1313,9 @@ class Turn {
         break;
       case 'state':
         await refresh();
+        break;
+      case 'done':
+        this.done = true;
         break;
       case 'error':
         this.fail(e.message);
@@ -1193,9 +1343,18 @@ class Turn {
     this.card.append(el('div', { class: 'result' }, ...tags.map((t) => (typeof t === 'string' ? el('span', {}, t) : t)), actions));
     // 称呼检查查出的（type 是“称呼”）也在这里，标出来，免得当成和前文矛盾
     if (remaining) this.card.append(el('ul', { class: 'issues' }, s.issues.map((i) => el('li', {}, `${i.type === '称呼' ? '称呼：' : ''}“${i.evidence}”——${i.claim}`))));
-    this.card.append(el('div', { class: 'sub info' }, `目标：${s.goal}`));
+    if (!s.assist) return void this.card.append(el('div', { class: 'sub info' }, `目标：${s.goal}`));
+    // 照作者的原稿润色、扩写出来的：说清原稿在哪、改了多少，给一个对照的开关
+    const what = s.assist.mode === 'expand' ? '框架' : '原稿';
+    const saved = this.drafts.get(s.chosenAttempt);
+    // 现在就取：以后这一场被重写了，这张卡片上对照的还是当时存下的那一版
+    const diff = readScene(s.index).then((x) => (sceneTarget(x.meta).revision === s.revision ? x.diff : null)).catch(() => null);
+    this.card.append(el('div', { class: 'compare' },
+      el('span', {}, `你写的${what}（${num(s.assist.draftChars)} 字）存在 drafts/${s.assist.draft}，没有动。`
+        + (s.assist.mode === 'expand' ? `框架里的字用上了 ${pct(s.assist.kept)}。` : `保存的这一版里 ${pct(s.assist.kept)} 的字是原稿的。`)),
+      saved ? compareButton(saved.prose, diff, what) : null));
   }
-  fail(message) { this.card.append(el('div', { class: 'error' }, `出错：${message}`)); }
+  fail(message) { this.failed = true; this.card.append(el('div', { class: 'error' }, `出错：${message}`)); }
   finish() { setBusy(false); scrollDown(); }
 }
 
@@ -1239,7 +1398,92 @@ $('form').addEventListener('submit', (e) => {
   lengthNote();
   act(text);
 });
-for (const b of document.querySelectorAll('.quick button')) b.addEventListener('click', () => act(b.dataset.cmd));
+for (const b of document.querySelectorAll('.quick button[data-cmd]')) b.addEventListener('click', () => act(b.dataset.cmd));
+
+// ---------- 我来写这一场 ----------
+const draftBox = $('draft');
+const assistNote = $('assistNote');
+const recovery = $('recoverDraft');
+let draftBookId;
+let draftStore;
+function activateDraftBook() {
+  if (draftBookId === book.bookId) return;
+  draftBookId = book.bookId;
+  draftStore = draftBookId ? new DraftStore(draftBookId) : null;
+  displayDraft();
+}
+function displayDraft() {
+  draftBox.value = draftStore?.current?.draft ?? '';
+  assistNote.value = draftStore?.current?.note ?? '';
+  countDraft();
+  showAssist(Boolean(draftStore?.current));
+  updateRecovery();
+}
+const legacyKey = () => 'nh-draft:' + book.title;
+function legacyDraft() {
+  try { return localStorage.getItem(legacyKey()); } catch { return null; }
+}
+function updateRecovery() {
+  recovery.hidden = true;
+  if (!draftStore || draftStore.current) return;
+  recovery.replaceChildren(el('option', { value: '' }, '恢复未提交的草稿…'));
+  for (const copy of draftStore.backups()) {
+    recovery.append(el('option', { value: copy.slot }, (copy.draft.trim() || copy.note || '空白草稿').slice(0, 40)));
+  }
+  if (legacyDraft()) recovery.append(el('option', { value: 'legacy' }, `将旧版《${book.title}》的草稿恢复到本书`));
+  recovery.hidden = recovery.options.length < 2;
+}
+recovery.addEventListener('change', () => {
+  if (!draftStore || draftStore.current) return;
+  if (recovery.value === 'legacy') {
+    const draft = legacyDraft();
+    if (draft) {
+      draftStore.save(draft, '');
+      // 旧缓存只有书名。由作者选定归属，且新副本写入成功以后才移除。
+      const saved = draftStore.read('localStorage', draftStore.backupKey(draftStore.current));
+      if (saved?.revision === draftStore.current.revision && legacyDraft() === draft) {
+        try { localStorage.removeItem(legacyKey()); } catch {}
+      }
+    }
+  } else {
+    const copy = draftStore.read('localStorage', draftStore.key + ':' + recovery.value);
+    if (copy) draftStore.recover(copy);
+  }
+  displayDraft();
+});
+window.addEventListener('storage', (event) => {
+  if (draftStore && (!event.key || event.key === legacyKey() || event.key.startsWith(draftStore.key + ':'))) updateRecovery();
+});
+function rememberDraft() {
+  draftStore?.save(draftBox.value, assistNote.value);
+  updateRecovery();
+}
+function countDraft() {
+  const n = countChars(draftBox.value);
+  const limit = book?.limits?.draft ?? 6000;
+  const over = n > limit;
+  $('draftCount').textContent = over ? `${num(n)} 字，超过 ${num(limit)} 字：润色和扩写一次改不了这么长，分成几场来（原样收下不受这个限制）` : `${num(n)} 字`;
+  $('draftCount').classList.toggle('over', over);
+}
+function showAssist(on) {
+  $('assist').hidden = !on;
+  $('assistToggle').classList.toggle('on', on);
+  $('assistToggle').setAttribute('aria-expanded', String(on));
+  if (on) draftBox.focus();
+}
+$('assistToggle').addEventListener('click', () => showAssist($('assist').hidden));
+draftBox.addEventListener('input', () => { countDraft(); rememberDraft(); });
+assistNote.addEventListener('input', rememberDraft);
+for (const b of document.querySelectorAll('button[data-assist]')) b.addEventListener('click', () => {
+  const draft = draftBox.value;
+  if (busy || !draftStore) return;
+  if (!draft.trim()) return void draftBox.focus();
+  const mode = b.dataset.assist;
+  // 原样收下不改字，用不上要求
+  const note = mode === 'keep' ? '' : assistNote.value.trim().replace(/\s+/g, ' ');
+  if (draftStore.current?.draft !== draft || draftStore.current?.note !== assistNote.value) rememberDraft();
+  act(`/${mode}${note ? ` ${note}` : ''}`, undefined, { mode, draft, bookId: draftBookId, store: draftStore, snapshot: draftStore.current });
+});
 
 (async () => {
   renderTabs();
@@ -1258,9 +1502,9 @@ for (const b of document.querySelectorAll('.quick button')) b.addEventListener('
       el('span', {}, '还没写作者意图。建议先写几句：这本书的题材、基调、主线和结局方向，规划会更贴近你的想法。'),
       el('button', { type: 'button', onclick: () => openDocs('intent') }, '写作者意图')));
     // 新书还没写过一场时，直接把右边切到意图与重点；窄屏上面板在对话下面，只切标签，不把页面滚过去
-    if (!book.state.scenes.some((s) => s.source === 'generated')) return openDocs('intent', matchMedia('(min-width: 901px)').matches);
+    if (!draftStore?.current && !book.state.scenes.some((s) => s.source === 'generated')) return openDocs('intent', matchMedia('(min-width: 901px)').matches);
   }
-  input.focus();
+  if (!draftStore?.current) input.focus();
 })();
 </script>
 </body>
