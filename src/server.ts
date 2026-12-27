@@ -38,6 +38,7 @@ const BUSY_LABEL_MAX = 60;
 const ParagraphSchema = z.object({
   start: z.number().int().nonnegative(), end: z.number().int().positive(),
   original: z.string().min(1), replacement: z.string(),
+  focusMs: z.number().int().nonnegative().optional(),
 });
 
 /** 场次前移、重写后，编号和文字都可能相同，必须同时确认页面看到的来源场版本。 */

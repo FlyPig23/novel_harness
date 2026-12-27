@@ -329,6 +329,24 @@ describe('旧页面不能写进同一地址上后来打开的另一本书（#1�
     expect([asked, posted]).toEqual([1, 1]);
   });
 
+  it('编辑计时不含后台、离开编辑框和重建等待，默认不随稿件发送', () => {
+    const input = el('textarea');
+    const enabled = { checked: false };
+    const doc = { hidden: false, hasFocus: () => true, activeElement: input };
+    let ms = 0;
+    const clock = load(['editTiming'], { document: doc }).editTiming(input, enabled, () => ms);
+    input.fire('focus');
+    ms = 300; doc.hidden = true; clock.sync();
+    ms = 1300; doc.hidden = false; clock.sync();
+    ms = 1450; doc.activeElement = null; input.fire('blur');
+    ms = 2040; expect(clock.result()).toEqual({});
+    enabled.checked = true;
+    expect(clock.result()).toEqual({ focusMs: 450 });
+    doc.activeElement = input; input.fire('focus');
+    ms = 2050; input.readOnly = true; clock.sync();
+    ms = 8811; expect(clock.result()).toEqual({ focusMs: 460 });
+  });
+
   it('换了书以后保存改段、删场被拒：原因自己带句号，提示里不连着两个句号', async () => {
     const said: unknown[][] = [];
     const why = '这个地址现在打开的是《乙书》，这一页还是《甲书》的内容。刷新页面后看到的是《乙书》。';

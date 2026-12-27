@@ -12,6 +12,7 @@ export interface ParagraphChange {
   end: number;
   original: string;
   replacement: string;
+  focusMs?: number;
 }
 
 type ManuscriptChange =
@@ -175,7 +176,8 @@ async function changeManuscript(book: Book, makeLlm: () => Promise<Llm>, target:
         && r.opened === h.opened && sameHookReextracted(r, h))).map((h) => h.id);
       state = await replayScene(locked, llm, state, original, index, text, relations, i < pos, i !== pos, pins, planned, scenes);
       if (change.kind === 'edit' && i === pos) {
-        recordParagraphEdit(state.scenes.at(-1)!, change.paragraph.original, change.paragraph.replacement);
+        const { original: prior, replacement, focusMs } = change.paragraph;
+        recordParagraphEdit(state.scenes.at(-1)!, prior, replacement, focusMs);
       }
     }
     await locked.replaceManuscript({ scenes, history, state });

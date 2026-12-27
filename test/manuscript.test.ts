@@ -94,6 +94,22 @@ it('改稿时只取消被修改场次的采纳，生成计时和手改记录随�
   expect(s.scenes[1]!.manualEdits).toEqual({ count: 3, touched: 3 });
 });
 
+it('只累计在网页主动选择保存的编辑用时，后面撤回一场不丢计时', async () => {
+  before = await book.updateState((s) => {
+    s.scenes[1]!.source = 'generated';
+    return s;
+  });
+  await editParagraph(book, async () => fake(makeExtract(newLine.trim()), makeExtract(after)),
+    target(before.scenes[1]!), { ...p, focusMs: 3456 });
+  await book.undo();
+  const edited = await book.state();
+  expect(edited.scenes[1]!.manualEdits?.timing).toEqual({ count: 1, ms: 3456 });
+  recordParagraphEdit(edited.scenes[1]!, '甲', '乙');
+  recordParagraphEdit(edited.scenes[1]!, '乙', '丙', 444);
+  recordParagraphEdit(edited.scenes[1]!, '丙', '丙', 555);
+  expect(acceptanceStats(edited.scenes)).toMatchObject({ revisions: 3, timedEdits: 2, editMs: 3900 });
+});
+
 it('超长场次的末段也参与提取，切分不拆开代理对', async () => {
   const beginning = '雨'.repeat(5999) + '🗝她走进灯塔。\r\n';
   const text = beginning + oldLine + '\r\n';

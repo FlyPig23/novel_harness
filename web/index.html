@@ -206,6 +206,7 @@ dialog .summary { color: var(--secondary); font-size: 13px; background: var(--su
 .paragraph-editor label { display: block; font-weight: 600; }
 .paragraph-editor textarea { width: 100%; resize: vertical; border-radius: 6px; border: 1px solid var(--line-strong); background: var(--surface); padding: 8px; }
 .editor-bar { margin-top: 6px; }
+.editor-bar .edit-timing { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 400; color: var(--secondary); }
 .reader-delete { flex: none; border-top: 1px solid var(--line); padding: 8px 20px; }
 .reader-delete button { color: var(--bad); }
 #readerNote:not(:empty) { padding: 8px 20px; border-top: 1px solid var(--line); }
@@ -697,7 +698,8 @@ function drawPane() {
       el('summary', {}, '作者采纳 ' + stats.accepted + ' 场 · 五场后仍保留 ' + stats.retained + ' 场'),
       el('div', { class: 'sub' }, '当前书稿有 ' + stats.generated + ' 场由模型生成。' +
         (stats.measured ? '其中 ' + stats.measured + ' 场有计时，生成共用 ' + (stats.measuredMs / 60000).toFixed(1) + ' 分钟。' : '') +
-        (stats.revisions ? '手改 ' + stats.revisions + ' 次，改动范围累计约 ' + stats.touched + ' 字。' : '')))] : [];
+        (stats.revisions ? '手改 ' + stats.revisions + ' 次，改动范围累计约 ' + stats.touched + ' 字。' : '') +
+        (stats.timedEdits ? '其中 ' + stats.timedEdits + ' 次保存了用时，编辑框内共 ' + Math.round(stats.editMs / 1000) + ' 秒。' : '')))] : [];
     sceneList.replaceChildren(...adoption, ...[...st.scenes].reverse().map((s) => el('div', { class: 'item clickable', tabindex: '0', onclick: () => openScene(s.index), onkeydown: (e) => { if (e.key === 'Enter') openScene(s.index); } },
       el('div', { class: 'row' }, el('span', { class: 'name' }, `第 ${s.index} 场`), el('span', { class: 'sub' }, `${num(s.chars)} 字`), ...sceneTags(s)),
       s.direction ? el('div', { class: 'sub clamp', title: s.direction }, `${s.assist ? '要求' : '方向'}：${s.direction}`) : null,
@@ -1203,6 +1205,25 @@ function updateSceneActions() {
 
 // 阅读器里的段落、末场和版本都取自打开时的正文；确认后仍由服务端复核。
 let readerView = null;
+// 只算前台输入框获得焦点的时间。保存前离开输入框、切换窗口和等待重建都暂停。
+function editTiming(input, enabled, now = () => performance.now()) {
+  let elapsed = 0;
+  let start;
+  const sync = () => {
+    const active = !document.hidden && document.hasFocus() && document.activeElement === input && !input.readOnly;
+    if (active && start === undefined) start = now();
+    else if (!active && start !== undefined) { elapsed += now() - start; start = undefined; }
+  };
+  input.addEventListener('focus', sync);
+  input.addEventListener('blur', sync);
+  return {
+    sync,
+    result: () => enabled.checked ? { focusMs: Math.round(elapsed + (start === undefined ? 0 : now() - start)) } : {},
+  };
+}
+for (const event of ['focus', 'blur', 'visibilitychange']) {
+  (event === 'visibilitychange' ? document : window).addEventListener(event, () => readerView?.edit?.timing?.sync());
+}
 let readerRequest = 0;
 
 function readerNote(text, error = false) {
@@ -1445,6 +1466,8 @@ function updateReaderControls() {
   const edit = view.edit;
   if (!edit) return;
   edit.input.readOnly = view.pending;
+  if (edit.enabled) edit.enabled.disabled = view.pending;
+  edit.timing?.sync();
   edit.cancel.disabled = view.pending;
   const invalid = view.paragraphs.length === 1 && !edit.input.value.trim();
   edit.save.disabled = blocked || !paragraphDirty() || invalid;
@@ -1467,9 +1490,13 @@ function editParagraph(p) {
   } }, '取消');
   const hint = el('div', { class: 'editor-hint', id: 'paragraphHint' });
   input.setAttribute('aria-describedby', 'paragraphHint');
+  const enabled = view.acceptButton ? el('input', { type: 'checkbox', id: 'saveEditTime' }) : null;
+  const timing = enabled ? editTiming(input, enabled) : null;
   const form = el('form', { class: 'paragraph-editor', onsubmit: (e) => { e.preventDefault(); saveParagraph(); } },
     el('label', { for: 'paragraphDraft' }, `编辑第 ${p.number} 段`), input, hint, el('div', { class: 'editor-bar' }, save, cancel));
-  view.edit = { paragraph: p, form, input, hint, save, cancel };
+  if (enabled) form.querySelector('.editor-bar').append(el('label', { class: 'edit-timing',
+    title: '仅把本次在编辑框内的用时计入本书，离开输入框暂停' }, enabled, '保存本次编辑用时'));
+  view.edit = { paragraph: p, form, input, hint, save, cancel, enabled, timing };
   p.row.append(form);
   readerNote('');
   updateReaderControls();
@@ -1502,7 +1529,8 @@ async function saveParagraph() {
   let saved = false;
   try {
     const replacement = input.value;
-    await postScene(view, 'paragraph', { revision: view.revision, start: p.start, end: p.end, original: p.original, replacement });
+    await postScene(view, 'paragraph', { revision: view.revision, start: p.start, end: p.end, original: p.original,
+      replacement, ...view.edit.timing?.result() });
     saved = true;
     const updated = await readScene(view.index);
     showReader(updated);

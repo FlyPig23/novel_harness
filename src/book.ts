@@ -112,7 +112,11 @@ export const SceneMetaSchema = z.object({
   acceptedAt: z.string().optional(),
   /** 初稿的生成耗时和作者手改记录，重建记忆时不和旧稿的质量分数一起清除。 */
   generationMs: z.number().int().nonnegative().optional(),
-  manualEdits: z.object({ count: z.number().int().positive(), touched: z.number().int().nonnegative() }).optional(),
+  manualEdits: z.object({
+    count: z.number().int().positive(), touched: z.number().int().nonnegative(),
+    /** 仅统计作者勾选保存的编辑用时。不保存每次打开编辑器的时间、按键或中间稿。 */
+    timing: z.object({ count: z.number().int().positive(), ms: z.number().int().nonnegative() }).optional(),
+  }).optional(),
   /**
    * 辅助创作：这一场是照作者自己写的稿子润色（polish）或者照作者的框架扩写（expand）出来的。
    * draft 是原稿在 drafts/ 里的文件名；重写这一场时还是照这份原稿来。
