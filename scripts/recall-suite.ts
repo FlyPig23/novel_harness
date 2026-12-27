@@ -1,8 +1,9 @@
 /** 捕获实际发出的问答、规划、写作提示。只允许可选的编号选择器接触模型。 */
 import { strict as assert } from 'node:assert';
+import { existsSync } from 'node:fs';
 import { cp, mkdtemp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { Book, DEFAULT_CONFIG } from '../src/book.js';
@@ -51,6 +52,10 @@ async function fixture(key: string, dir: string, probes: Probe[]) {
 }
 
 export async function recallSuite(options: { selector?: string; url?: string; out?: string }) {
+  if (options.out) {
+    if (existsSync(options.out)) throw new Error('已有记录，请换一个输出文件 ' + options.out);
+    await mkdir(dirname(options.out), { recursive: true });
+  }
   const original = NEEDLES.flatMap((n, i) => (['lexical', 'paraphrase'] as const).map((group) => ({
     id: group + String(i + 1).padStart(2, '0'), scene: n.scene, group, query: n[group], passage: n.passage, fact: n.fact,
   })));

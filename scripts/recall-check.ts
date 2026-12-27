@@ -34,7 +34,7 @@ function fake(responses: string[]): Llm {
 const { values } = parseArgs({ options: {
   full: { type: 'boolean' }, selector: { type: 'string' }, url: { type: 'string' }, out: { type: 'string' },
 } });
-if (values.full || values.selector) {
+if (values.full || values.selector || values.out) {
   const { recallSuite } = await import('./recall-suite.js');
   await recallSuite(values);
 } else {
