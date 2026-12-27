@@ -20,6 +20,13 @@ npm run recall-check -- --full --selector SELECTOR_MODEL --url http://127.0.0.1:
 
 每道题只调用一次相同的补选请求。小模型从候选编号里选至多三条。耗时统计只包括补选请求，实际写作还要考虑两个模型切换的时间。
 
+还可以单独检查 26 道换说法的题。把 200 场试验书的 600 条干扰事实换成仓库旧稿里各不相同的事实，保持原文不变。用同一个种子比较两种检索，分别看候选池、事实卡和原文命中。干扰事实刻意与正文脱钩，这组只用来检查检索。
+
+```bash
+npm run recall-check -- --mixed 1 --out scratch/recall/mixed-1.json
+npm run recall-check -- --mixed 1 --selector SELECTOR_MODEL --out scratch/recall/mixed-1-selector.json
+```
+
 ## 用本机模型读稿和续写
 
 把 `YOUR_MODEL` 换成写作模型名。默认地址为 `http://127.0.0.1:11434/v1`，可以用 `--url` 指定别的地址。只想看一组时，把 `all` 换成下面的组名。
