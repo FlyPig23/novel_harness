@@ -134,6 +134,10 @@ export const StateSchema = z.object({
   version: z.literal(1),
   scenes: z.array(SceneMetaSchema),
   characters: z.array(CharacterSchema),
+  /** 只保留有出处的旧人物状态。按当时的名字保存，后文改名不改写过去。 */
+  priorDescriptions: z.array(ProofSchema.extend({
+    name: z.string(), field: z.enum(['traits', 'status']), value: z.string(), until: ProofSchema,
+  })).optional(),
   entityLinks: z.array(AliasClaimSchema.extend({ id: z.string(), origin: OriginSchema })).optional(),
   hooks: z.array(HookSchema),
   facts: z.array(FactSchema),

@@ -28,7 +28,7 @@ bin/nh serve ./my-book
 
 Open the URL printed in the terminal in a browser tab. The interface and prompts are in Chinese. Try `让林晚在父亲的外套口袋里找到一张照片。` (“Have Lin Wan find a photograph in her father’s coat pocket”).
 
-Search 剧情 (plot history) for a name or thread ID. Expand 追溯前因 to trace an event back to its cause, then click a quote to read the passage. In 悬念 (plot threads), choose which thread to follow or which answer to hold back, then save 当前重点 (current focus). In the reader, expand 本场计划与剧情变化 to compare the plan with the draft. Click 采纳这场 to keep track of scenes you like.
+Revising scene 30? Open 剧情 (plot history), set the cutoff to 30 and search a character’s name to see what they knew then. Expand 追溯前因 to trace a cause and click a quote to read the passage. In 悬念 (plot threads), choose a thread to follow or an answer to hold back, then save 当前重点 (current focus). In the reader, expand 本场计划与剧情变化 to compare the plan with the draft. Click 采纳这场 to mark a scene you like.
 
 To import a manuscript, add `--from draft.txt` to `init`. The default is UTF-8. For GBK, add `--encoding gb18030`. Resume an interrupted import with `bin/nh import ./my-book draft.txt`.
 

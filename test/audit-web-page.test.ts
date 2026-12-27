@@ -2070,6 +2070,38 @@ describe('和别的组配合的三处小改动（#63、#65、#64、#62 的页面
 });
 
 describe('剧情记录的出处和当前重点', () => {
+  it('按截止场次重算答案、人物现状、视角和因果，不带入后来才发生的推翻和改名', () => {
+    const ctx = load(['plotRows'], {});
+    const a = { scene: 1, revision: 'a', start: 0, end: 7 };
+    const b = { scene: 2, revision: 'b', start: 8, end: 16 };
+    const c = { scene: 3, revision: 'c', start: 0, end: 9 };
+    const correction = { origin: c, evidence: '老周就是周志明，证言系伪造' };
+    const info = {
+      factLabels: ['周志明 · 不知情 · 第 3 场起失效'],
+      withdrawn: { 'C2-0': correction },
+      state: {
+        scenes: [{ index: 1 }, { index: 2, changes: [{ cause: '证人指认老周', effect: '警方扣留老周', causeAt: a, effectAt: b }] }, { index: 3 }],
+        facts: [{ scene: 1, text: '老周还不知道口令', evidence: '老周没有听清', holder: '周志明', kind: 'unaware', origin: a,
+          until: { ...c, evidence: '周志明记住了口令' } }],
+        characters: [{ name: '周志明', status: '已经回家', statusProof: correction }],
+        priorDescriptions: [{ name: '老周', field: 'status', value: '被扣留', evidence: '警方扣留老周', origin: b, until: correction }],
+        hooks: [{ id: 'H3', status: 'open', opened: 1, text: '谁拿了钥匙', origin: a, events: [
+          { kind: 'answer', part: 1, origin: b, evidence: '老周取了钥匙' }, { kind: 'retract', part: 1, ...correction },
+        ] }],
+        relations: [{ a: '周志明', b: '小林', relation: '邻居', since: 1, until: 3, evidence: '老周是小林的邻居', origin: a }],
+      },
+    };
+    const first = ctx.plotRows(info, 1);
+    expect(first.find((r: Loose) => r.id === 'H3').label).toBe('提出 · 仍待答');
+    const old = ctx.plotRows(info, 2);
+    expect(JSON.stringify(old)).not.toMatch(/伪造|已推翻|周志明|第 3 场|失效|记住了|已经回家/);
+    expect(old.some((r: Loose) => r.past)).toBe(false);
+    expect(old.map((r: Loose) => r.label)).toEqual(expect.arrayContaining(['当时状态', '提出 · 已解', '回答', '不知情', '人物关系']));
+    const now = ctx.plotRows(info);
+    expect(now.filter((r: Loose) => r.past)).toHaveLength(5);
+    expect(now.map((r: Loose) => r.label)).toEqual(expect.arrayContaining(['旧状态', '当前状态', '提出 · 仍待答', '回答已推翻']));
+  });
+
   it('未推进的悬念也能按编号找到，旧答案附带推翻出处，场次检索包括因果的两端', () => {
     const ctx = load(['plotRows', 'matchesPlot'], {});
     const a = { scene: 1, revision: 'a', start: 0, end: 8 };

@@ -126,6 +126,10 @@ aside { display: flex; flex-direction: column; min-height: 0; background: var(--
 .plot-item .tag { white-space: normal; overflow-wrap: anywhere; }
 .plot-controls [aria-pressed="true"] { color: var(--accent); border-color: currentColor; }
 .plot-controls .mem-line { margin: 8px 0 0; }
+.plot-controls .time-slice { align-items: center; justify-content: space-between; margin: 7px 0; font-size: 13px; }
+.time-slice label { display: inline-flex; gap: 5px; align-items: center; }
+.time-slice input[type=number] { width: 5.8em; padding: 4px 5px; }
+.time-slice input[type=checkbox] { width: auto; margin: 0; accent-color: var(--accent); }
 .plot-item .trail { margin-bottom: 0; }
 #readerStory details { margin-bottom: 16px; color: var(--secondary); font-size: 14px; }
 #readerStory summary { cursor: pointer; }
@@ -208,6 +212,8 @@ dialog .summary { color: var(--secondary); font-size: 13px; background: var(--su
 
 @media (max-width: 900px) {
   main { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) 40vh; }
+  main:has(.plot-controls) { grid-template-rows: minmax(0, 1fr) 60%; }
+  .plot-controls { position: static; }
   .chat { border-right: none; border-bottom: 1px solid var(--line); }
   .msg, .composer { padding-left: 16px; padding-right: 16px; }
   header { padding: 10px 16px; }
@@ -215,6 +221,7 @@ dialog .summary { color: var(--secondary); font-size: 13px; background: var(--su
   .assist textarea { height: 110px; min-height: 96px; max-height: 24vh; }
   .assist .hint { line-height: 1.45; }
 }
+@media (max-height: 550px) { .plot-controls { position: static; } }
 </style>
 </head>
 <body>
@@ -510,19 +517,22 @@ function focusHook(h, hold) {
 }
 
 // 同一场相邻的两个事件未必有因果关系。只有同一修订、同一处原文才能把两段因果串起来。
-function plotRows(info) {
+function plotRows(info, through = Infinity) {
   const rows = [];
   const effects = new Map();
   const key = (o) => JSON.stringify([o.scene, o.revision, o.start, o.end]);
   const st = info.state;
+  const historical = through < (st.scenes.at(-1)?.index ?? Infinity);
   for (const s of st.scenes) {
+    if (s.index > through) continue;
     for (const [i, c] of (s.changes ?? []).entries()) {
       const id = 'C' + s.index + '-' + i;
       const links = [
         { origin: c.causeAt, evidence: c.cause, label: '起因' },
         { origin: c.effectAt, evidence: c.effect, label: '结果' },
       ];
-      const correction = info.withdrawn?.[id];
+      const note = info.withdrawn?.[id];
+      const correction = note?.origin.scene <= through ? note : undefined;
       if (correction) links.push({ ...correction, label: '推翻' });
       const row = { kind: '因果', scene: s.index, id, links, label: correction ? '原依据已推翻' : '因果',
         past: !!correction, previous: effects.get(key(c.causeAt)) };
@@ -533,12 +543,14 @@ function plotRows(info) {
     }
   }
   for (const h of st.hooks) {
-    rows.push({ kind: '悬念', scene: h.opened, id: h.id, title: h.text,
-      label: h.status === 'open' ? '提出 · 仍待答' : h.events?.length ? '提出 · 后来已解' : '提出 · 旧记录未留答案',
-      links: [{ origin: h.origin, evidence: h.evidence, label: '原文' }] });
+    if (h.opened > through) continue;
+    const opening = { kind: '悬念', scene: h.opened, id: h.id, title: h.text, label: '提出 · 仍待答',
+      links: [{ origin: h.origin, evidence: h.evidence, label: '原文' }] };
+    rows.push(opening);
     const answers = new Map();
     for (const e of h.events ?? []) {
-      const row = { kind: '悬念', scene: e.origin.scene, id: h.id, title: h.text, past: e.kind === 'retract',
+      if (e.origin.scene > through) continue;
+      const row = { kind: '悬念', scene: e.origin.scene, id: h.id, title: h.text,
         label: e.tentative ? '待核线索' : { answer: '回答', retract: '推翻', progress: '推进' }[e.kind],
         links: [{ ...e, label: h.questions?.length > 1 ? '第 ' + e.part + ' 问' : '原文' }] };
       if (e.kind === 'answer') answers.set(e.part, row);
@@ -551,23 +563,47 @@ function plotRows(info) {
       }
       rows.push(row);
     }
+    if (answers.size >= (h.questions?.length || 1)) opening.label = '提出 · 已解';
+    else if (!h.events?.length && h.status === 'resolved' && (!historical || h.resolved <= through)) opening.label = '提出 · 旧记录未留答案';
   }
   for (const link of st.entityLinks ?? []) {
+    if (link.origin.scene > through) continue;
     rows.push({ kind: '事实', scene: link.origin.scene, label: link.type === 'place' ? '地点别名' : '物件别名',
       title: link.name + ' · ' + link.alias, links: [{ ...link, label: '原文' }] });
   }
+  for (const r of st.relations ?? []) {
+    if (r.since > through || !r.evidence) continue;
+    const past = r.until <= through;
+    // 人物可能后来才用全名。回看时以当时的原文为准。
+    const names = !historical || (r.evidence.includes(r.a) && r.evidence.includes(r.b));
+    rows.push({ kind: '事实', scene: r.since, label: past ? '关系已变 · 第 ' + r.until + ' 场' : '人物关系', past,
+      title: names ? r.a + '是' + r.b + '的' + r.relation : r.relation,
+      links: [{ origin: r.origin, evidence: r.evidence, label: '原文' }] });
+  }
+  const description = (name, field, value, proof, until) => {
+    if (!proof || !value || proof.origin.scene > through) return;
+    const past = until?.origin.scene <= through;
+    const label = field === 'traits' ? '人物特征' : historical ? '当时状态' : '当前状态';
+    const links = [{ origin: proof.origin, evidence: proof.evidence, label: '原文' }];
+    if (past) links.push({ ...until, label: '变更' });
+    rows.push({ kind: '事实', scene: proof.origin.scene, label: past ? '旧' + (field === 'traits' ? '特征' : '状态') : label,
+      title: historical && !proof.evidence.includes(name) ? value : name + ' · ' + value, past, links });
+  };
+  for (const old of st.priorDescriptions ?? []) description(old.name, old.field, old.value, old, old.until);
   for (const c of st.characters ?? []) {
-    for (const [proof, value, label] of [[c.traitsProof, c.traits, '人物特征'], [c.statusProof, c.status, '当前状态']]) {
-      if (proof && value) rows.push({ kind: '事实', scene: proof.origin.scene, label, title: c.name + ' · ' + value,
-        links: [{ ...proof, label: '原文' }] });
-    }
+    description(c.name, 'traits', c.traits, c.traitsProof);
+    description(c.name, 'status', c.status, c.statusProof);
   }
   for (const [i, f] of st.facts.entries()) {
+    if (f.scene > through) continue;
     const links = [{ origin: f.origin, evidence: f.evidence, label: '原文' }];
-    if (f.until) links.push({ origin: f.until, evidence: f.until.evidence, label: '变更' });
-    const label = info.factLabels?.[i] ?? '旧记录';
+    const past = f.until?.scene <= through;
+    if (past) links.push({ origin: f.until, evidence: f.until.evidence, label: f.until.reason === 'retracted' ? '推翻' : '变更' });
+    let label = info.factLabels?.[i] ?? '旧记录';
+    if (!past) label = label.replace(/ · 第 \d+ 场起失效$/, '');
+    if (historical && f.holder && !f.evidence?.includes(f.holder)) label = label.replace(f.holder + ' · ', '');
     rows.push({ kind: (f.kind ? f.kind !== 'world' : !label.startsWith('旧记录')) ? '视角' : '事实', scene: f.scene,
-      title: f.text, label, past: !!f.until, links });
+      title: f.text, label, past, links });
   }
   return rows.sort((a, b) => b.scene - a.scene);
 }
@@ -584,10 +620,20 @@ function matchesPlot(row, terms) {
 
 let plotTerm = '';
 let plotKind = '全部';
+let plotThrough = '';
+let plotActiveOnly = false;
 function plotPane() {
-  const rows = plotRows(book);
+  const last = book.state.scenes.at(-1)?.index ?? 0;
+  if (Number(plotThrough) > last) plotThrough = '';
+  let rows = plotRows(book, Number(plotThrough) || Infinity);
   const search = el('input', { id: 'plotSearch', type: 'search', placeholder: '搜人名、物件、场次或悬念编号', 'aria-label': '搜索剧情记录' });
   search.value = plotTerm;
+  const through = el('input', { id: 'plotThrough', type: 'number', min: 1, max: last || 1, step: 1, placeholder: String(last),
+    value: plotThrough, disabled: !last, 'aria-label': '剧情截止场次' });
+  const active = el('input', { id: 'plotActive', type: 'checkbox', checked: plotActiveOnly });
+  const timeSlice = el('div', { class: 'mem-line time-slice' }, el('label', {}, '截至第', through, '场'),
+    el('button', { class: 'ghost small', onclick: () => { through.value = ''; through.oninput(); } }, '最新'),
+    el('label', {}, active, '隐藏已失效'));
   const kinds = el('div', { class: 'mem-line' });
   const list = el('div', { id: 'plotList' });
   const note = el('div', { class: 'sub', role: 'status' });
@@ -604,13 +650,19 @@ function plotPane() {
     return el('div', { class: 'item plot-item' },
       el('div', { class: 'row' }, el('button', { class: 'ghost small', onclick: () => openScene(row.scene) }, '第 ' + row.scene + ' 场'),
         row.id?.startsWith('H') ? el('span', { class: 'name' }, row.id) : null,
-        el('span', { class: row.past ? 'tag warn' : 'tag' }, row.label)),
+        el('span', { class: row.past || row.label === '推翻' ? 'tag warn' : 'tag' }, row.label)),
       row.title ? el('div', { class: 'text' }, row.title) : null, ...evidence(row), more);
   };
   let limit = 40;
   function draw() {
+    if (!through.validity.valid) {
+      note.textContent = '请填写 1 到 ' + last + ' 之间的场次。';
+      list.replaceChildren();
+      return;
+    }
     const terms = plotTerm.toLowerCase().replace(/第\s*(\d+)\s*场/g, '第$1场').trim().split(/\s+/).filter(Boolean);
-    const found = rows.filter((r) => (plotKind === '全部' || r.kind === plotKind) && (!terms.length || matchesPlot(r, terms)));
+    const found = rows.filter((r) => (!plotActiveOnly || !r.past)
+      && (plotKind === '全部' || r.kind === plotKind) && (!terms.length || matchesPlot(r, terms)));
     note.textContent = found.length ? '共 ' + found.length + ' 条，按场次倒序。点引文查看原稿。' : rows.length ? '没有匹配的剧情记录。' : '写完或导入后，已核实的记录会出现在这里。';
     list.replaceChildren(...found.slice(0, limit).map(item));
     if (found.length > limit) list.append(el('button', { class: 'small', onclick: () => { limit += 40; draw(); } }, '继续往前看'));
@@ -620,8 +672,15 @@ function plotPane() {
     kinds.append(el('button', { class: 'small', onclick: () => { plotKind = k; limit = 40; draw(); } }, k));
   }
   search.oninput = () => { plotTerm = search.value; limit = 40; draw(); };
+  through.oninput = () => {
+    plotThrough = through.value;
+    rows = plotRows(book, Number(plotThrough) || Infinity);
+    limit = 40;
+    draw();
+  };
+  active.onchange = () => { plotActiveOnly = active.checked; limit = 40; draw(); };
   draw();
-  return [el('div', { class: 'plot-controls' }, search, kinds, note), list];
+  return [el('div', { class: 'plot-controls' }, search, kinds, timeSlice, note), list];
 }
 
 function renderPane() { keepFocus($('pane'), drawPane); }

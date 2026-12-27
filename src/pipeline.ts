@@ -18,7 +18,7 @@ import {
 import { JudgeSchema, countIssues, type Check, type Issue } from './metrics.js';
 import { authoredLines, findCharacter, mergeCharacters, mergeRelations, type MergeNote } from './relations.js';
 import { matchRemovedHooks, removedAgain } from './removed.js';
-import { ClaimSchema, FactClaimSchema, checkFact, ground, relationProof, supportedDescription, supersede, type Source } from './world.js';
+import { ClaimSchema, FactClaimSchema, archiveDescription, checkFact, ground, relationProof, supportedDescription, supersede, type Source } from './world.js';
 import { ChangeClaimSchema, UpdateSchema, focusTargets, recordChanges, recordUpdates, repeatedHook, retractionReason, threadFocus } from './threads.js';
 import { directionViolations, mistakenEndingCheck, paragraphToRepair, performedTurns, questionLimit, stopAtEnding, TopicSchema, topicChecks } from './intent.js';
 import { changedBinding } from './bindings.js';
@@ -193,6 +193,24 @@ export function applyExtract(
       if (proof && person[field] === clip(proof.value.trim(), 60)) {
         person[field === 'status' ? 'statusProof' : 'traitsProof'] = { origin: proof.origin, evidence: proof.evidence };
       }
+    }
+  }
+  // 一场内可能重复提到同一个人物。只在最终状态确定后，归档上场仍有效的那一版。
+  const changedPeople = new Map<string, State['characters'][number]>();
+  for (const c of next.characters) {
+    if (c.statusProof?.origin.scene !== index && c.traitsProof?.origin.scene !== index) continue;
+    changedPeople.set(c.name, c);
+    for (const alias of c.aliases ?? []) if (!changedPeople.has(alias)) changedPeople.set(alias, c);
+  }
+  for (const old of state.characters) {
+    const person = changedPeople.get(old.name);
+    if (!person) continue;
+    for (const field of ['status', 'traits'] as const) {
+      const key = field === 'status' ? 'statusProof' : 'traitsProof';
+      const proof = person[key];
+      if (!proof || proof.origin.scene !== index || !old[key]) continue;
+      if (old.name === person.name && old[field] === person[field]) person[key] = old[key];
+      else archiveDescription(next, old, field, proof);
     }
   }
   // 人物改用全名后，沿用已有认知。删除记录也要随同更新，避免别名绕开作者的选择。

@@ -617,6 +617,26 @@ describe('人物和原文变化后的证据', () => {
 });
 
 describe('人物卡与正文共用同一份依据', () => {
+  it('同一状态不重复归档。改变后保留两端原句，撤回后恢复，当前提示里不带旧伤', async () => {
+    const book = await seed();
+    const change = (status: string) => save(book, '林晚' + status + '。',
+      extract({ characters: [{ name: '林晚', status, traits: '', aliases: [] }] }), []);
+    await change('右手受伤');
+    const same = await change('右手受伤');
+    expect(same.next.priorDescriptions).toBeUndefined();
+    const healthy = await change('伤口已经愈合');
+    expect(healthy.next.priorDescriptions).toMatchObject([{
+      name: '林晚', field: 'status', value: '右手受伤', origin: { scene: 2 }, evidence: '林晚右手受伤',
+      until: { evidence: '林晚伤口已经愈合', origin: { scene: 4 } },
+    }]);
+    const memory = await Memory.load(book, healthy.next);
+    expect(memory.characters.items[0]!.line).not.toContain('右手受伤');
+    expect(memory.characters.items[0]!.line).toContain('伤口已经愈合');
+    await book.undo();
+    expect((await book.state()).characters).toEqual(same.next.characters);
+    expect((await book.state()).priorDescriptions).toBeUndefined();
+  });
+
   it('同段连续代词指向同一人时保留短期伤情，跨段失去指代时不继承', () => {
     const characters = [{ name: '林晚', traits: '驻站记者', status: '她受了伤', aliases: [] }];
     const start = '林晚推开木门。她是驻站记者。';
@@ -648,6 +668,9 @@ describe('人物卡与正文共用同一份依据', () => {
     }), [approve('伪造', change)]);
     expect(corrected.next.characters[0]!.status).toBe('');
     expect(corrected.next.characters[0]!.statusProof).toBeUndefined();
+    expect(corrected.next.priorDescriptions).toMatchObject([{
+      value: evidence, origin: { scene: 2 }, until: { origin: { scene: 3 }, evidence: change },
+    }]);
     expect(corrected.next.facts[0]!.until?.scene).toBe(3);
     await book.undo();
     expect((await book.state()).characters[0]!.statusProof).toEqual(c.statusProof);

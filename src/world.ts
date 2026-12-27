@@ -1,6 +1,6 @@
 /** 正文才是证据。模型交来的是候选，每一次重放都要重新定位、核对。 */
 import { z } from 'zod';
-import type { Fact, Origin, State } from './book.js';
+import type { Character, Fact, Origin, State } from './book.js';
 import { cleanRelation, findCharacter, formsOf, type RelationClaim } from './relations.js';
 import { clip, normalize, numbersGrounded } from './text.js';
 import { changedBinding, quantityConflict } from './bindings.js';
@@ -305,7 +305,7 @@ export function supersede(prev: Fact, fact: Fact, state: State): boolean {
     || state.facts.some((f) => f !== prev && f.scene === prev.scene && currentWorld(f) && proof.test(f.text)))) return false;
   if (!moved && !previousProof && !commonPhrase(topic(prev.text), topic(fact.text))) return false;
   if (prev.until) return true;
-  if (prev.origin) invalidateDescriptions(state, prev.origin);
+  if (prev.origin) invalidateDescriptions(state, prev.origin, { origin: fact.origin, evidence: fact.evidence });
   prev.until = { ...fact.origin, evidence: fact.evidence, reason: denied ? 'retracted' : 'replaced' };
   return true;
 }
@@ -340,12 +340,20 @@ export function replacedFacts(state: State) {
   return history;
 }
 
-export function invalidateDescriptions(state: State, invalid: Origin) {
+type Proof = { origin: Origin; evidence: string };
+export function archiveDescription(state: State, c: Character, field: 'status' | 'traits', until: Proof) {
+  const proof = field === 'status' ? c.statusProof : c.traitsProof;
+  if (!proof || !c[field] || proof.origin.scene >= until.origin.scene) return;
+  (state.priorDescriptions ??= []).push({ name: c.name, field, value: c[field], ...proof, until });
+}
+
+export function invalidateDescriptions(state: State, invalid: Origin, correction: Proof) {
   for (const c of state.characters) {
     for (const field of ['status', 'traits'] as const) {
       const key = field === 'status' ? 'statusProof' : 'traitsProof';
       const at = c[key]?.origin;
       if (at && at.scene === invalid.scene && at.revision === invalid.revision && at.end > invalid.start && at.start < invalid.end) {
+        archiveDescription(state, c, field, correction);
         c[field] = '';
         delete c[key];
       }

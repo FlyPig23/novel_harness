@@ -156,7 +156,7 @@ export function recordUpdates(
     if (h.events?.some((e) => e.part === u.part && e.kind === u.kind && e.text === text && e.origin.scene === source.index)) continue;
     // 同一结论也可能记在事实卡里。只有原结论与答案共用原文区间和关键词，才一起撤销。
     if (u.kind === 'retract' && previous) {
-      invalidateDescriptions(state, previous.origin);
+      invalidateDescriptions(state, previous.origin, proof);
       for (const fact of [...state.facts, ...(state.removed?.facts ?? [])]) {
         const from = previous.origin;
         if (fact.until || !fact.origin || (fact.kind && fact.kind !== 'world') || !fact.evidence
