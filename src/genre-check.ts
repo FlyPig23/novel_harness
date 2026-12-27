@@ -7,7 +7,8 @@
  * 还是把某件旧怪事写进当前重点、让后面的场次给它一个现实的解释。
  *
  * 结果存在书的文件夹里（genre-check.json）。每一场按“题材约定 + 正文 + 提示词”算一个指纹，
- * 再查时指纹没变的场次直接沿用上次的结果；每查完一场就保存一次，中途停下不会白查。
+ * 再查时指纹没变的场次直接沿用上次的结果；每查完一场就保存一次，中途停下不会白查，
+ * 上次查好、这一次还没轮到的结果也都还在（这时文件里带着 partial，表示没查完）。
  */
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -64,6 +65,8 @@ export interface GenreCheck {
   threadErrors: number;
   /** 展示旧报告时，已略去与当前书稿不符的检查结果 */
   outdated?: boolean;
+  /** 检查中途停下时留在文件里：这一次还没查完，没轮到的场次、悬念和事实是上一次的结果。查完就没有这一项 */
+  partial?: boolean;
 }
 
 const SceneSchema = z.object({
@@ -73,9 +76,40 @@ const ThreadSchema = z.object({ items: z.array(z.object({ id: z.string(), reason
 
 export const genreCheckPath = (book: Book) => join(book.dir, 'genre-check.json');
 
+/**
+ * genre-check.json 的结构，和上面的 GenreCheck 一一对应。不加默认值：读回来的要和存下去的一样。
+ * zod 会丢掉这里没写的键，给 GenreCheck 加字段时这里要同步加。
+ */
+const CacheSchema = z.object({
+  version: z.literal(1),
+  genre: z.string(),
+  checkedAt: z.string(),
+  scenes: z.array(z.object({
+    index: z.number().int(),
+    hash: z.string(),
+    findings: z.array(z.object({ kind: z.enum(['违反', '存疑']), evidence: z.string(), reason: z.string() })),
+    dropped: z.number().int(),
+    truncated: z.boolean().optional(),
+    error: z.string().optional(),
+  })),
+  threads: z.array(z.object({
+    kind: z.enum(['hook', 'fact']), id: z.string(), scene: z.number().int(), text: z.string(), reason: z.string(),
+    hookSource: z.string().optional(),
+  })),
+  threadsChecked: z.number().int(),
+  threadErrors: z.number().int(),
+  outdated: z.boolean().optional(),
+  partial: z.boolean().optional(),
+});
+
+/**
+ * 这个文件只是一份随时可以重算的结果：读不出来、不是 JSON、结构不对（被手工改坏了）都当成没查过，
+ * 不能因为它让整本书在网页和 status 里打不开。坏文件留在原处，下一次检查会重写。
+ */
 async function loadGenreCache(book: Book): Promise<GenreCheck | null> {
   try {
-    return JSON.parse(await readFile(genreCheckPath(book), 'utf8')) as GenreCheck;
+    const parsed = CacheSchema.safeParse(JSON.parse(await readFile(genreCheckPath(book), 'utf8')));
+    return parsed.success ? parsed.data : null;
   } catch {
     return null;
   }
@@ -192,21 +226,31 @@ async function checkGenreLocked(book: Book, llm: Llm, opts: GenreCheckOptions): 
   const prev = await loadGenreCache(book);
   const prevByIndex = new Map((prev?.scenes ?? []).map((s) => [s.index, s]));
   const texts = new Map<number, string>();
+  const hashes = new Map<number, string>();
+  // 每一场的正文只读一次：先留下的和后面沿用的，按同一份正文定
   const hashOf = async (index: number) => {
-    const text = (await book.sceneText(index)).trim();
-    texts.set(index, text);
-    return fingerprint(genre, text, sceneTpl);
+    if (!hashes.has(index)) {
+      const text = (await book.sceneText(index)).trim();
+      texts.set(index, text);
+      hashes.set(index, fingerprint(genre, text, sceneTpl));
+    }
+    return hashes.get(index)!;
   };
 
-  // 范围以外的场次：正文和约定都没变的，留着上次的结果
+  // 上次的结果先留着，查到哪一场换哪一场：每查完一场就保存一次，中途停下时还没轮到的不会从文件里消失。
+  // 场次：正文和约定都没变、上次也查成了的都留着，不分范围内外（范围以外的本来就只沿用、不重查）。
+  // 悬念和事实没有指纹，约定没变才留；等这一次全部查完再整批换掉。partial 到最后一次保存才去掉。
+  const kept = prev?.genre === genre ? prev : undefined;
   const result: GenreCheck = {
-    version: 1, genre, checkedAt: new Date().toISOString(), scenes: [], threads: [], threadsChecked: 0, threadErrors: 0,
+    version: 1, genre, checkedAt: new Date().toISOString(), scenes: [],
+    threads: kept?.threads ?? [], threadsChecked: kept?.threadsChecked ?? 0, threadErrors: kept?.threadErrors ?? 0,
+    partial: true,
   };
   for (const s of state.scenes) {
-    if (s.index >= from && s.index <= to) continue;
     const old = prevByIndex.get(s.index);
     if (old && !old.error && old.hash === await hashOf(s.index)) result.scenes.push(old);
   }
+  result.scenes.sort((a, b) => a.index - b.index);
 
   emit({ type: 'step', text: `按题材约定检查第 ${from}–${to} 场（${inRange.length} 场）：${genre}` });
   let reused = 0;
@@ -215,13 +259,13 @@ async function checkGenreLocked(book: Book, llm: Llm, opts: GenreCheckOptions): 
     const old = prevByIndex.get(s.index);
     let r: SceneGenreCheck;
     if (old && !old.error && old.hash === hash) {
-      r = old;
+      r = old;                                     // 上面已经留在 result 里了
       reused++;
     } else {
       r = await checkScene(llm, sceneTpl, genre, s.index, texts.get(s.index)!, hash);
+      result.scenes.push(r);
+      result.scenes.sort((a, b) => a.index - b.index);
     }
-    result.scenes.push(r);
-    result.scenes.sort((a, b) => a.index - b.index);
     await save(book, result);
     emit({ type: 'step', text: `第 ${s.index} 场（${n + 1}/${inRange.length}）：${describeScene(r)}${r === old ? '（没变，沿用上次的结果）' : ''}` });
   }
@@ -229,6 +273,11 @@ async function checkGenreLocked(book: Book, llm: Llm, opts: GenreCheckOptions): 
   emit({ type: 'step', text: '检查未解决的悬念和已经确立的事实' });
   const items = threadRecords(state).filter((r) => r.status === 'open').map((r) => r.item);
   const threadTpl = await loadPrompt(book, 'genre-threads');
+  // 各批的结果先收在这里，全部查完再换掉 result 里上次的
+  const threads: ThreadGenreCheck[] = [];
+  let threadsChecked = 0;
+  let threadErrors = 0;
+  const earlier = [...(kept?.threads ?? [])];
   for (const batch of batches(items, LIMITS.threads)) {
     const known = new Map(batch.map((it) => [it.id, it]));
     try {
@@ -242,20 +291,39 @@ async function checkGenreLocked(book: Book, llm: Llm, opts: GenreCheckOptions): 
         const it = known.get(x.id.trim());
         if (!it) continue;                         // 编号对不上的不算
         known.delete(it.id);                       // 同一条只记一次
-        result.threads.push({ ...it, reason: clip(x.reason, 60) });
+        threads.push({ ...it, reason: clip(x.reason, 60) });
       }
     } catch (e) {
       if (!(e instanceof LlmError)) throw e;
-      result.threadErrors++;
+      threadErrors++;
+      // 这一批没查成：这一批条目上次查出的结果留着，条目本身用现在的（事实的编号会挪）。
+      // 一条旧结果只留给一条；编号没变的优先，同场同文的两条事实只能靠编号分
+      const pending = new Set(batch);
+      for (const sameId of [true, false]) {
+        for (const it of pending) {
+          const at = earlier.findIndex((t) => sameThread(t, it) && (!sameId || t.id === it.id));
+          if (at < 0) continue;
+          pending.delete(it);
+          threads.push({ ...it, reason: earlier.splice(at, 1)[0]!.reason });
+        }
+      }
       emit({ type: 'step', text: `有一批悬念和事实没查成（${e.message}）` });
     }
-    result.threadsChecked += batch.length;
+    threadsChecked += batch.length;
   }
+  result.threads = threads;
+  result.threadsChecked = threadsChecked;
+  result.threadErrors = threadErrors;
+  delete result.partial;
   result.checkedAt = new Date().toISOString();
   await save(book, result);
   emit({ type: 'step', text: summarize(result, reused) });
   return result;
 }
+
+/** 是不是同一条悬念或事实。不比编号：事实的编号是它在事实表里的位置，会挪。旧报告里的悬念没有来源指纹，认不出来，不算同一条 */
+const sameThread = (a: ThreadItem, b: ThreadItem): boolean =>
+  a.kind === b.kind && a.scene === b.scene && a.text === b.text && a.hookSource === b.hookSource;
 
 async function checkScene(llm: Llm, tpl: string, genre: string, index: number, text: string, hash: string): Promise<SceneGenreCheck> {
   const scene = clip(text, LIMITS.scene);
@@ -303,7 +371,10 @@ export function describeScene(r: SceneGenreCheck): string {
   const v = violations(r);
   const d = r.findings.length - v;
   const parts = [v ? `超出约定 ${v} 处` : '', d ? `存疑 ${d} 处` : ''].filter(Boolean);
-  return (parts.join('，') || '没有超出约定') + (r.truncated ? '（正文太长，只查了前面的部分）' : '');
+  // 没计入的也要说：小模型常常转述而不是照抄原句，不说的话，被模型指出问题的一场和干净的一场看起来一模一样
+  return (parts.join('，') || '没有超出约定')
+    + (r.dropped > 0 ? `（模型另提了 ${r.dropped} 条，引用在正文里找不到或者重复，没有计入）` : '')
+    + (r.truncated ? '（正文太长，只查了前面的部分）' : '');
 }
 
 /** 一句话的总结，命令行、对话和状态共用。 */
@@ -318,6 +389,7 @@ export function summarize(r: GenreCheck, reused = 0): string {
     `未解决的悬念 ${hooks} 条、事实 ${facts} 条超出约定（共查了 ${r.threadsChecked} 条${r.threadErrors ? `，${r.threadErrors} 批没查成` : ''}）`,
     reused ? `${reused} 场没变，沿用了上次的结果` : '',
     r.outdated ? '书稿改过，已略去失效的结果，请重新检查' : '',
+    r.partial ? '上次检查没有查完，再查一次会接着查' : '',
   ].filter(Boolean).join('；') + '。';
 }
 
@@ -332,7 +404,7 @@ export function genreCheckText(r: GenreCheck, currentGenre: string): string {
   const out = [summarize(r)];
   if (genreChanged(r, currentGenre)) out.push('注意：查完以后题材约定改过，这份结果可能过时了，再查一次就好。');
   for (const s of r.scenes) {
-    if (!s.findings.length && !s.error) continue;
+    if (!s.findings.length && !s.error && !(s.dropped > 0)) continue;
     out.push(`\n第 ${s.index} 场：${describeScene(s)}`);
     for (const f of s.findings) out.push(`  ${f.kind === '违反' ? '✗' : '?'} “${f.evidence}”——${f.reason}`);
   }

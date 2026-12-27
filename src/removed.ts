@@ -134,6 +134,9 @@ export function moveRemoved(removed: Removed | undefined, move: (scene: number) 
  * cut：从第几场起要撤回或重新整理。这之前记下的条目按上面处理。
  * 从这一场起的条目本来就不在快照里；它们的删除记录撤回时不留（那一场没有了），
  * 改稿重新提取时留着（keepLater）：重新提取出同一条时，靠它认出来（见 removedAgain）。
+ * keepLater 时，这之前的删除记录也原样留着，“第 cut 场以后解决”的悬念不改回未解决：
+ * 调用的地方要保证解决它的那一场还在：那一场删掉了、挪了号的，先用 moveRemoved 改好再传进来；
+ * 那一场要整场重写的，先用 reopenRemoved。
  */
 export function rebase(snapshot: State, removed: Removed | undefined, cut: number, keepLater = false): State {
   const resolvedLater = (h: Hook) => h.resolved !== undefined && h.resolved >= cut;
@@ -147,9 +150,14 @@ export function rebase(snapshot: State, removed: Removed | undefined, cut: numbe
   const now = removed ?? { facts: [], hooks: [] };
   // 快照里第 cut 场之前的全部条目：没删的，加上当时删着的。
   // 快照的删除记录里也可能有第 cut 场以后的（上一次改稿留下来比对用的），那些不属于这份快照
-  // 现在删着的、第 cut 场之前记下的；现在的记录里写着“第 cut 场以后解决”的悬念改回未解决（那一场要撤回或重来了）
+  // 现在删着的、第 cut 场之前记下的。撤回时，记录里写着“第 cut 场以后解决”的悬念改回未解决（那一场没有了）。
+  // 改稿时（keepLater）不改：解决它的那一场还在，只是要重新提取；删着的悬念不在悬念表里，模型看不到，
+  // 改回未解决就再也标不回去，放回去会多出一条其实早就交代过的待解悬念。
+  // 那一场真的删掉了、挪了号的，改稿在调用之前已经按场次改好（见 manuscript.ts 的 moveScene）
   const beforeCut = (s: number) => s < cut ? s : null;
-  const gone = moveRemoved(now, beforeCut);
+  const gone = keepLater
+    ? { facts: now.facts.filter((f) => f.scene < cut), hooks: now.hooks.filter((h) => h.opened < cut) }
+    : moveRemoved(now, beforeCut);
   const historical = moveRemoved(snapshot.removed, beforeCut);
   let facts = snapshot.facts;
   for (const f of historical.facts) facts = insertFact(facts, f);
@@ -175,6 +183,24 @@ export function rebase(snapshot: State, removed: Removed | undefined, cut: numbe
     hooks: all.hooks,
     nextHookId: all.nextHookId,
   }, { facts: [...gone.facts, ...later.facts], hooks: [...gone.hooks, ...later.hooks] });
+}
+
+/**
+ * 重写第 cut 场之前，删除记录先过一遍这里再交给 rebase：记着“在第 cut 场或以后解决”的悬念改回未解决，别的原样留着。
+ * rebase 在 keepLater 时不动解决状态，那是给改稿用的：解决它的那一场还在，只是重新提取。
+ * 重写不一样：旧的那一场整场不要了，新稿里有没有交代，没有人判断过（删着的悬念不在悬念表里，模型看不到），
+ * 留着“已解决”，放回去就是一条指着新稿、其实没人核对过的记录。
+ */
+export function reopenRemoved(removed: Removed | undefined, cut: number): Removed | undefined {
+  if (!removed?.hooks.some((h) => h.resolved !== undefined && h.resolved >= cut)) return removed;
+  return {
+    facts: removed.facts,
+    hooks: removed.hooks.map((h): Hook => {
+      if (h.resolved === undefined || h.resolved < cut) return h;
+      const { resolved: _rewritten, ...open } = h;
+      return { ...open, status: 'open' };
+    }),
+  };
 }
 
 export type Found = { kind: 'fact'; item: Fact } | { kind: 'hook'; item: Hook };
@@ -212,6 +238,18 @@ function alike(a: string, b: string): boolean {
 function samePassage(a: string, b: string): boolean {
   const short = Math.min(normalize(a).length, normalize(b).length);
   return short >= 4 && longestCopy(a, b).length >= Math.min(6, short);
+}
+
+/**
+ * 改稿重建时，重新提取出来的悬念 now 是不是改稿前的那一条 was（两条埋在同一场，由调用的地方先对好）。
+ * 和 removedAgain 一样不能只认一字不差的，但认得比它宽：文字或依据一样、依据出自同一句原文、说法相近，有一样就算。
+ * 这里认出来只是把它固定放进提取提示词，解决没解决仍由模型按正文判断：认错了多放一条；
+ * 认不出来，原来解决了的悬念重建以后就可能变回未解决。
+ */
+export function sameHookReextracted(was: { text: string; evidence?: string }, now: { text: string; evidence?: string }): boolean {
+  if (normalize(was.text) === normalize(now.text)) return true;
+  if (was.evidence && now.evidence && (was.evidence === now.evidence || samePassage(was.evidence, now.evidence))) return true;
+  return alike(was.text, now.text);
 }
 
 /**

@@ -5,7 +5,7 @@
 import { readFile, access } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { Book, State } from './book.js';
+import { ensureInsideBook, type Book, type State } from './book.js';
 import { pick, type Index, type Pick, type PickOptions } from './retrieve.js';
 import { clip, tailParagraphs } from './text.js';
 
@@ -142,6 +142,8 @@ const BUILTIN_PROMPTS = join(dirname(fileURLToPath(import.meta.url)), '..', 'pro
 export async function loadPrompt(book: Book, name: string): Promise<string> {
   const own = join(book.dir, 'prompts', `${name}.md`);
   const path = await access(own).then(() => own, () => join(BUILTIN_PROMPTS, `${name}.md`));
+  // 书自己的提示词可能是指到书外面的符号链接（别人给的书）；项目自带的不用查
+  if (path === own) await ensureInsideBook(book.dir, own);
   return readFile(path, 'utf8');
 }
 

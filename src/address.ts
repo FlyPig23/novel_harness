@@ -16,8 +16,9 @@
  * “你二叔”“她爷爷”这种前面带了别人的，不查。
  */
 import { z } from 'zod';
-import type { Character, State } from './book.js';
+import type { Character, Relation, State } from './book.js';
 import { LIMITS, fill } from './context.js';
+import { KIN, KIN_PATHS, kinPaths, parseTerm, type Term } from './kin.js';
 import { LlmError, type Llm } from './llm.js';
 import type { Issue } from './metrics.js';
 import { findCharacter, formsOf } from './relations.js';
@@ -25,50 +26,9 @@ import { clip } from './text.js';
 
 // ---------- 亲属称呼 ----------
 
-/**
- * 称呼 → 从“我”出发怎么走到这个人：F 父亲、M 母亲、B 兄弟、Z 姐妹、S 儿子、D 女儿、H 丈夫、W 妻子。
- * 比如二叔是 FB（父亲的兄弟），外公是 MF。表哥有几种走法（姑姑、舅舅、姨的儿子），用空格隔开。
- */
-const KIN: [string, string][] = [
-  ['F', '爸 爸爸 父亲 爹 爹爹 老爸 老爹 阿爸'],
-  ['M', '妈 妈妈 母亲 娘 老妈 阿妈'],
-  ['S', '儿子'], ['D', '女儿'],
-  ['B', '哥 哥哥 弟 弟弟 兄 兄长'], ['Z', '姐 姐姐 妹 妹妹'],
-  ['H', '丈夫 老公'], ['W', '妻子 老婆 太太'],
-  ['FF', '爷爷 爷 祖父'], ['FM', '奶奶 祖母'], ['MF', '外公 姥爷 外祖父'], ['MM', '外婆 姥姥 外祖母'],
-  ['SS', '孙子'], ['SD', '孙女'], ['DS', '外孙'], ['DD', '外孙女'],
-  ['FB', '叔 叔叔 叔父 伯 伯伯 伯父'], ['FZ', '姑 姑姑 姑妈 姑母'], ['MB', '舅 舅舅 舅父'], ['MZ', '姨 姨妈 姨母'],
-  ['FBW', '婶 婶婶 婶子 婶娘 伯母'], ['FZH', '姑父 姑丈'], ['MBW', '舅妈 舅母'], ['MZH', '姨父 姨丈'],
-  ['BS HBS WBS', '侄子 侄儿'], ['BD HBD WBD', '侄女'], ['ZS HZS WZS', '外甥'], ['ZD HZD WZD', '外甥女'],
-  ['FBS', '堂哥 堂弟 堂兄'], ['FBD', '堂姐 堂妹'],
-  ['FZS MBS MZS', '表哥 表弟 表兄'], ['FZD MBD MZD', '表姐 表妹'],
-  ['BW', '嫂 嫂子 弟媳 弟妹'], ['ZH', '姐夫 妹夫'],
-  ['HF', '公公'], ['HM', '婆婆'], ['WF', '岳父 丈人 老丈人'], ['WM', '岳母 丈母娘'],
-  ['DH', '女婿'], ['SW', '儿媳 儿媳妇'],
-];
-const KIN_PATHS = new Map<string, string[]>();
-for (const [paths, terms] of KIN) for (const t of terms.split(' ')) KIN_PATHS.set(t, paths.split(' '));
-
-/** 排行：二叔、小姑、大伯、三舅 */
-const RANK = /^[大二三四五六七八九十小老幺]/;
-
-export interface Term { rank?: string; base: string; paths: string[] }
-
-/** 称呼拆成排行和称呼本身：“二叔”是 { rank: '二', base: '叔' }。不是亲属称呼返回 undefined。 */
-export function parseTerm(form: string): Term | undefined {
-  const p = KIN_PATHS.get(form);
-  if (p) return { base: form, paths: p };
-  if (RANK.test(form) && form.length >= 2) {
-    const q = KIN_PATHS.get(form.slice(1));
-    if (q) return { rank: form[0]!, base: form.slice(1), paths: q };
-  }
-  return undefined;
-}
-
-/** 这个称呼是哪种亲戚；不是亲属称呼返回 undefined。 */
-export function kinPaths(term: string): string[] | undefined {
-  return parseTerm(term)?.paths;
-}
+// 称呼表和拆称呼的函数在 kin.ts（relations.ts 也要用）；这里照旧导出，别处不用改引用
+export { kinPaths, parseTerm } from './kin.js';
+export type { Term } from './kin.js';
 
 const RANK_NUM: Record<string, number> = { 大: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
 
@@ -264,8 +224,12 @@ export class Family {
       this.exSpouses.add(`${e}|${x}`);
       this.dirty();
     } else {
-      const paths = kinPaths(term);
-      if (paths?.length === 1) this.relate(x, e, paths[0]!);
+      const t = parseTerm(term);
+      // “小姑”“大伯”也可以是配偶的妹妹、哥哥（见 INLAW）。x 已经是 e 配偶的兄弟姐妹时，这个称呼说的就是这一层，
+      // 不再按父亲的兄弟姐妹记：不然 x 被接到 e 父亲那一辈，e 的配偶也跟着成了 e 父亲的兄弟姐妹
+      const inlaw = t?.rank ? INLAW[t.rank]?.[t.base] : undefined;
+      if (inlaw && this.has(x) && this.has(e) && this.paths(e, x).some((q) => codeIs(q.code, inlaw))) return;
+      if (t?.paths.length === 1) this.relate(x, e, t.paths[0]!);
     }
   }
 
@@ -691,26 +655,32 @@ export class Family {
   /**
    * 说话人可以跟着谁的角度叫 x：自己、自己的孩子；x 是配偶家的人时，还有配偶（妻子跟着丈夫叫“大哥”）；
    * x 是同辈或长辈时，还有家里所有的晚辈（小姑对侄女说“二叔”）。
-   * x 是晚辈时只跟着自己的孩子叫（母亲管大儿子叫“哥哥”可以，姑姑管侄女叫“姐”不行）。
+   * x 是晚辈时只跟着自己的孩子和孙辈叫（母亲管大儿子叫“哥哥”、奶奶对孙女说“快叫二叔”可以，姑姑管侄女叫“姐”不行）。
+   * 配偶除了记下的，还有 adjacency() 从“同一个孩子的父亲和母亲”推出来的：正文常常只交代“父亲沈立山”“母亲许静”，
+   * 不单独说两人是夫妻。找走法时用的就是这个推断，这里不用的话，走法经过丈夫（丈夫的妹夫），却不许跟着丈夫叫“妹夫”。
    */
   views(s: string, x: string): string[] {
     const S = this.find(s);
-    const spRaw = this.get(S).Sp;
-    const sp = spRaw !== undefined ? this.find(spRaw) : undefined;
+    // 记下的配偶只有一个；推出来的可能不止一个（两个孩子各有各的母亲，哪一个都没记成妻子），找走法时都算，这里也都算
+    const sps = (this.adjacency().get(S) ?? []).filter(([l]) => 'HWE'.includes(l)).map(([, m]) => m);
     const out = new Set<string>([S]);
     const own = this.paths(S, x)[0];
-    if (sp && !sp.startsWith('#') && own && !blood(own.code)) out.add(sp);
+    if (own && !blood(own.code)) for (const sp of sps) if (!sp.startsWith('#')) out.add(sp);
     const named = this.named();
     for (const j of named) {
       const n = this.get(j);
       const ps = [n.F, n.M, ...n.up].filter((p): p is string => p !== undefined).map((p) => this.find(p));
-      if (ps.includes(S) || (sp !== undefined && ps.includes(sp))) out.add(j);
+      if (ps.includes(S) || sps.some((sp) => ps.includes(sp))) out.add(j);
     }
     const g = this.gen(S, x);
     if (g !== undefined && g >= 0) {
       for (const j of named) {
-        if ((this.gen(j, S) ?? 0) > 0 || (sp !== undefined && (this.gen(j, sp) ?? 0) > 0)) out.add(j);
+        if ((this.gen(j, S) ?? 0) > 0 || sps.some((sp) => (this.gen(j, sp) ?? 0) > 0)) out.add(j);
       }
+    } else if (g !== undefined) {
+      // x 是晚辈：除了自己的孩子，还有自己（和配偶）的孙辈
+      const grand = (j: string, a: string) => this.paths(j, a).some((q) => q.code.length >= 2 && /^[FMP]+$/.test(q.code));
+      for (const j of named) if (grand(j, S) || sps.some((sp) => grand(j, sp))) out.add(j);
     }
     return [...out];
   }
@@ -808,25 +778,73 @@ export interface AddressRule { speaker: string; other: string; term: string }
 export interface KinStatement { x: string; e: string; term: string }
 
 /**
- * 作者写定的一行拆成“x 是 e 的什么人”和称呼规则。认得的写法：
- * “沈立言是沈知秋的二叔（沈立山的弟弟），沈若溪的父亲”“韩舟是沈知秋和沈若溪的表弟，管爷爷叫外公”。
- * 名字要能对上已知人物（名字或称呼）；认不出来的部分跳过，不猜。
+ * 作者明说这个人不是亲戚：“不是沈家的亲戚”“不是亲属”“不是沈家人”“不是一家人”。这几个词要在小句收尾的位置，“不是”后面也不是又一个“不”：
+ * “不是不关心家人”“不是那种不顾家人的人”说的不是这回事。
  */
-export function parseAuthored(line: string, characters: Character[]): { statements: KinStatement[]; rules: AddressRule[]; subjects: string[] } {
+const NOT_RELATIVE = /不是(?!不)[^，,。；;]*?(?:亲戚|亲属|亲人|家人|一家人?|一家的)(?:关系)?$/;
+/** 工作、身份上的关系，以这些词收尾才算 */
+const ROLE = /(?:老板|老板娘|上司|领导|下属|同事|员工|雇主|东家|掌柜|监护人|老师|学生|师父|师傅|徒弟|担保人|合伙人|搭档|房东|房客|当家人|继承人)$/;
+
+/**
+ * 小句开头只有这些字的，是接着说上一个人：“现在是沈若溪的未婚夫”“他也是沈若溪的父亲”“更是沈若溪的父亲”“但不是亲戚”。
+ * 只收不改变意思的副词和时间词；“可能”“据说”“自称”这类猜测、转述的说法不收，那样的小句不当成作者写定的事实。
+ * 几个字的写在前面：“本来”要先于“本”试，“实际上”要先于“实际”试。
+ * “对外”“名义上”“至少”这类改变意思或者打折扣的不收。
+ */
+const CARRY_ON = /^(?:他们|她们|两人|二人|他|她|现在|如今|目前|后来|以前|从前|当年|曾经|原来|原本|本来|其实|同时|而且|并且|另外|但是|可是|不过|只是|已经|一直|仍然|依然|实际上|事实上|确实|的确|根本|从来|压根|当然|完全|绝对|至今|之后|此后|婚后|最初|起初|最后|最终|这个人|此人|更重要的|按辈分|论辈分|说起来|算起来|不仅|不但|不只|不光|不单|实际|此外|之前|过去|早年|早先|生前|同样|其次|首先|平时|一向|向来|始终|恰好|正好|恰恰|居然|竟然|果然|毕竟|到底|终究|总归|好歹|私下|但|可|却|而|并|也|又|还|就|则|才|都|已|曾|仍|算|更|既|亦|乃|正|便|原|本|绝|另|竟)+/;
+
+/**
+ * 作者写定的一行拆成“x 是 e 的什么人”和称呼规则。认得的写法：
+ * “沈立言是沈知秋的二叔（沈立山的弟弟），沈若溪的父亲”“韩舟是沈知秋和沈若溪的表弟，管爷爷叫外公”
+ * “沈立言是沈知秋的二叔，他女儿沈若溪是沈知秋的堂妹”“韩舟是沈立梅（沈知秋的小姑）的儿子”。
+ * 名字要能对上已知人物（名字或称呼）；认不出来的部分跳过，不猜：这里拆出来的关系不经核对直接进家谱，
+ * 比正文里记下的都优先，拆错了没有任何提示。
+ */
+export function parseAuthored(line: string, characters: Character[]): { statements: KinStatement[]; rules: AddressRule[]; subjects: string[]; denied: string[] } {
   const statements: KinStatement[] = [];
   const rules: AddressRule[] = [];
   /** 这一行写到的人（“谁是……”“谁不是……”的“谁”） */
   const subjects = new Set<string>();
+  /** 作者明说不是亲戚的人 */
+  const denied = new Set<string>();
+  // 名字两边的星号是 Markdown 的加粗、斜体（“**韩舟**是……”），不是名字的一部分
+  const text = line.replace(/\*/g, '');
   const who = (s: string) => findCharacter(characters, s.trim())?.name;
-  const extra = [...line.matchAll(/[（(]([^）)]*)[）)]/g)].map((m) => m[1]!);
-  const main = line.replace(/[（(][^）)]*[）)]/g, '');
+  /** 以哪个人物的名字结尾；取最长的，免得“沈立”配上“沈立言” */
+  const endsWith = (s: string) => characters.filter((c) => s.endsWith(c.name)).sort((a, b) => b.name.length - a.name.length)[0]?.name;
+  /** “他女儿沈若溪”“妻子周岚”“沈立山的弟弟沈立言”：亲属称呼后面跟着名字，说的是这个名字的人 */
+  const named = (head: string) => {
+    const name = endsWith(head);
+    if (!name) return undefined;
+    const term = head.slice(0, -name.length).trim().replace(/^(?:.*的|[他她])/, '');
+    return kinPaths(term) || stepKin(term) ? name : undefined;
+  };
+  /**
+   * 小句开头（“是”“不是”前面）说的是谁。空的、只有“他”“也”“但”“现在”这些字的（见 CARRY_ON）：接着说上一个人。
+   * 有字却认不出是谁的（转述“林青以为沈立言是……”、还没出场的人“苏婉是……”、别的东西“茶庄是……”）返回 null：
+   * 这一小句不是在说上一个人，后面省掉主语的小句也不知道在说谁了。
+   * 以前都记到上一个人头上，“沈立言是沈知秋的二叔，他女儿沈若溪是沈知秋的堂妹”多出一条“沈立言是沈知秋的堂妹”。
+   */
+  const topic = (raw: string): string | null | undefined => {
+    const head = raw.trim();
+    if (!head) return undefined;
+    const rest = head.replace(CARRY_ON, '');
+    const s = who(head) ?? named(head) ?? (rest && rest !== head ? who(rest) ?? named(rest) : undefined);
+    return s ?? (rest ? null : undefined);
+  };
+  // 括号里的补充：紧跟在一个人的名字后面的（“韩舟是沈立梅（沈知秋的小姑）的儿子”）说的是那个人，其余的说的是这一行的主语
+  const extra = [...text.matchAll(/[（(]([^）)]*)[）)]/g)].map((m) => ({ text: m[1]!, owner: endsWith(text.slice(0, m.index)) }));
+  const main = text.replace(/[（(][^）)]*[）)]/g, '');
   let subject: string | undefined;
   const clauses = main.split(/[，,；;。]/).map((c) => c.trim()).filter(Boolean);
   const read = (c: string) => {
     const neg = c.match(/^(.*?)不是/);
     if (neg) {
-      const s = neg[1]!.trim() ? who(neg[1]!) : undefined;
-      if (s) { subject = s; subjects.add(s); }
+      const s = topic(neg[1]!);
+      if (s !== undefined) subject = s ?? undefined;
+      if (s) subjects.add(s);
+      // “林青不是沈家的亲戚”“……，不是亲戚”：明说是外人。别的否定（“不是陆衡的女朋友”“不是亲生的”）不算
+      if (subject && NOT_RELATIVE.test(c)) denied.add(subject);
       return;
     }
     const addr = c.match(/^(.*?)管(.+?)叫(.+)$/);
@@ -838,7 +856,8 @@ export function parseAuthored(line: string, characters: Character[]): { statemen
     let rest = c;
     const is = c.match(/^(.*?)是(.+)$/);
     if (is) {
-      const s = who(is[1]!);
+      const s = topic(is[1]!);
+      if (s === null) { subject = undefined; return; }
       if (s) { subject = s; subjects.add(s); }
       rest = is[2]!;
     }
@@ -852,10 +871,15 @@ export function parseAuthored(line: string, characters: Character[]): { statemen
   };
   clauses.forEach((c, i) => {
     read(c);
-    // 括号里的补充说的还是这个人
-    if (i === 0) extra.forEach(read);
+    if (i !== 0) return;
+    const lead = subject;
+    for (const x of extra) {
+      subject = x.owner ?? lead;
+      read(x.text);
+    }
+    subject = lead;
   });
-  return { statements, rules, subjects: [...subjects] };
+  return { statements, rules, subjects: [...subjects], denied: [...denied] };
 }
 
 export interface FamilyInfo {
@@ -885,25 +909,75 @@ export function buildFamily(state: State, authored: string[]): FamilyInfo {
   return build(state, authored).info;
 }
 
-function build(state: State, authored: string[]): { info: FamilyInfo; notKin: Set<string> } {
+/** 带着亲属的字、说的却不是亲属的说法：师父、师兄、徒弟、学姐、老板娘、大夫 */
+const NOT_KINISH = /师[父兄弟姐妹]|徒弟|学[姐妹弟]|老板娘|姑娘|大夫|哥们|姐们/g;
+/** 恋爱关系的说法，以这些词收尾才算（“前女友的上司”不是） */
+const ROMANCE = /(?:男友|女友|男朋友|女朋友|恋人|情侣|情人|对象|爱人)$/;
+/** 说法里带着这些字，就还是在说亲属（养父、干爹、义兄、表舅、名义上的父亲、干女儿），哪怕称呼表里没有这个词 */
+const KINISH = /[父母爸妈爹娘爷奶姥叔伯姑舅姨婶嫂哥姐弟妹兄夫妻孙侄甥媳婿亲养义]|儿子|女儿/;
+
+/**
+ * 称呼表里有、却不是拿来叫人的词：说的是“谁的女儿”“谁的丈夫”，换一个人说指的就是另一个人（和 relations.ts 的 RELATIONAL 对应）；
+ * “太太”多半是旧式人家下人嘴里的“老爷、太太”。人物带着这种称呼，不等于他是视角人物的女儿、妻子。
+ */
+const NOT_ADDRESS = new Set('女儿 儿子 丈夫 妻子 老公 老婆 太太 孙子 孙女 外孙 外孙女 侄子 侄儿 侄女 外甥 外甥女 女婿 儿媳 儿媳妇'.split(' '));
+/**
+ * “x 是 e 的 term”这句话里，c 是 viewpoint 的哪种亲戚（走法）。说的不是这两个人、不是亲属称呼、推不出来的，是 undefined。
+ * 反过来说的也算（“沈知秋是沈立山的女儿”，沈立山就是沈知秋的父亲或母亲）：存档里父母子女多半是这么记的。
+ */
+function statedAs(s: KinStatement, c: string, viewpoint: string): string[] | undefined {
+  if (s.x === c && s.e === viewpoint) return kinPaths(s.term);
+  if (s.x !== viewpoint || s.e !== c) return undefined;
+  const f = new Family();
+  f.record(s);
+  f.settle();
+  const codes = f.kin(viewpoint, c);
+  return codes.length ? codes : undefined;
+}
+/** 写明的和称呼说的是不同的亲戚（“父亲”和“大哥”）：走法没有对得上的。有一边不知道就不算 */
+const otherKin = (stated: string[] | undefined, alias: string[] | undefined) => !!stated && !!alias && !stated.some((q) => alias.some((p) => codeIs(q, p)));
+
+/** noAliasFor：这些人物的称呼不拿来推“他是视角人物的谁”（见 kinGuard） */
+function build(state: State, authored: string[], noAliasFor?: Set<string>): { info: FamilyInfo; notKin: Set<string>; fromAliases: KinStatement[] } {
   const fromAuthor: KinStatement[] = [];
   const rules: AddressRule[] = [];
   const subjects = new Set<string>();
+  const denied = new Set<string>();
   for (const l of authored) {
     const p = parseAuthored(l, state.characters);
     fromAuthor.push(...p.statements);
     rules.push(...p.rules);
     p.subjects.forEach((s) => subjects.add(s));
+    p.denied.forEach((s) => denied.add(s));
   }
-  // 作者写到了、但没写成亲戚的人（前男友、律师、“不是亲戚”）：提取记下的他的亲属关系不用，
-  // 那多半是从叫错的正文里记下来的（陆衡说“二伯”，就记了“沈立言是陆衡的二伯”）
+  // 血亲不会结束。正文新交代了另一层关系（到二叔的茶庄上班，二叔成了“老板”），旧的“二叔”会被记上到这一场为止（见 mergeRelations）：
+  // 只用现在的关系建家谱的话，这一对人物的亲属连线就没了，视角人物可能推不出来，“陈建是沈知秋的父亲”也拦不住。
+  // 所以被关掉的血亲称呼照样用。后来同一个方向又说到亲属的是改口（妹妹→表妹、父亲→养父），旧的不用；配偶、姻亲会变，也不用
+  const termsOf = (r: Relation) => r.relation.split(/[，,、；;]/).map((t) => t.trim()).filter(Boolean);
+  const bloodTerm = (t: string) => kinPaths(t)?.every((p) => blood(p)) ?? false;
+  // 后来说成恋人的也算改口：先记下“哥哥”的多半是口头的“哥”，不是血亲。不这样的话男朋友的父亲成了自己的父亲，
+  // 两人结婚时“丈夫”还会被 kinGuard 拒收（夫妻又是兄妹）
+  const kinAgain = (t: string) => kinPaths(t) !== undefined || stepKin(t) || formerSpouse(t) || KINISH.test(t.replace(NOT_KINISH, '')) || ROMANCE.test(t);
+  const stillKin = (r: Relation) => termsOf(r).some(bloodTerm)
+    && !state.relations.some((x) => x !== r && x.a === r.a && x.b === r.b && x.since >= r.until! && termsOf(x).some(kinAgain));
+  /** 建家谱用的关系，和每一条里用得上的称呼（被关掉的只用血亲称呼） */
+  const used = state.relations.filter((x) => x.until === undefined || stillKin(x)).sort((p, q) => p.since - q.since)
+    .map((r) => ({ r, terms: termsOf(r).filter((t) => r.until === undefined || bloodTerm(t)) }));
+  // 作者写成外人的人：提取记下的他的亲属关系不用，那多半是从叫错的正文里记下来的（陆衡说“二伯”，就记了“沈立言是陆衡的二伯”）。
+  // 以前只要在作者行里当过主语、又没被作者写成亲戚就算。可主语只是写法：“沈知秋是陆衡的前女友”的主语是家里人，
+  // “沈立言是茶庄现在的当家人”和亲属无关；亲属关系全靠从正文里记的书，主角就这么被移出了家谱。所以要有依据才算：
+  // 作者明说不是亲戚；或者作者把他写成家里某个人（作者写成亲戚的人）的非亲属（“陆衡是沈知秋的前男友”）；
+  // 或者正文里记下的、和他有亲属关系的人不到两个（一个可能是叫错带出来的，两个以上多半真是家里人）
   const kinByAuthor = new Set(fromAuthor.filter((s) => kinPaths(s.term) || stepKin(s.term)).flatMap((s) => [s.x, s.e]));
-  const notKin = new Set([...subjects].filter((n) => !kinByAuthor.has(n)));
+  // 工作、身份上的关系（老板、同事、监护人）说明不了是不是亲戚：家里的茶庄，二叔也是老板。这类不算依据，照旧看正文里带出的亲属关系够不够两个人
+  const outsiderOf = (n: string) => fromAuthor.some((s) => s.x === n && !kinPaths(s.term) && !stepKin(s.term) && !ROLE.test(s.term) && kinByAuthor.has(s.e));
+  const kinLinks = (n: string) => new Set(used.filter(({ r, terms }) => (r.a === n || r.b === n) && terms.some((t) => kinPaths(t) || stepKin(t)))
+    .map(({ r }) => (r.a === n ? r.b : r.a))).size;
+  const notKin = new Set([...subjects].filter((n) => !kinByAuthor.has(n) && (denied.has(n) || outsiderOf(n) || kinLinks(n) < 2)));
   const extracted: KinStatement[] = [];
-  for (const r of state.relations.filter((x) => x.until === undefined).sort((p, q) => p.since - q.since)) {
-    for (const raw of r.relation.split(/[，,、；;]/)) {
-      const term = raw.trim();
-      if (!term || ((kinPaths(term) || stepKin(term)) && (notKin.has(r.a) || notKin.has(r.b)))) continue;
+  for (const { r, terms } of used) {
+    for (const term of terms) {
+      if ((kinPaths(term) || stepKin(term)) && (notKin.has(r.a) || notKin.has(r.b))) continue;
       extracted.push({ x: r.a, e: r.b, term });
     }
   }
@@ -917,12 +991,17 @@ function build(state: State, authored: string[]): { info: FamilyInfo; notKin: Se
   const total = [...votes.values()].reduce((a, b) => a + b, 0);
   const top = [...votes.entries()].sort((a, b) => b[1] - a[1])[0];
   const viewpoint = top && top[1] >= 2 && top[1] >= (total * 2) / 3 ? top[0] : undefined;
+  // 人物的称呼是他第一次出场时正文里别人对他的叫法，多半是视角人物的，所以当成“他是视角人物的<称呼>”。
+  // 可也可能是别人的叫法（父亲出场时弟弟妹妹叫他“大哥”），或者根本不是叫法（“女儿”“太太”）。这两种不拿来推：
+  // 作者或正文已经写明他是视角人物的另一种亲戚（父亲）的，以写明的为准；NOT_ADDRESS 里的词不算叫法
   const fromAliases: KinStatement[] = [];
   if (viewpoint) {
     for (const c of state.characters) {
-      if (c.name === viewpoint) continue;
+      if (c.name === viewpoint || noAliasFor?.has(c.name)) continue;
+      const stated = [...fromAuthor, ...extracted].map((s) => statedAs(s, c.name, viewpoint));
       for (const f of formsOf(c)) {
-        if (kinPaths(f) && ![...fromAuthor, ...extracted].some((s) => s.x === c.name && s.term === f)) fromAliases.push({ x: c.name, e: viewpoint, term: f });
+        if (!kinPaths(f) || NOT_ADDRESS.has(f) || stated.some((p) => otherKin(p, kinPaths(f)))) continue;
+        if (![...fromAuthor, ...extracted].some((s) => s.x === c.name && s.term === f)) fromAliases.push({ x: c.name, e: viewpoint, term: f });
       }
     }
   }
@@ -940,7 +1019,7 @@ function build(state: State, authored: string[]): { info: FamilyInfo; notKin: Se
   for (const s of kept) if (!family.noteOrder(s.x, s.e, s.term)) dropped.push({ ...s, reason: '年纪或排行和已经记下的相反' });
   const unplaced = new Set([...fromAuthor, ...fromAliases, ...extracted]
     .filter((s) => kinPaths(s.term) || stepKin(s.term)).flatMap((s) => [s.x, s.e]).filter((n) => !family.has(n)));
-  return { info: { family, rules, ...(viewpoint ? { viewpoint } : {}), dropped, unplaced }, notKin };
+  return { info: { family, rules, ...(viewpoint ? { viewpoint } : {}), dropped, unplaced }, notKin, fromAliases };
 }
 
 /**
@@ -948,12 +1027,29 @@ function build(state: State, authored: string[]): { info: FamilyInfo; notKin: Se
  * 收下的记进这份家谱，同一场后面的关系接着和它比。作者写成外人的人，不比（建家谱时本来就不用）。
  */
 export function kinGuard(state: State, authored: string[]): (a: string, b: string, relation: string) => string | undefined {
-  const { info, notKin } = build(state, authored);
+  let { info, notKin, fromAliases } = build(state, authored);
+  const accepted: KinStatement[][] = [];
+  const skipped = new Set<string>();
   return (a, b, relation) => {
     if (notKin.has(a) || notKin.has(b)) return undefined;
     const items = relation.split(/[，,、；;]/).map((t) => t.trim()).filter((t) => kinPaths(t) || stepKin(t) || formerSpouse(t)).map((term) => ({ x: a, e: b, term }));
     if (!items.length) return undefined;
-    const why = info.family.tryAdd(items);
+    let why = info.family.tryAdd(items);
+    // 正文写明某个人是视角人物的另一种亲戚（父亲），拦住它的只是这个人的称呼带出来的猜测（称呼“大哥”→ 哥哥）：
+    // 那个称呼不是视角人物的叫法。去掉他的称呼重建家谱，把这一场已经收下的重放一遍再试，放得进去就收。
+    // 只管他和视角人物之间的这一句（正着说、反着说都算）：别人和他的关系对不上他的称呼（“韩舟是沈立言的儿子”对上称呼“二叔”），照旧以称呼为准
+    const vp = info.viewpoint;
+    const c = b === vp ? a : a === vp ? b : undefined;
+    if (why && vp && c && fromAliases.some((s) => s.x === c && items.some((it) => otherKin(statedAs(it, c, vp), kinPaths(s.term))))) {
+      const alt = build(state, authored, new Set([...skipped, c]));
+      for (const prev of accepted) alt.info.family.tryAdd(prev);
+      if (!alt.info.family.tryAdd(items)) {
+        ({ info, notKin, fromAliases } = alt);
+        skipped.add(c);
+        why = undefined;
+      }
+    }
+    if (!why) accepted.push(items);
     return why ? `和已经记下的亲属关系对不上：${why}` : undefined;
   };
 }
@@ -975,8 +1071,10 @@ export interface AddressCandidate {
   rule?: AddressRule;
 }
 
-/** “你二叔”“她爷爷”“他们外婆”：说的是别人的亲戚 */
-const OTHERS = /(?:你|您|他|她)们?(?:的|家的?)?$/;
+/** “你二叔”“她爷爷”“他们外婆”“你那个二叔”“人家二叔”“别人家的小姑”“谁家二叔”：说的是别人的亲戚 */
+const OTHERS = /(?:(?:你|您|他|她)们?(?:[那这][个位]?)?|人家|别人家?|谁家?)(?:的|家的?)?$/;
+/** “同学的二叔”“朋友家的小姑”：“的”前面是说人的词，说的是那个人的亲戚 */
+const PERSON_NOUN = /(?:同学|朋友|同事|邻居|老师|老板|领导|师傅|师父|徒弟|上司|客人|房东|男友|女友|男朋友|女朋友|对象|媳妇|孩子)$/;
 /** 记下的称呼后面跟着这些字，是另一个词：小姑娘、小姑子、二叔公、堂妹夫、姑妈的“姑”后面的“妈” */
 const LONGER_AFTER = '们子兄弟姐妹侄甥嫂俩娘母父叔伯姑舅姨婶公婆夫爷奶妈爸';
 /** 名字后面跟的称呼：“周岚婶”“知秋姐”“立言叔” */
@@ -1024,7 +1122,8 @@ function social(rank: string, base: string): boolean {
  */
 export function findCandidates(scene: string, state: State, info: FamilyInfo): Omit<AddressCandidate, 'n'>[] {
   const known: { form: string; target: string; rule?: AddressRule }[] = [];
-  for (const c of state.characters) for (const f of formsOf(c)) if (kinPaths(f)) known.push({ form: f, target: c.name });
+  // “女儿”“丈夫”“太太”不是叫法（见 NOT_ADDRESS）：“我女儿从小就倔”说的是说话人自己的女儿，不是在叫带着这个称呼的人物
+  for (const c of state.characters) for (const f of formsOf(c)) if (kinPaths(f) && !NOT_ADDRESS.has(f)) known.push({ form: f, target: c.name });
   for (const r of info.rules) {
     const c = findCharacter(state.characters, r.other);
     for (const f of c ? formsOf(c) : [r.other]) if (f !== r.term && kinPaths(f)) known.push({ form: f, target: c?.name ?? r.other, rule: r });
@@ -1039,16 +1138,20 @@ export function findCandidates(scene: string, state: State, info: FamilyInfo): O
   nameForms.sort((a, b) => b.form.length - a.form.length);
   const allForms = state.characters.flatMap((c) => formsOf(c)).filter((f) => f.length >= 2);
   const suffixRe = new RegExp(`^([二三四五六七八九十大小]?)(${SUFFIX.join('|')})`);
-  // 前面是“某人的”：说的是那个人的亲戚（“知秋姐的二叔”“表姐的二叔”“你二叔”），不是说话人自己这么叫。
-  // “我的二叔”“咱家的二叔”是自己的；“昨天来的二叔”里的“的”不是这个意思，照查
+  // 前面是“某人的”：说的是那个人的亲戚（“知秋姐的二叔”“表姐的二叔”“你二叔”“我同学的二叔”），不是说话人自己这么叫。
+  // “我的二叔”“咱家的二叔”是自己的；“昨天来的二叔”里的“的”不是这个意思，照查。
+  // 前面是“某某家”“某某家的”（“陆家二叔”“老王家的小姑”）：别人家的，不查。这一条宁可少查：
+  // “回家二叔已经走了”“在家二叔说了算”“老家二叔来信了”里的“家”不是这个意思，这几句里真叫错了也查不出来
   const owners = [...new Set(state.characters.flatMap((c) => [c.name, ...(c.name.length === 3 ? [c.name.slice(1)] : []), ...(c.aliases ?? [])]))].filter((f) => f.length >= 2);
   const others = (quote: string, i: number): boolean => {
     const before = quote.slice(Math.max(0, i - 12), i);
-    if (OTHERS.test(before.slice(-4))) return true;
+    if (OTHERS.test(before.slice(-6))) return true;
     const m = /(?:的|家的?)$/.exec(before);
     if (!m) return false;
     const owner = before.slice(0, m.index);
-    if (!owner || /(?:我|我们|咱|咱们|俺|自己)$/.test(owner)) return false;
+    if (!owner || /(?:我|我们|咱|咱们|俺|自己|自)$/.test(owner)) return false;
+    if (m[0] !== '的' && /[\u4e00-\u9fff]$/.test(owner)) return true;
+    if (PERSON_NOUN.test(owner)) return true;
     return owners.some((f) => owner.endsWith(f)) || [3, 2, 1].some((n) => owner.length >= n && kinPaths(owner.slice(-n)) !== undefined);
   };
 
@@ -1082,6 +1185,8 @@ export function findCandidates(scene: string, state: State, info: FamilyInfo): O
         if (!s) continue;
         // “你若溪姐”说的是听话人的姐姐：不查，也不再当成单独的称呼问
         cover(j, s[0].length);
+        // “知秋小姐”“韩舟小哥”是客气话，和单独出现的“小姐”一样不查（上面已经 cover，后面不会再把“姐”捡出来）
+        if (social(s[1]!, s[2]!)) continue;
         if (stopAfter(quote[j + s[0].length]) || others(quote, i) || corrected(scene, at + 1 + j + s[0].length, s[0])) continue;
         push({ pos: j, form: s[0], target: nf.target });
       }
@@ -1226,7 +1331,10 @@ export async function addressCheck(
     for (const l of out.lines) {
       if (l.n < 1 || l.n > quotes.length) continue;
       const c = findCharacter(state.characters, l.speaker.trim());
-      if (c) speakers[l.n] = c.name;
+      // 说话人只可能是这一场出场的人。模型标成了不在场的人（问指的是谁时，不在场的家里人也列在【人物】里），
+      // 当作没标出来：不然就按那个人的亲属关系判，报出一条和这一场无关的错
+      // names（namesIn）只认全名和记下的称呼；正文只写名（“若溪”之于“沈若溪”）的也是在场，和 findCandidates 认名字的写法一样
+      if (c && (names.includes(c.name) || (c.name.length === 3 && scene.includes(c.name.slice(1))))) speakers[l.n] = c.name;
       for (const r of l.refers ?? []) {
         const term = r.term.replace(/[〖〗]/g, '').trim();
         const who = findCharacter(state.characters, r.who.trim());

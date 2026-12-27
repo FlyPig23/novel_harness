@@ -36,12 +36,16 @@ button.ghost:hover:not(:disabled) { background: var(--sunken); border-color: tra
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 header { display: flex; align-items: center; gap: 16px; padding: 12px 20px; border-bottom: 1px solid var(--line); background: var(--surface); }
-header h1 { font-size: 16px; margin: 0; font-weight: 600; }
-header .meta { color: var(--muted); font-size: 13px; }
-header .status { margin-left: auto; display: flex; align-items: center; gap: 8px; color: var(--secondary); font-size: 13px; }
-.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--good); }
+/* 顶栏只占一行：书名和状态各有上限，放不下的用省略号；中间的概况最先让位 */
+header h1 { font-size: 16px; margin: 0; font-weight: 600; flex: none; max-width: 40%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+header .meta { color: var(--muted); font-size: 13px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+header .status { margin-left: auto; flex: none; min-width: 0; max-width: 50%; display: flex; align-items: center; gap: 8px; color: var(--secondary); font-size: 13px; }
+#statusText { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--good); }
 .dot.busy { background: var(--warn); animation: pulse 1.2s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: .35; } }
+/* 这个地址换成了另一本书：一直横在页面顶上，直到作者刷新页面 */
+.other-book { padding: 10px 20px; border-bottom: 1px solid var(--line); background: var(--bad-soft); color: var(--bad); font-size: 13px; }
 
 main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 400px; }
 .chat { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); }
@@ -83,6 +87,7 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1
 /* 我来写这一场：作者自己写的正文或框架 */
 .assist { max-width: 760px; margin: 0 auto 10px; }
 .assist .hint { font-size: 12px; color: var(--muted); margin-bottom: 6px; line-height: 1.6; }
+.assist .submitted { font-size: 12px; color: var(--warn); margin-bottom: 6px; line-height: 1.6; }
 .assist textarea { display: block; width: 100%; min-height: 150px; max-height: 42vh; resize: vertical; overflow-y: auto; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--bg); font-family: var(--prose); font-size: 15px; line-height: 1.8; }
 .assist input { display: block; width: 100%; margin-top: 6px; padding: 7px 12px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--bg); }
 .assist textarea:focus, .assist input:focus { outline: none; border-color: var(--accent); }
@@ -127,8 +132,15 @@ aside { display: flex; flex-direction: column; min-height: 0; background: var(--
 .doc textarea { width: 100%; min-height: 140px; resize: vertical; padding: 10px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--bg); line-height: 1.6; }
 .doc .bar { display: flex; align-items: center; gap: 8px; margin: 6px 0 18px; font-size: 12px; color: var(--muted); }
 .doc .bar .grow { flex: 1; }
+/* 旁边的说明可能很长（“没保存：这个地址现在打开的是另一本书……”）：字数和按钮不跟着被挤成竖排 */
+.doc .bar .chars, .doc .bar button { flex: none; }
 .doc .bar .chars.over { color: var(--warn); font-weight: 600; }
 .doc .bar .dirty { color: var(--warn); }
+.doc-conflict { margin: 6px 0; padding: 8px 12px; border-radius: 10px; background: var(--warn-soft); color: var(--warn); font-size: 12px; }
+.doc-conflict .choices { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.doc-conflict details { margin-top: 6px; }
+.doc-conflict summary { cursor: pointer; }
+.doc-conflict .saved-now { max-height: 30vh; overflow-y: auto; margin-top: 4px; color: var(--secondary); white-space: pre-wrap; overflow-wrap: anywhere; }
 #doc-lore { min-height: 260px; }
 .lore-problems { margin: -8px 0 14px; font-size: 12px; color: var(--warn); }
 .lore-problems div + div { margin-top: 2px; }
@@ -197,12 +209,14 @@ dialog .summary { color: var(--secondary); font-size: 13px; background: var(--su
   <span class="meta" id="meta"></span>
   <span class="status"><span class="dot" id="dot"></span><span id="statusText">空闲</span></span>
 </header>
+<div id="otherBook" class="other-book" role="alert" hidden></div>
 <main>
   <section class="chat">
     <div id="log" aria-live="polite"></div>
     <div class="composer">
       <div id="assist" class="assist" hidden>
         <div class="hint">把你自己写的这一场贴在这里，或者只写框架（要点，加上已经写好的句子和对话）。润色：只改文字，不改内容。扩写：照框架写开，不加新的情节。原样收下：一个字不改，只记下人物、悬念和事实。</div>
+        <div id="draftSubmitted" class="submitted" role="status" hidden></div>
         <textarea id="draft" rows="7" aria-label="你写的这一场，或者这一场的框架" placeholder="你写的这一场，或者这一场的框架"></textarea>
         <input id="assistNote" type="text" aria-label="对这一次润色或扩写的要求" placeholder="对这一次润色或扩写的要求，可以不写。比如“对话再短一点”">
         <div class="foot">
@@ -299,6 +313,19 @@ class DraftStore {
     this.current = copy;
     try { sessionStorage.setItem(this.key, JSON.stringify(copy)); } catch {}
   }
+  // 在这份记录上记下“已经提交过”（submitted 是 { mode, at }），传 null 是去掉。还是同一份稿，不换 revision；
+  // 作者再改稿时 save() 存的是新的一份，记号自然就没了。本地备份被别的标签页换成了别的版本时不去盖它。
+  mark(record, submitted) {
+    if (!record || this.current?.revision !== record.revision) return;
+    const { submitted: old, ...rest } = this.current;
+    this.current = submitted ? { ...rest, submitted } : rest;
+    const raw = JSON.stringify(this.current);
+    try { sessionStorage.setItem(this.key, raw); } catch {}
+    const key = this.backupKey(this.current);
+    if (this.read('localStorage', key)?.revision === this.current.revision) {
+      try { localStorage.setItem(key, raw); } catch {}
+    }
+  }
 }
 </script>
 <script>
@@ -320,8 +347,13 @@ const pct = (x) => `${(x * 100).toFixed(1)}%`;
 const num = (x) => Math.round(x).toLocaleString('zh-CN');
 
 let book = null;
+/** 这一页是哪本书的：第一次读到书稿时记下，之后不变。请求都带着它，地址上换了别的书（先后 nh serve 两本书，端口相同）就写不进去 */
+let pageBookId;
+/** 这个地址已经换成了另一本书：{ title }（那本书的书名，不知道时是 undefined）。这一页留着原来那本书的内容，不再往服务端写 */
+let otherBook = null;
 let busy = false;
 let localBusy = false;
+let busyLabel = '';
 let busyTimer;
 let bookRequest = 0;
 let tab = 'scenes';
@@ -381,7 +413,7 @@ async function searchBook() {
   searchedTerm = term;
   fullSearchNote.textContent = '正在搜索…';
   try {
-    const r = await fetch(`/api/scenes/search?q=${encodeURIComponent(term)}`);
+    const r = await api(`/api/scenes/search?q=${encodeURIComponent(term)}`);
     const data = await r.json();
     if (request !== searchSequence) return;
     if (r.status === 404) throw new Error('请重启正在运行的 nh serve，再刷新网页。');
@@ -396,7 +428,30 @@ async function searchBook() {
   }
 }
 
-function renderPane() {
+/**
+ * 重画面板会把里面的节点整个换掉。焦点原来在面板里（比如正在改意图、词条）的话，重画后还给同一个 id 的新节点，
+ * 光标、选区、框里和面板的滚动位置、拖过的高度都照旧。只在重画后焦点掉到了 body 时才还，不从对话输入框、阅读器、原稿框里抢
+ */
+function keepFocus(pane, draw) {
+  const was = document.activeElement;
+  const held = was?.id && pane.contains(was)
+    ? { id: was.id, start: was.selectionStart, end: was.selectionEnd, direction: was.selectionDirection, top: was.scrollTop, height: was.style.height, paneTop: pane.scrollTop }
+    : null;
+  draw();
+  if (!held || (document.activeElement && document.activeElement !== document.body)) return;
+  const now = $(held.id);
+  if (!now || !pane.contains(now)) return;
+  if (held.height) now.style.height = held.height;
+  now.focus({ preventScroll: true });
+  // 保存以后服务端的文字去过首尾空白，原来的位置可能超出去
+  if (typeof held.start === 'number') now.setSelectionRange(Math.min(held.start, now.value.length), Math.min(held.end, now.value.length), held.direction ?? undefined);
+  now.scrollTop = held.top;
+  pane.scrollTop = held.paneTop;
+}
+
+function renderPane() { keepFocus($('pane'), drawPane); }
+
+function drawPane() {
   const pane = $('pane');
   if (!book) return pane.replaceChildren(el('div', { class: 'empty' }, '读取中…'));
   const st = book.state;
@@ -544,7 +599,10 @@ function docEditor(which, label, hint) {
   ta.value = docDrafts[which] ?? saved;
   const note = el('span');
   const count = el('span', { class: 'chars' });
-  const save = el('button', { id: `save-${which}`, type: 'button', disabled: savingDocs.has(which), onclick: () => saveDoc(which, ta, note, save) }, '保存');
+  const save = el('button', { id: `save-${which}`, type: 'button', disabled: savingDocs.has(which),
+    onclick: () => saveDoc(which, ta, note, save, docDrafts[which] === null ? saved : docBases[which] ?? undefined) }, '保存');
+  // 别处改过时照旧保存只会再被拒一次：“保存”收起来（Cmd/Ctrl+Enter 也不存），换成两个明确的选择
+  const conflict = docConflict(which) ? docConflictBox(which, ta, note) : null;
   const update = () => {
     const n = ta.value.trim().length;
     // 词条整份文件没有字数上限：提到的才放进提示词，上限是按每次调用算的
@@ -554,11 +612,33 @@ function docEditor(which, label, hint) {
     const dirty = docDrafts[which] !== null && docDrafts[which] !== saved;
     note.textContent = dirty ? '未保存' : docNotes[which];
     note.className = dirty ? 'dirty' : '';
+    if (conflict) {
+      conflict.hidden = !docConflict(which);
+      save.hidden = !conflict.hidden;
+    }
   };
-  ta.addEventListener('input', () => { docDrafts[which] = ta.value; docNotes[which] = ''; update(); });
-  ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save.click(); } });
+  ta.addEventListener('input', () => { setDocDraft(which, ta.value); update(); });
+  ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); if (!save.hidden) save.click(); } });
   update();
-  return el('div', { class: 'doc' }, el('label', { for: `doc-${which}` }, label), el('div', { class: 'hint' }, hint), ta, el('div', { class: 'bar' }, count, el('span', { class: 'grow' }), note, save));
+  return el('div', { class: 'doc' }, el('label', { for: `doc-${which}` }, label), el('div', { class: 'hint' }, hint), ta, conflict, el('div', { class: 'bar' }, count, el('span', { class: 'grow' }), note, save));
+}
+
+/** 这份文档在别处改过：不替作者决定用哪一份，给出两个选择，并让他看得到现在保存的是什么 */
+function docConflictBox(which, ta, note) {
+  // 下面给作者看的、和覆盖时当基准的是同一份：之后又在别处改过的话，还是会被拦下来，不会盖掉他没见过的内容
+  const current = book[which] ?? '';
+  const overwrite = el('button', { id: `overwrite-${which}`, type: 'button', class: 'small', disabled: savingDocs.has(which), onclick: () => saveDoc(which, ta, note, overwrite, current) }, '用我的覆盖');
+  const discard = el('button', { type: 'button', class: 'small', onclick: async () => {
+    if (savingDocs.has(which) || !confirm('放弃这份文档里还没保存的修改？')) return;
+    docDrafts[which] = null;
+    docBases[which] = null;
+    docNotes[which] = '';
+    if (!await refresh()) renderPane();
+  } }, '放弃我的修改，看现在保存的');
+  return el('div', { class: 'doc-conflict', role: 'status' },
+    el('div', {}, '这份文档在别处改过，没有保存。你的修改还在上面的框里。“别处”可能是另一个标签页、直接改的文件，也可能是 /focus 或者自动写的题材约定。'),
+    el('div', { class: 'choices' }, overwrite, discard),
+    el('details', {}, el('summary', {}, '现在保存的内容'), el('div', { class: 'saved-now' }, current || '（现在是空的）')));
 }
 
 // ---------- 词条 ----------
@@ -586,7 +666,7 @@ function lorePane() {
 
 // ---------- 人物关系 ----------
 /** relations.md 里作者写的每一行，去掉列表符号（和 relations.ts 的 authoredLines 一样） */
-const authoredLines = (doc) => doc.split('\n').map((l) => l.replace(/^\s*(?:[-*•·]|\d+[.、)])\s*/, '').trim()).filter(Boolean);
+const authoredLines = (doc) => doc.split('\n').map((l) => l.replace(/^\s*(?:[-+•·]|\*(?!\*)|\d+[.、)）．]|[①-⑳])\s*/, '').trim()).filter(Boolean);
 /** 关系按方向记（和 relations.ts 一样） */
 const sameDirection = (r, a, b) => r.a === a && r.b === b;
 
@@ -623,8 +703,7 @@ function relationsPane() {
 /** 把一条记下的关系放进作者写定的草稿里，作者看过、保存了才生效。 */
 function addToRelations(line) {
   const cur = (docDrafts.relations ?? book.relations).trim();
-  docDrafts.relations = cur ? `${cur}\n${line}` : line;
-  docNotes.relations = '';
+  setDocDraft('relations', cur ? `${cur}\n${line}` : line);
   renderPane();
   const ta = $('doc-relations');
   ta.scrollIntoView({ block: 'nearest' });
@@ -646,14 +725,22 @@ function genreCheckPanel() {
   const v = (s) => s.findings.filter((f) => f.kind === '违反').length;
   const bad = r.scenes.filter((s) => v(s) || s.error);
   const doubtful = r.scenes.filter((s) => !v(s) && !s.error && s.findings.length);
+  // 模型提了、但引用在正文里对不上（小模型常常转述而不是照抄）：没有计入，可也不能和“没有问题”的场次混在一起
+  const uncounted = r.scenes.filter((s) => !s.error && !s.findings.length && s.dropped > 0);
   const hooks = r.threads.filter((t) => t.kind === 'hook');
   const facts = r.threads.filter((t) => t.kind === 'fact');
   const when = new Date(r.checkedAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  // 这一次还在查（别的标签页发起的，或者查到一半刷新了页面）：读到的结果也带着 partial，但不是“上次没查完”
+  const checking = busy && String(busyLabel).startsWith('题材检查');
   box.append(el('div', { class: 'gc-summary' }, `${when} 查过 ${r.scenes.length} 场`,
-    r.scenes.length ? el('span', { class: `tag ${bad.length ? 'bad' : 'good'}` }, bad.length ? `${bad.length} 场超出约定` : '没有场次超出约定') : null,
+    r.partial ? el('span', { class: 'tag warn' }, checking ? '检查中' : '没查完') : null,
+    // 没查完的时候不说“没有场次超出约定”：那只是查到的这一部分
+    r.scenes.length && (bad.length || !r.partial) ? el('span', { class: `tag ${bad.length ? 'bad' : 'good'}` }, bad.length ? `${bad.length} 场超出约定` : '没有场次超出约定') : null,
     doubtful.length ? el('span', { class: 'tag warn' }, `${doubtful.length} 场存疑`) : null,
+    uncounted.length ? el('span', { class: 'tag warn' }, `${uncounted.length} 场有没计入的`) : null,
     hooks.length ? el('span', { class: 'tag bad' }, `悬念 ${hooks.length} 条`) : null,
     facts.length ? el('span', { class: 'tag bad' }, `事实 ${facts.length} 条`) : null));
+  if (r.partial) box.append(el('div', { class: 'gc-stale' }, checking ? '正在检查，下面是已经查到的部分。' : '上次检查没有查完，下面是已经查到的部分；再查一次会接着查。'));
   if (r.genre !== (book.genreUsed ?? book.genre)) box.append(el('div', { class: 'gc-stale' }, '查完以后题材约定改过，结果可能过时了，再查一次就好。'));
   if (r.outdated) box.append(el('div', { class: 'gc-stale' }, '书稿改过，已略去失效的结果。重新检查可以查到改写后的内容。'));
   const note = recordNoteEl(null, 'gc');
@@ -664,9 +751,11 @@ function genreCheckPanel() {
       v(s) ? el('span', { class: 'tag bad' }, `超出 ${v(s)} 处`) : null,
       s.findings.length - v(s) ? el('span', { class: 'tag warn' }, `存疑 ${s.findings.length - v(s)} 处`) : null,
       s.error ? el('span', { class: 'tag warn' }, '没查成') : null),
-    ...s.findings.map((f) => el('div', { class: 'text' }, `${f.kind === '违反' ? '✗' : '?'} “${f.evidence}”——${f.reason}`)));
+    ...s.findings.map((f) => el('div', { class: 'text' }, `${f.kind === '违反' ? '✗' : '?'} “${f.evidence}”——${f.reason}`)),
+    s.dropped > 0 ? el('div', { class: 'sub' }, `（模型另提了 ${s.dropped} 条，引用在正文里找不到或者重复，没有计入）`) : null);
   if (bad.length) box.append(el('div', { class: 'section-title' }, `超出约定的场次（${bad.length}）`), ...bad.map(sceneItem));
   if (doubtful.length) box.append(el('details', {}, el('summary', {}, `只有存疑的场次（${doubtful.length}）`), ...doubtful.map(sceneItem)));
+  if (uncounted.length) box.append(el('details', {}, el('summary', {}, `模型提过、但没有计入的场次（${uncounted.length}）：可以打开自己看一眼`), ...uncounted.map(sceneItem)));
 
   if (hooks.length) {
     const focus = docDrafts.focus ?? book.focus;
@@ -703,7 +792,9 @@ function focusDoneNote() {
     const FOCUS_MARKER = /^[ \t\u3000]*([-*·•]|\d+(?:[、)）]|\.(?!\d))|[（(]\d+[)）]|[①-⑳]|[一二三四五六七八九十]+、|[a-zA-Z][.)](?=\s))/;
     const indent = (l) => [...l.match(/^[ \t\u3000]*/)[0]].reduce((n, c) => n + (c === '\t' ? 4 : c === '\u3000' ? 2 : 1), 0);
     const kind = (l) => { const m = FOCUS_MARKER.exec(l)?.[1]; return m === undefined ? undefined : /^\d/.test(m) ? 'num' : /^[（(]/.test(m) ? 'paren' : /^[①-⑳]/.test(m) ? 'circle' : /^[一二三四五六七八九十]/.test(m) ? 'cn' : /^[a-zA-Z]/.test(m) ? 'alpha' : m; };
-    const all = text.trim().split(/\r?\n/);
+    // 文字在点的时候现取：这条提示画出来以后，作者可能又在框里写了几行（打字不重画面板）
+    const now = docDrafts.focus ?? book.focus;
+    const all = now.trim().split(/\r?\n/);
     const content = all.filter((l) => l.trim());
     // 第一行的缩进在保存时被去掉了：它是列表项时，按后面同一类列表项里最浅的缩进算
     const first = content[0];
@@ -718,8 +809,7 @@ function focusDoneNote() {
       under = done ? ind(line) : -1;
       if (!done) keep.push(line);
     }
-    docDrafts.focus = keep.join('\n').replace(/\n{3,}/g, '\n\n').trim();
-    docNotes.focus = '';
+    setDocDraft('focus', keep.join('\n').replace(/\n{3,}/g, '\n\n').trim());
     openDocs('focus');
   } }, '从草稿里删掉');
   return el('div', { class: 'gcheck' },
@@ -737,8 +827,7 @@ async function addToFocus(t) {
   const cur = (docDrafts.focus ?? book.focus).trim();
   if (cur.includes(t.text)) return;
   const line = `给这件旧事一个符合题材约定的解释：${t.text}`;
-  docDrafts.focus = cur ? `${cur}\n${line}` : line;
-  docNotes.focus = '';
+  setDocDraft('focus', cur ? `${cur}\n${line}` : line);
   openDocs('focus');
 }
 
@@ -752,19 +841,45 @@ const DOC_EXAMPLES = {
 };
 /** 还没保存的修改。面板会重画（写完一场、保存另一项、切换标签），所以修改不能只存在输入框里 */
 const docDrafts = { intent: null, genre: null, focus: null, relations: null, lore: null };
+/**
+ * 每份草稿开始时页面上的已保存内容，保存时带给服务端：之后这份文档在别处改过（另一个标签页、直接改文件、/focus、自动写的题材约定），
+ * 服务端就不写，不会被这份草稿整份盖掉。没有草稿时是 null
+ */
+const docBases = { intent: null, genre: null, focus: null, relations: null, lore: null };
 /** 保存后显示的提示，面板重画后还要能看到 */
 const docNotes = { intent: '', genre: '', focus: '', relations: '', lore: '' };
 const savingDocs = new Set();
 
-async function saveDoc(which, ta, note, button) {
+/** 改草稿都从这里走：草稿从无到有的那一刻记下基准。不能等保存时才取 book[which]，中间读过书稿的话，别处的修改已经在里面了 */
+function setDocDraft(which, text) {
+  if (docDrafts[which] === null) docBases[which] = book[which] ?? '';
+  docDrafts[which] = text;
+  docNotes[which] = '';
+}
+
+/** 这份草稿开始以后，文档在别处改过，而且和草稿不一样 */
+function docConflict(which) {
+  const saved = book[which] ?? '';
+  return docDrafts[which] !== null && docDrafts[which] !== saved && docBases[which] !== null && docBases[which] !== saved;
+}
+
+async function saveDoc(which, ta, note, button, base) {
   if (savingDocs.has(which)) return;
   savingDocs.add(which);
   button.disabled = true;
   const submitted = ta.value;
   try {
-    const r = await post('/api/doc', { which, text: submitted });
+    const r = await post('/api/doc', { which, text: submitted, base });
     if (!r.ok) {
-      note.textContent = `没保存：${(await r.json()).error}`;
+      const data = await r.json();
+      if (r.status === 409 && data.conflict && typeof data.current === 'string') {
+        // 别处改过，服务端没有写。草稿留着；记下现在保存的内容，编辑框旁边会给出两个选择
+        book[which] = data.current;
+        if (!docConflict(which)) docNotes[which] = '这份文档在别处改过，上面是现在保存的内容';
+        if (!await refresh()) renderPane();
+        return;
+      }
+      note.textContent = `没保存：${data.error}`;
       note.className = 'dirty';
       return;
     }
@@ -772,7 +887,8 @@ async function saveDoc(which, ta, note, button) {
       docDrafts[which] = null;
       docNotes[which] = '已保存，下一场开始用';
     }
-    await refresh();
+    // 存上了：这份文档原来的基准作废，读到书稿后再定（保存途中又改过的草稿，以刚存上的内容为基准）
+    await refresh({ saved: which });
     if (book?.intent) for (const n of document.querySelectorAll('.nudge')) n.remove();
   } catch {
     note.textContent = '没保存：连不上服务';
@@ -780,8 +896,11 @@ async function saveDoc(which, ta, note, button) {
   } finally {
     savingDocs.delete(which);
     button.disabled = false;
-    const current = $(`save-${which}`);
-    if (current) current.disabled = false;
+    // 保存途中面板重画过的话，新画的按钮是灰的（当时还在保存），在这里放开
+    for (const id of [`save-${which}`, `overwrite-${which}`]) {
+      const current = $(id);
+      if (current) current.disabled = false;
+    }
   }
 }
 
@@ -848,10 +967,34 @@ function closeReader() {
   return true;
 }
 $('readerClose').onclick = closeReader;
-$('reader').addEventListener('cancel', (e) => { e.preventDefault(); closeReader(); });
+/**
+ * Esc：拦下来，由 closeReader 问过再关。
+ * 连按两次 Esc 时第二次拦不住（上一次被拦下后没有新的操作，浏览器就直接关）：这时不再问，交给 readerClosed 把它重新打开
+ */
+function readerCancel(e) {
+  e.preventDefault();
+  // 关掉以后里面的滚动位置就没了，趁现在记下
+  if (readerView) readerView.top = $('reader').querySelector('.body').scrollTop;
+  if (e.cancelable) closeReader();
+}
+/**
+ * 阅读器关掉以后（close 事件是后到的）。closeReader、deleteScenes 自己关的时候 readerView 已经清了，这里什么都不做。
+ * readerView 还在，就是被浏览器直接关掉的：有没保存的改段，或者正在保存，就立刻重新打开。编辑框还在里面，字没有丢
+ */
+function readerClosed() {
+  const view = readerView;
+  const dialog = $('reader');
+  if (!view || dialog.open) return;
+  if (!view.pending && !paragraphDirty()) { readerView = null; return; }
+  dialog.showModal();
+  dialog.querySelector('.body').scrollTop = view.top ?? 0;
+  view.edit?.input.focus({ preventScroll: true });
+}
+$('reader').addEventListener('cancel', readerCancel);
+$('reader').addEventListener('close', readerClosed);
 
 async function readScene(index) {
-  const r = await fetch(`/api/scenes/${index}`);
+  const r = await api(`/api/scenes/${index}`);
   const s = await r.json();
   if (!r.ok) throw Object.assign(new Error(s.error ?? `HTTP ${r.status}`), { status: r.status });
   if (typeof s.rawText !== 'string' || !s.last || typeof s.last.revision !== 'string') {
@@ -1037,7 +1180,9 @@ async function saveParagraph() {
     const result = count > 1 ? `原第 ${p.number} 段已拆为 ${count} 段` : count === 0 ? `已移除原第 ${p.number} 段` : `第 ${p.number} 段已保存`;
     readerNote(`${result}，本场和后文的资料已更新。`);
   } catch (e) {
-    readerNote(saved ? `段落已保存，读回最新正文失败：${e.message}。请重新打开本场。` : `未能确认保存：${e.message}。修改仍在编辑框中。`, true);
+    // 原因自己带着句号的（比如换了书的那一句）先去掉，免得连着两个
+    const why = String(e.message).replace(/。$/, '');
+    readerNote(saved ? `段落已保存，读回最新正文失败：${why}。请重新打开本场。` : `未能确认保存：${why}。修改仍在编辑框中。`, true);
     if (!saved) $('readerNote').append(' ', el('button', { class: 'small', type: 'button', onclick: () => {
       input.focus(); input.select();
     } }, '选中修改稿以便复制'));
@@ -1053,6 +1198,12 @@ const sceneRange = (from, to) => from === to ? `第 ${from} 场` : `第 ${from}�
 async function deleteScenes(onlyOne) {
   const view = readerView;
   if (busy || view.pending) return;
+  if (otherBook) {
+    // 地址上换了书：直接说明，不先问“确认删除”
+    await refresh();
+    if (otherBook) return readerNote(otherBookText(), true);
+    if (busy || view.pending || readerView !== view) return;
+  }
   const { index, last } = view;
   const range = sceneRange(index, onlyOne ? index : last.index);
   const effect = onlyOne && index < last.index
@@ -1068,7 +1219,7 @@ async function deleteScenes(onlyOne) {
     $('reader').close();
     addCard('已删除').append(el('div', { class: 'info' }, `${range}的原稿已归档。`));
   } catch (e) {
-    readerNote(`未能确认删除：${e.message}。请核对最新场次后再操作。`, true);
+    readerNote(`未能确认删除：${String(e.message).replace(/。$/, '')}。请核对最新场次后再操作。`, true);
   } finally {
     view.pending = false;
     setBusy(false);
@@ -1079,53 +1230,151 @@ $('readerRemove').onclick = () => deleteScenes(true);
 $('readerTruncate').onclick = () => deleteScenes(false);
 
 // ---------- 状态 ----------
-async function refresh() {
+/** 定时器触发的那种读书稿：读到的和页面上的一样就不重画 */
+function pollBook() { return refresh({ poll: true }); }
+/** 两次读到的书稿是不是一样（“正在处理什么”不算，它显示在状态栏，不在面板里） */
+function sameBook(a, b) { return JSON.stringify({ ...a, busy: null }) === JSON.stringify({ ...b, busy: null }); }
+/** 别处调的 refresh() 之后面板应该已经重画（“已保存”、刚删掉的记录靠它才显示）。那一次没读成的话记在这里，下一次读成了补上 */
+let redrawOwed = false;
+/** 面板里正在用输入法组字的那个框，和组字期间欠下的重画 */
+let composing = null;
+let paneOwed = false;
+/** 读书稿失败时已经在对话里说过的原因 */
+let bookError = '';
+
+/** 读到新书稿后重画右边。输入法正在面板的框里组字时，面板先欠着：这时把框换掉，组到一半的字就没了 */
+function redrawSide() {
+  renderTabs();
+  paneOwed = Boolean(composing?.isConnected) && document.activeElement === composing;
+  if (!paneOwed) renderPane();
+}
+
+function watchComposition(pane) {
+  pane.addEventListener('compositionstart', (e) => { composing = e.target; });
+  pane.addEventListener('compositionend', () => {
+    composing = null;
+    // 稍等一下再补画：有的浏览器在 compositionend 之后才触发最后一次 input（那时字才记进草稿）；点按钮结束组字的，也让这一下点击先落到按钮上
+    setTimeout(() => {
+      if (!paneOwed || composing) return;
+      paneOwed = false;
+      renderPane();
+    }, 300);
+  });
+}
+watchComposition($('pane'));
+
+async function refresh(why = {}) {
   const request = ++bookRequest;
+  if (why.saved) docBases[why.saved] = null;
+  if (!why.poll) redrawOwed = true;
+  let same = false;
   let r;
   try {
     r = await fetch('/api/book');
     if (request !== bookRequest) return false;
     if (r.status === 409) {
       clearTimeout(busyTimer);
-      busyTimer = setTimeout(refresh, 500);
+      busyTimer = setTimeout(pollBook, 500);
       if (!localBusy) setBusy(true, '正在更新书稿', true);
       return false;
     }
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    if (!r.ok) {
+      // 服务端在运行，是这本书读不出来（比如 book.json 改坏了）：说出它给的原因。zod 的报错是多行的，压成一行再截短
+      const said = String((await r.json().catch(() => null))?.error ?? `HTTP ${r.status}`).replace(/\s+/g, ' ').trim();
+      if (request !== bookRequest) return false;
+      const reason = said.length > 200 ? `${said.slice(0, 200)}…` : said;
+      showStatus(`读取书稿失败：${reason}`, true);
+      // 同一个原因只在对话里说一次；这里不自动重试，不然会一直刷同一个错误
+      if (reason !== bookError) addCard('读取书稿失败').append(el('div', { class: 'error' }, reason), el('div', { class: 'info' }, 'nh serve 还在运行，是这本书读不出来。改好以后刷新页面。'));
+      bookError = reason;
+      return false;
+    }
     const next = await r.json();
     if (request !== bookRequest) return false;
+    bookError = '';
+    // 同一个地址换成了另一本书：不能悄悄换过去。这一页没保存的修改会跟着显示在那本书的编辑框里，再点保存就写进去了
+    if (pageBookId !== undefined && next.bookId !== pageBookId) {
+      enterOtherBook(next.title);
+      return false;
+    }
+    if (otherBook) {
+      // 原来那本书又回到这个地址了
+      otherBook = null;
+      $('otherBook').hidden = true;
+      showBusy();
+    }
+    pageBookId ??= next.bookId;
     if (searchedTerm && book) {
       const old = book.state.scenes;
       const changed = old.length !== next.state.scenes.length || old.some((s, i) =>
         s.index !== next.state.scenes[i].index || sceneTarget(s).revision !== sceneTarget(next.state.scenes[i]).revision);
       if (changed) resetBookSearch('书中场次已更新，请重新搜索。');
     }
+    // 草稿的基准跟着整理：没有草稿就没有基准；基准空着的（刚存上）和草稿已经与读到的内容相同的，以读到的为准
+    for (const w of Object.keys(docBases)) {
+      const saved = next[w] ?? '';
+      if (docDrafts[w] === null) docBases[w] = null;
+      else if (docBases[w] === null || docDrafts[w] === saved) docBases[w] = saved;
+    }
+    // 服务端忙的时候每 1.5 秒读一次：内容没变还重画的话，面板里的框不停被换掉，没法在里面打字
+    same = !redrawOwed && book !== null && sameBook(book, next);
     book = next;
     activateDraftBook();
   } catch (e) {
     if (request !== bookRequest) return false;
-    $('dot').classList.add('busy');
-    $('statusText').textContent = '连不上服务，确认 nh serve 还在运行后刷新页面';
+    showStatus('连不上服务，确认 nh serve 还在运行后刷新页面', true);
     return false;
   }
   document.title = `${book.title} · novel-harness`;
   $('title').textContent = book.title;
+  $('title').title = book.title;
   $('meta').textContent = `${book.state.scenes.length} 场 · ${num(book.totalChars)} 字 · 模型 ${book.model} · 每场约 ${book.sceneChars} 字${book.consistencyCheck ? '' : ' · 一致性检查已关闭'}`;
   clearTimeout(busyTimer);
   if (!localBusy) {
     setBusy(Boolean(book.busy), book.busy, true);
-    if (book.busy) busyTimer = setTimeout(refresh, 1500);
+    if (book.busy) busyTimer = setTimeout(pollBook, 1500);
   } else updateSceneActions();
-  renderTabs();
-  renderPane();
+  if (same) return true;
+  redrawOwed = false;
+  redrawSide();
   return true;
 }
+
+/** 地址换了书以后，状态栏、页面顶上的提示和每一次被拦下的操作都说这一句 */
+function otherBookText() {
+  const theirs = otherBook.title === undefined ? '另一本书' : otherBook.title === book.title ? `另一本同名的《${otherBook.title}》` : `《${otherBook.title}》`;
+  return `这个地址现在打开的是${theirs}，这一页还是《${book.title}》的内容。没保存的修改还在这一页，可以先复制出来；刷新页面后看到的是${theirs}。`;
+}
+
+function enterOtherBook(title) {
+  otherBook = { title };
+  clearTimeout(busyTimer);
+  $('otherBook').textContent = otherBookText();
+  $('otherBook').hidden = false;
+  // 原来那本书的服务忙不忙已经无从知道，不再等它：按钮照常能点，点了得到的是上面这句话
+  if (localBusy) showBusy();
+  else setBusy(false, '', true);
+}
+
+/** 状态栏只有一行，放不下的用省略号，完整的话放在 title 里 */
+function showStatus(text, attention) {
+  $('dot').classList.toggle('busy', attention);
+  $('statusText').textContent = text;
+  $('statusText').title = attention ? text : '';
+}
+
+function showBusy() {
+  if (otherBook) showStatus(otherBookText(), true);
+  else showStatus(busy ? `正在处理：${busyLabel}` : '空闲', busy);
+}
+// 换了书以后回到这一页时再读一次：原来那本书重新打开了的话，这一页恢复正常
+document.addEventListener('visibilitychange', () => { if (otherBook && !document.hidden) refresh(); });
 
 function setBusy(on, label, fromServer = false) {
   if (!fromServer) localBusy = on;
   busy = on;
-  $('dot').classList.toggle('busy', on);
-  $('statusText').textContent = on ? `正在处理：${label}` : '空闲';
+  busyLabel = label;
+  showBusy();
   $('send').disabled = on;
   for (const b of document.querySelectorAll('.quick button, button[data-busy]')) b.disabled = on;
   $('assistToggle').disabled = !book?.bookId;
@@ -1149,8 +1398,27 @@ function addCard(label) {
   return card;
 }
 
+function bookHeader() { return pageBookId ? { 'x-nh-book': pageBookId } : {}; }
+
+/**
+ * 这一页发给服务端的请求都从这里走（读书稿的 /api/book 除外，要靠它发现地址上换了书）：带上这一页是哪本书的。
+ * 地址上已经是另一本书时不发，回一个和服务端一样的拒绝（409，otherBook），调用的地方照常把 error 显示出来
+ */
+async function api(url, init = {}) {
+  // 已经知道换了书：再读一次书稿，作者可能把原来那本书重新打开了
+  if (otherBook) await refresh();
+  if (!otherBook) {
+    const r = await fetch(url, { ...init, headers: { ...init.headers, ...bookHeader() } });
+    if (r.status !== 409 || !(await r.clone().json().catch(() => null))?.otherBook) return r;
+    // 服务端说这是另一本书：读一次书稿，知道是哪一本
+    await refresh();
+    if (!otherBook) enterOtherBook();
+  }
+  return new Response(JSON.stringify({ error: otherBookText(), otherBook: true }), { status: 409, headers: { 'content-type': 'application/json' } });
+}
+
 function post(url, body, headers = {}) {
-  return fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+  return api(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
 }
 
 async function* jsonLines(response) {
@@ -1176,41 +1444,90 @@ async function* jsonLines(response) {
 const ASSIST_LABEL = { polish: '润色我写的这一场', expand: '扩写我写的框架', keep: '原样收下我写的这一场' };
 const countChars = (t) => t.replace(/\s/g, '').length;
 
+/** 撤回和重写的命令（别名和 session.ts 的 ALIASES 一致）。只有这两个能带场次，别的带了服务端会回 400 */
+const LAST_SCENE_COMMAND = /^[/／]\s*(undo|撤回|rewrite|重写)(?=\s|$)/i;
 /**
- * 把一条输入交给服务端，按行读回进度并画出来。
+ * 撤回、重写针对的是页面上看到的最后一场：带上它的场号和版本。
+ * 页面过期了（别的标签页或终端撤回过、又写了新的），服务端会拒绝并提示，不会动到作者没见过的那一场
+ */
+function lastSceneTarget(input) {
+  const last = book?.state.scenes.at(-1);
+  return last && LAST_SCENE_COMMAND.test(input) ? sceneTarget(last) : undefined;
+}
+
+/**
+ * 把一条输入交给服务端，按行读回进度并画出来。没发出去或者被服务端拒了返回 false。
  * assist：辅助创作时作者写的那一场（{ mode, draft }），和命令一起发过去。
  */
 async function act(input, expectedScene, assist) {
   if (busy) return;
+  if (!assist) expectedScene ??= lastSceneTarget(input);
+  // 页面上一场都没有，没有场次可带：撤回、重写发出去之前先读一次书稿。
+  // 别处已经写了的话不发，免得动到作者没在这一页见过的那一场
+  if (!assist && !expectedScene && book && !book.state.scenes.length && LAST_SCENE_COMMAND.test(input)) {
+    await refresh();
+    const unseen = book.state.scenes.length;
+    if (unseen) {
+      addUser(input);
+      addCard('没有执行').append(el('div', { class: 'error' }, `这一页打开时书里还没有场次，现在读到别处已经写了 ${unseen} 场，右边“各场”已经更新。先看一眼，再发一次。`));
+      return false;
+    }
+  }
   const note = assist ? input.replace(/^\S+\s*/, '') : '';
   addUser(assist ? `${ASSIST_LABEL[assist.mode]}（${num(countChars(assist.draft))} 字）${note ? `\n要求：${note}` : ''}` : input);
   let r;
-  if (assist) setBusy(true, ASSIST_LABEL[assist.mode]);
+  // 一进来就置忙，不等服务端的 action 事件：撤回十几毫秒就做完，等的话按钮来不及变灰
+  setBusy(true, assist ? ASSIST_LABEL[assist.mode] : input);
+  // 交出去之前在这份草稿上记一笔。页面这时被刷新、连接断了，服务端照样会把它写完；回来以后原稿还在框里，靠这个记号提示“这份已经交过”
+  if (assist) assist.store.mark(assist.snapshot, { mode: assist.mode, at: Date.now() });
   try {
     r = await post('/api/act', { input, expectedScene, ...(assist ? { draft: assist.draft, bookId: assist.bookId } : {}) });
   } catch (e) {
-    if (assist) setBusy(false);
+    setBusy(false);
+    if (assist) notSubmitted(assist);
     addCard('没有执行').append(el('div', { class: 'error' }, '连不上服务，确认 nh serve 还在运行。'));
-    return;
+    return false;
   }
   if (!r.ok) {
-    if (assist) setBusy(false);
+    setBusy(false);
+    if (assist) notSubmitted(assist);
     const j = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
     addCard('没有执行').append(el('div', { class: 'error' }, j.error));
-    return;
+    // 409 多半是服务端正忙着别的标签页的动作：读一次书稿，页面显示它的“正在处理”并开始轮询，忙完自己恢复
+    if (r.status === 409 && !j.otherBook) await refresh();
+    return false;
   }
   const view = new Turn(assist);
+  // 服务端明说出错、而且书稿还没动过：这份草稿确定没有存成
+  let stored = false;
+  let refused = false;
   try {
-    for await (const event of jsonLines(r)) await view.handle(event);
+    for await (const event of jsonLines(r)) {
+      if (event.type === 'state' || event.type === 'scene') stored = true;
+      else if (event.type === 'error') refused = !stored;
+      await view.handle(event);
+    }
   } catch (e) {
-    view.fail(`连接断开：${e.message}。正在写的一场会在服务端写完并保存，刷新页面就能看到。`);
+    view.fail(`连接断开：${e.message}。服务端不会因此停下：正在写的一场写成了就会保存，没写成就没有。刷新页面，看“各场”里有没有多出来。`);
   }
   view.finish();
   if (assist && view.done && !view.failed) {
     assist.store.clear(assist.snapshot);
     if (draftStore === assist.store && !draftStore.current) displayDraft();
   } else if (assist && draftStore === assist.store) showAssist(true);
+  // 没等到结果的（连接断了）记号留着；原稿不因为猜测被清掉
+  if (assist && refused) notSubmitted(assist);
+  else if (assist) updateSubmitted();
   await refresh();
+  // 带着场次的撤回、重写，服务端什么都没动就报了错（多半是页面过期，这时右边已经读到最新的场次）：
+  // 和没发出去一样算“没有执行”，手打的“/重写 方向”由 submitInput 放回输入框
+  if (refused && expectedScene) return false;
+}
+
+/** 这份草稿确定没有存成：去掉“已经提交过”的记号 */
+function notSubmitted(assist) {
+  assist.store.mark(assist.snapshot, null);
+  updateSubmitted();
 }
 
 /** 服务端算好的差别（见 text.ts 的 diffText）画成节点：原稿里有、现在没有的放在 del 里，现在多出来的放在 ins 里。 */
@@ -1365,21 +1682,25 @@ function autosize() {
   input.style.height = `${Math.min(input.scrollHeight, 160)}px`;
   input.style.overflowY = input.scrollHeight > 160 ? 'auto' : 'hidden';
 }
-/** 方向或当前重点写得太长时当场提示：超出的部分规划看不到，不用等发出去才知道 */
+/** 方向、当前重点或者提问写得太长时当场提示：超出的部分规划（或者回答问题的模型）看不到，不用等发出去才知道 */
 function lengthNote() {
   const text = input.value.trim();
   const note = $('inputNote');
-  const cmd = /^[/／](\S+)\s*/.exec(text);
+  // 斜杠后面可以有空格，和 session.ts 的 parseInput 一样
+  const cmd = /^[/／]\s*(\S*)\s*/.exec(text);
   const body = cmd ? text.slice(cmd[0].length) : text;
   const isFocus = cmd && /^(focus|重点|当前重点)$/i.test(cmd[1]);
   const isDirection = !isFocus && (!cmd || /^(next|rewrite|下一场|重写)$/i.test(cmd[1])) && !/[?？]$/.test(text);
-  const limit = isFocus ? (book?.limits?.focus ?? 400) : isDirection ? (book?.limits?.direction ?? 500) : Infinity;
+  // 提问的认法也和 parseInput 一样：/ask、/问 后面的，或者不是命令、以问号结尾的整句。旧版服务端不给这个上限，就不提示
+  const isQuestion = cmd ? /^(ask|问)$/i.test(cmd[1]) : /[?？]$/.test(text);
+  const limit = isFocus ? (book?.limits?.focus ?? 400) : isDirection ? (book?.limits?.direction ?? 500) : isQuestion ? (book?.limits?.question ?? Infinity) : Infinity;
   const over = body.length > limit;
   note.hidden = !over;
   if (over) {
     note.textContent = isFocus
       ? `当前重点有 ${num(body.length)} 字，超过 ${limit} 字：会原样保存，但规划放不下全部，先去掉已经做到的行，还不够就截掉末尾。`
-      : `方向有 ${num(body.length)} 字，超过 ${limit} 字：规划只看得到前面的部分。要紧的话放在前面；要一直记住的，写进作者意图或当前重点。`;
+      : isQuestion ? `提问有 ${num(body.length)} 字：提问只会用到前 ${limit} 个字，要问的话放在最前面。`
+        : `方向有 ${num(body.length)} 字，超过 ${limit} 字：规划只看得到前面的部分。要紧的话放在前面；要一直记住的，写进作者意图或当前重点。`;
   }
 }
 input.addEventListener('input', autosize);
@@ -1389,16 +1710,34 @@ input.addEventListener('keydown', (e) => {
   // 不然打到一半的方向会被发出去，开始写一整场
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); $('form').requestSubmit(); }
 });
-$('form').addEventListener('submit', (e) => {
+async function submitInput(e) {
   e.preventDefault();
   const text = input.value.trim();
   if (!text || busy) return;
   input.value = '';
   autosize();
   lengthNote();
-  act(text);
-});
-for (const b of document.querySelectorAll('.quick button[data-cmd]')) b.addEventListener('click', () => act(b.dataset.cmd));
+  // 没有执行：把原文放回去，不用从上面的气泡里再抄一遍。等的时候作者又打了新字就不动
+  if (await act(text) === false && !input.value) {
+    input.value = text;
+    autosize();
+    lengthNote();
+  }
+}
+$('form').addEventListener('submit', submitInput);
+/** 快捷栏的一次动作刚结束，按钮又能点了：这之后一小会儿的点击不算，免得双击“撤回最后一场”连撤两场（撤回十几毫秒就做完） */
+let quickQuietUntil = 0;
+async function quickAct(cmd, e) {
+  // 双击的第二下 detail 是 2；键盘触发的点击是 0，照常放行
+  if (e.detail > 1 || performance.now() < quickQuietUntil) return;
+  quickQuietUntil = Infinity;
+  try {
+    await act(cmd);
+  } finally {
+    quickQuietUntil = performance.now() + 600;
+  }
+}
+for (const b of document.querySelectorAll('.quick button[data-cmd]')) b.addEventListener('click', (e) => quickAct(b.dataset.cmd, e));
 
 // ---------- 我来写这一场 ----------
 const draftBox = $('draft');
@@ -1418,6 +1757,14 @@ function displayDraft() {
   countDraft();
   showAssist(Boolean(draftStore?.current));
   updateRecovery();
+  updateSubmitted();
+}
+/** 现在这份草稿交过一次、不知道结果（当时页面刷新了，或者连接断了）：在原稿面板里说明。只提示，不替作者清掉 */
+function updateSubmitted() {
+  const submitted = draftStore?.current?.submitted;
+  const note = $('draftSubmitted');
+  note.hidden = !submitted;
+  if (submitted) note.textContent = `这份草稿${submitted.at < performance.timeOrigin ? '在刷新前' : ''}已经提交过，这一页没有等到结果。先看右边“各场”里是不是多了一场：服务端没有停的话会把它写完，多出来的一场就是它，这时原稿可以自己清空，再提交一次会多出重复的一场。状态栏回到“空闲”以后“各场”里还是没有多，就是没有存成，可以再提交。原稿留在这里没有动。`;
 }
 const legacyKey = () => 'nh-draft:' + book.title;
 function legacyDraft() {
@@ -1457,6 +1804,7 @@ window.addEventListener('storage', (event) => {
 function rememberDraft() {
   draftStore?.save(draftBox.value, assistNote.value);
   updateRecovery();
+  updateSubmitted();
 }
 function countDraft() {
   const n = countChars(draftBox.value);
@@ -1474,16 +1822,18 @@ function showAssist(on) {
 $('assistToggle').addEventListener('click', () => showAssist($('assist').hidden));
 draftBox.addEventListener('input', () => { countDraft(); rememberDraft(); });
 assistNote.addEventListener('input', rememberDraft);
-for (const b of document.querySelectorAll('button[data-assist]')) b.addEventListener('click', () => {
+function submitAssist(mode) {
   const draft = draftBox.value;
   if (busy || !draftStore) return;
   if (!draft.trim()) return void draftBox.focus();
-  const mode = b.dataset.assist;
   // 原样收下不改字，用不上要求
   const note = mode === 'keep' ? '' : assistNote.value.trim().replace(/\s+/g, ' ');
   if (draftStore.current?.draft !== draft || draftStore.current?.note !== assistNote.value) rememberDraft();
+  // 这份稿交过一次、结果不明：再交之前问一次，免得多出重复的一场
+  if (draftStore.current?.submitted && !confirm('这份草稿已经提交过，服务端很可能已经把它存成了一场：先看看右边“各场”里是不是多了一场。\n\n再提交一次会多出重复的一场，还要提交吗？')) return;
   act(`/${mode}${note ? ` ${note}` : ''}`, undefined, { mode, draft, bookId: draftBookId, store: draftStore, snapshot: draftStore.current });
-});
+}
+for (const b of document.querySelectorAll('button[data-assist]')) b.addEventListener('click', () => submitAssist(b.dataset.assist));
 
 (async () => {
   renderTabs();

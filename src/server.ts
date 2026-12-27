@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { sceneRevision, SceneTargetSchema, type Book } from './book.js';
@@ -19,12 +19,19 @@ import { editParagraph, removeScene, truncateScenes } from './manuscript.js';
 import { searchManuscript } from './manuscript-search.js';
 import { putBackFact, putBackHook, removeFact, removeHook } from './removed.js';
 import { describeAction, parseInput, runAction, withDraft } from './session.js';
-import { countChars, diffText } from './text.js';
+import { clip, countChars, diffText } from './text.js';
 
 const PAGE = join(dirname(fileURLToPath(import.meta.url)), '..', 'web', 'index.html');
 const MAX_BODY = 64 * 1024;
 // 段落编辑会同时提交原段和新段，词条编辑会提交整份文档。
 const MAX_TEXT_BODY = 4 * 1024 * 1024;
+/**
+ * 超限的请求体要读完丢掉，这条连接才能接着用，客户端也才稳定收得到 413。最多陪读这么多：
+ * 声明的长度比它还大的不读；没声明长度、读到这么多还没完的（一直不结束的分块上传）直接断开。
+ */
+const DISCARD_MAX = 64 * 1024 * 1024;
+/** “正在处理”的标签最多多少字 */
+const BUSY_LABEL_MAX = 60;
 const ParagraphSchema = z.object({
   start: z.number().int().nonnegative(), end: z.number().int().positive(),
   original: z.string().min(1), replacement: z.string(),
@@ -37,25 +44,76 @@ const RecordSchema = z.discriminatedUnion('kind', [
     evidence: z.string().nullable().optional(), revision: z.string().min(1) }),
 ]);
 
+/** 每个响应都带：不让浏览器自己猜内容类型，也不让别的来源把这里的响应当成脚本、图片之类的资源读进去。 */
+const GUARD = { 'x-content-type-options': 'nosniff', 'cross-origin-resource-policy': 'same-origin' } as const;
+
+/**
+ * 页面的内容安全策略。页面只有它自己这一个文件：几段内联脚本、一段内联样式，不引用任何外部的东西。
+ * - 脚本按内容的 sha256 放行（每次按送出去的页面现算，页面改了不用动这里；算不准的写法会报错，见函数里的说明），别的脚本一律不执行：
+ *   万一哪天页面把正文或模型的输出当成 HTML 插了进去，里面带的脚本也跑不起来。
+ * - connect-src 只留同源：页面上的东西发不到别处去。
+ * - frame-ancestors：不许别的页面用 iframe 套住它。套住以后里面的按钮发的是同源请求，Origin 检查拦不住。
+ * 以后给页面加外部的脚本、图片或字体，要在这里放行，否则浏览器不加载（控制台里有提示）。
+ */
+export function pageSecurityPolicy(html: string): string {
+  // 浏览器算的是 <script> 和 </script> 之间的原文，换行先统一成 \n
+  const text = html.replace(/\r\n?/g, '\n');
+  // 开始标签：<script 后面是空白、/ 或 >（<script-x> 不是），带引号的属性值里可以有 >；结束标签：</script 加空白、/ 或 >
+  const found = [...text.matchAll(/<script(?=[\t\n\f />])(?:[^>"']|"[^"]*"|'[^']*')*>([\s\S]*?)<\/script[\t\n\f />]/gi)];
+  // 这条正则不是 HTML 解析器：注释、<style>、<textarea>、别的标签的属性值、脚本自己的字符串和注释里一提到 <script，
+  // 它找到的“脚本”就可能和浏览器认的不是同一段，算出来的 sha256 放行不了页面自己的脚本，打开是一张不会动的页面。
+  // 所以要求每一处 <script 都正好是一段找得到头尾的脚本的开头；不是就报错，不送出一张脚本被拦掉的页面
+  const mentions = text.match(/<script(?=[\t\n\f />])/gi)?.length ?? 0;
+  if (mentions !== found.length) {
+    throw new Error('页面 web/index.html 里的脚本没法按内容放行：除了每段脚本自己的开始标签，别处不能出现 <script 字样'
+      + '（注释、样式、属性值、输入框里的文字、脚本里的字符串和注释都算），每段脚本也都要有 </script>。'
+      + `现在有 ${mentions} 处 <script，其中能认出来的脚本 ${found.length} 段。把多出来的那几处改个写法（比如写成“script 标签”）。`);
+  }
+  const scripts = found.map((m) => `'sha256-${createHash('sha256').update(m[1]!, 'utf8').digest('base64')}'`);
+  return [
+    "default-src 'none'",
+    `script-src ${scripts.length ? scripts.join(' ') : "'none'"}`,
+    "style-src 'unsafe-inline'",
+    "connect-src 'self'",
+    "img-src 'self'",
+    "base-uri 'none'",
+    "form-action 'none'",
+    "frame-ancestors 'none'",
+  ].join('; ');
+}
+
 function send(res: ServerResponse, status: number, body: unknown): void {
-  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...GUARD });
   res.end(JSON.stringify(body));
 }
 
 function startStream(res: ServerResponse) {
-  res.writeHead(200, {
-    'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff',
-  });
+  res.writeHead(200, { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store', ...GUARD });
 }
 
 async function readJson(req: IncomingMessage, limit: number): Promise<Record<string, unknown>> {
+  const tooBig = () => Object.assign(new Error('请求太大'), { status: 413 });
+  // 声明的长度大到不值得读完再丢的：不读，直接拒绝，没读的请求体由 Node 在响应结束时丢掉。
+  // 只是超过上限的不走这条路：请求体没读完就回应，不保持连接的客户端常常还没读到 413，连接就先被重置了
+  if (Number(req.headers['content-length']) > DISCARD_MAX) throw tooBig();
   let size = 0;
   const chunks: Buffer[] = [];
   for await (const c of req) {
     size += (c as Buffer).length;
-    if (size > limit) throw Object.assign(new Error('请求太大'), { status: 413 });
-    chunks.push(c as Buffer);
+    if (size <= limit) {
+      chunks.push(c as Buffer);
+      continue;
+    }
+    // 不能在这里抛：中途退出循环会销毁请求流，剩下的请求体留在连接里没人读，这条连接上的下一个请求要卡到超时才被重置。
+    // 所以丢掉已经收下的，接着读完（不占内存），读完再拒绝
+    chunks.length = 0;
+    if (size > DISCARD_MAX) {
+      // 没声明长度、一直不结束的分块上传：不陪它读下去，断开这条连接
+      req.socket.destroy();
+      break;
+    }
   }
+  if (size > limit) throw tooBig();
   let data;
   try {
     data = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
@@ -85,8 +143,15 @@ async function bookInfo(book: Book, busy: string | null, bookId: string) {
     loreInfo: parseLore(await book.controlDoc('lore')),
     /** 关掉人物关系时，写作不记也不用 */
     relationsOn: cfg.relations,
-    /** 最近一次题材检查的结果；没查过是 null */
-    genreCheck: await readGenreCheck(book, state),
+    /**
+     * 最近一次题材检查的结果；没查过是 null。
+     * 这只是一份随时能重查的结果：读不出来（比如 genre-check.json 被手工改坏了）就当成没查过，不能让整本书在网页上打不开。
+     * 带 status 的错误（书正在写入的 409）照常抛，页面会稍后再读
+     */
+    genreCheck: await readGenreCheck(book, state).catch((e: unknown) => {
+      if ((e as { status?: number } | null)?.status) throw e;
+      return null;
+    }),
     /** 检查时实际用的题材约定（genre.md 超过上限时只用前面一截）：页面拿它判断查完以后改没改过 */
     genreUsed: genreUsed(await book.controlDoc('genre')),
     /** 写作时每份控制文档最多用多少字，超出的部分会被截掉 */
@@ -96,6 +161,8 @@ async function bookInfo(book: Book, busy: string | null, bookId: string) {
       draft: LIMITS.draft,
       /** 一次调用里词条合计最多放多少字、一条词条的写法最多用多少字 */
       lore: LIMITS.lore, loreText: LORE_TEXT_MAX,
+      /** 对话里的提问最多用多少字，后面的模型看不到 */
+      question: LIMITS.question,
     },
     totalChars: state.scenes.reduce((n, s) => n + s.chars, 0),
     orphans: await book.orphanScenes(state),
@@ -108,21 +175,53 @@ export interface ServeOptions { makeLlm: () => Promise<Llm> }
 
 export function createBookServer(book: Book, opts: ServeOptions): Server {
   let busy: string | null = null;
-  const bookId = createHash('sha256').update(realpathSync(book.dir)).digest('hex');
+  // 用系统的 realpath：不分大小写的文件系统上（macOS 默认就是），./My-Book 和 ./my-book 是同一个文件夹，
+  // 它还原成盘上的写法；JS 版只解析符号链接，照抄命令行里的大小写，同一本书换个写法重启就成了“另一本书”
+  const bookId = createHash('sha256').update(realpathSync.native(book.dir)).digest('hex');
+  /**
+   * 页面带来的书的标识对不上：同一个地址先后打开过两本书，前一本书的页面还开着，它的保存和命令不能落在现在这本书上。
+   * 没带就不比（终端和脚本不带）。
+   */
+  const otherBook = (claimed: unknown) => claimed !== undefined && claimed !== bookId;
+  const refuseOtherBook = (res: ServerResponse) => send(res, 409, {
+    error: '这个地址现在打开的是另一本书，这一步没有执行。请刷新页面；没保存的修改和草稿还在这一页。', otherBook: true,
+  });
+  /**
+   * 给页面的报错。book.ts 的报错是给终端写的，带着文件的完整路径，Node 自己的 ENOENT、EACCES 也带：
+   * 页面上只留相对书的文件夹的写法（state.json、scenes/0002.txt），不把书放在这台机器的什么位置带出去。
+   * 书的文件夹本身写成它的名字。长的先换：解析过符号链接的写法可能以另一种写法开头（/private/var 和 /var）
+   */
+  const roots = [...new Set([book.dir, realpathSync(book.dir)])].filter((r) => r.length > 1).sort((a, b) => b.length - a.length);
+  const forPage = (e: unknown): string => {
+    let message = e instanceof Error ? e.message : String(e);
+    for (const root of roots) message = message.split(root + sep).join('').split(root).join(basename(root));
+    return message;
+  };
 
   return createServer(async (req, res) => {
     try {
-      // 只接受用本机地址访问：挡住借别的域名指向 127.0.0.1 的请求
+      // 只接受用本机地址访问：挡住借别的域名指向 127.0.0.1 的请求。端口可以没有：服务开在 80 端口时浏览器不带
       const host = req.headers.host ?? '';
-      if (!/^(127\.0\.0\.1|localhost|\[::1\]):\d+$/.test(host)) return send(res, 403, { error: '只接受本机访问' });
+      if (!/^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(host)) return send(res, 403, { error: '只接受本机访问' });
       const url = new URL(req.url ?? '/', `http://${host}`);
 
       if (req.method === 'GET') {
         if (url.pathname === '/') {
-          res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
-          return res.end(await readFile(PAGE));
+          // 先读页面再写响应头：读不出来时还能回一个正常的报错
+          const page = await readFile(PAGE).catch((e: NodeJS.ErrnoException) => {
+            // Node 的报错里是程序装在本机什么位置，页面上不需要
+            throw new Error(`页面文件 web/index.html 读不出来（${e.code ?? '原因不明'}）：程序的 web 文件夹可能不完整，或者没有读的权限。`);
+          });
+          res.writeHead(200, {
+            'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', ...GUARD,
+            // 不许嵌进别的页面（老浏览器看 x-frame-options，新的看 CSP 里的 frame-ancestors），也不执行页面自己以外的脚本
+            'x-frame-options': 'DENY', 'content-security-policy': pageSecurityPolicy(page.toString('utf8')),
+          });
+          return res.end(page);
         }
         if (url.pathname === '/api/book') return send(res, 200, await book.readConsistent(() => bookInfo(book, busy, bookId)));
+        // 上面两个不比标识：旧页面要靠 /api/book 知道这个地址现在是哪本书。读场次和搜索带了标识就得对得上
+        if (otherBook(req.headers['x-nh-book'])) return refuseOtherBook(res);
         if (url.pathname === '/api/scenes/search') {
           const query = url.searchParams.get('q') ?? '';
           return send(res, 200, await searchManuscript(book, query));
@@ -130,11 +229,19 @@ export function createBookServer(book: Book, opts: ServeOptions): Server {
         const m = url.pathname.match(/^\/api\/scenes\/(\d+)$/);
         if (m) {
           const index = Number(m[1]);
-          const scene = await book.readConsistent(async () => {
+          const read = () => book.readConsistent(async () => {
             const { scenes } = await book.state();
             const meta = scenes.find((s) => s.index === index);
             if (!meta) return null;
-            const rawText = await book.sceneText(index);
+            let rawText: string;
+            try {
+              rawText = await book.sceneText(index);
+            } catch (e) {
+              // 状态里有这一场、正文文件却不在：多半是读完状态以后这一场被撤回或重写了。
+              // 撤回先改状态、再移走正文，不经过改稿日志，readConsistent 发现不了
+              if ((e as NodeJS.ErrnoException).code === 'ENOENT') return 'gone' as const;
+              throw e;
+            }
             const last = scenes.at(-1)!;
             // 照作者原稿润色、扩写出来的一场：把原稿一起给页面，可以对照着看
             const draft = meta.assist ? await book.readDraft(meta.assist.draft).catch(() => undefined) : undefined;
@@ -143,6 +250,13 @@ export function createBookServer(book: Book, opts: ServeOptions): Server {
               ...(draft !== undefined ? { draft, diff: diffText(draft, rawText.replace(/\r?\n$/, '')) } : {}),
               last: { index: last.index, revision: sceneRevision(last) } };
           });
+          let scene = await read();
+          // 连状态一起重读一次：只重读正文没有用。重读还是读不到，多半是正文文件真的不在了：
+          // 两种情况都告诉作者，不把带本机路径的 ENOENT 原样给页面
+          if (scene === 'gone') scene = await read();
+          if (scene === 'gone') {
+            return send(res, 409, { error: `这一场刚被改动或撤回，请重新打开。一直打不开的话，是第 ${index} 场的正文文件不见了。` });
+          }
           return scene ? send(res, 200, scene) : send(res, 404, { error: `没有第 ${index} 场` });
         }
         return send(res, 404, { error: '没有这个地址' });
@@ -157,6 +271,8 @@ export function createBookServer(book: Book, opts: ServeOptions): Server {
       // 辅助创作时 /api/act 里带着作者写的一整场
       const textBody = manuscriptRoute?.[2] === 'paragraph' || url.pathname === '/api/doc' || url.pathname === '/api/act';
       const body = await readJson(req, textBody ? MAX_TEXT_BODY : MAX_BODY);
+      // 页面在请求头里带标识，辅助创作在请求体里带。排在各路由的“正在处理”之前：旧页面该知道的是换了书，不是等一会儿再试
+      if (otherBook(req.headers['x-nh-book']) || otherBook(body.bookId)) return refuseOtherBook(res);
 
       if (manuscriptRoute) {
         if (busy) return send(res, 409, { error: `正在处理：${busy}` });
@@ -195,7 +311,7 @@ export function createBookServer(book: Book, opts: ServeOptions): Server {
           res.end(JSON.stringify({ ok: true }) + '\n');
         } catch (e) {
           if (!res.headersSent) throw e;
-          res.end(JSON.stringify({ error: e instanceof Error ? e.message : String(e) }) + '\n');
+          res.end(JSON.stringify({ error: forPage(e) }) + '\n');
         } finally {
           clearInterval(heartbeat);
           busy = null;
@@ -207,7 +323,27 @@ export function createBookServer(book: Book, opts: ServeOptions): Server {
         if (busy) return send(res, 409, { error: `正在处理“${busy}”，处理完再保存` });
         const which = body.which;
         if (which !== 'intent' && which !== 'genre' && which !== 'focus' && which !== 'relations' && which !== 'lore') return send(res, 400, { error: 'which 只能是 intent、genre、focus、relations 或 lore' });
-        await book.setControlDoc(which, String(body.text ?? ''));
+        // 没带 text 或者不是文字时不猜：猜成空的会把整份文档清掉
+        const text = body.text;
+        if (typeof text !== 'string') return send(res, 400, { error: '需要 text：这份文档的文字。没有保存，原来的内容没有动。' });
+        // base 是页面上一次读到的已保存内容（/api/book 给的原样）。没带就照旧直接覆盖：终端、脚本和旧页面不带
+        const base = body.base;
+        if (base === undefined) {
+          await book.setControlDoc(which, text);
+          return send(res, 200, { ok: true });
+        }
+        if (typeof base !== 'string') return send(res, 400, { error: 'base 要是页面上一次读到的这份文档的文字。没有保存，原来的内容没有动。' });
+        // 这份文档还可以在别处改（编辑器、另一个标签页、对话里的 /focus）。比较和写入在同一把写锁里，中间插不进别的写入
+        const current = await book.withWriteLock(async (locked) => {
+          const now = await locked.controlDoc(which);
+          if (now !== base) return now;
+          await locked.setControlDoc(which, text);
+          return null;
+        });
+        if (current !== null) {
+          // “正在处理”也是 409，页面靠 conflict 分清这两种；current 让作者看得到现在保存的是什么
+          return send(res, 409, { error: '这份文档在别处改过，页面上的不是最新的。已保存的内容没有动。', conflict: true, current });
+        }
         return send(res, 200, { ok: true });
       }
 
@@ -234,9 +370,6 @@ export function createBookServer(book: Book, opts: ServeOptions): Server {
       }
 
       if (url.pathname === '/api/act') {
-        if (body.bookId !== undefined && body.bookId !== bookId) {
-          return send(res, 409, { error: '这个地址已打开另一本书。草稿还在，请回到原书提交。' });
-        }
         const parsed = parseInput(String(body.input ?? ''));
         if (parsed.type === 'error') return send(res, 400, { error: parsed.message });
         // 辅助创作：作者写的那一场在请求的 draft 里，命令后面的字是这一次的要求
@@ -252,7 +385,8 @@ export function createBookServer(book: Book, opts: ServeOptions): Server {
           action.expectedScene = target.data;
         }
         if (busy) return send(res, 409, { error: `正在处理：${busy}` });
-        busy = describeAction(action);
+        // 标签里带着方向、重点或问题的原文，页面把它放在顶栏里：截短了用，完整的还在 action 里
+        busy = clip(describeAction(action), BUSY_LABEL_MAX);
         startStream(res);
         const write = (e: object) => { if (!res.writableEnded && !res.destroyed) res.write(JSON.stringify(e) + '\n'); };
         write({ type: 'action', action, label: busy });
@@ -260,7 +394,7 @@ export function createBookServer(book: Book, opts: ServeOptions): Server {
           await runAction(book, opts.makeLlm, action, write);
           write({ type: 'done' });
         } catch (e) {
-          write({ type: 'error', message: e instanceof Error ? e.message : String(e) });
+          write({ type: 'error', message: forPage(e) });
         } finally {
           busy = null;
           res.end();
@@ -270,7 +404,7 @@ export function createBookServer(book: Book, opts: ServeOptions): Server {
       return send(res, 404, { error: '没有这个地址' });
     } catch (e) {
       const status = (e as { status?: number }).status ?? 500;
-      if (!res.headersSent) send(res, status, { error: e instanceof Error ? e.message : String(e) });
+      if (!res.headersSent) send(res, status, { error: forPage(e) });
       else res.end();
     }
   });

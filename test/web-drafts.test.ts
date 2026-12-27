@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runInNewContext } from 'node:vm';
@@ -87,6 +87,33 @@ describe('网页未提交的原稿', () => {
       });
       expect(response.status).toBe(409);
       expect((await b.state()).scenes).toHaveLength(0);
+    } finally {
+      for (const { server } of servers) server.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('不分大小写的文件系统上，同一本书的路径换一种大小写写法，标识不变，旧页面照常能保存', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'nh-web-draft-case-'));
+    const servers = [];
+    try {
+      const typed = join(dir, 'My-Book');
+      const retyped = join(dir, 'my-book');
+      const book = await Book.create(typed, '灯塔');
+      // 分大小写的文件系统上第二种写法是另一个（不存在的）文件夹，这条不适用
+      if (!(await access(join(retyped, 'book.json')).then(() => true, () => false))) return;
+      for (const b of [book, new Book(retyped)]) {
+        servers.push(await serve(b, { port: 0, makeLlm: async () => { throw new Error('不应调用模型'); } }));
+      }
+      const ids = await Promise.all(servers.map(async ({ url }) => (await (await fetch(url + 'api/book')).json()).bookId));
+      expect(ids[1]).toBe(ids[0]);
+      // 重启前打开的页面带着原来的标识来保存：是同一本书，不能当成“另一本书”拒绝
+      const response = await fetch(servers[1].url + 'api/doc', {
+        method: 'POST', headers: { 'content-type': 'application/json', 'x-nh-book': ids[0] },
+        body: JSON.stringify({ which: 'focus', text: '接下来写码头。', base: '' }),
+      });
+      expect(response.status).toBe(200);
+      expect(await book.controlDoc('focus')).toBe('接下来写码头。');
     } finally {
       for (const { server } of servers) server.close();
       await rm(dir, { recursive: true, force: true });

@@ -9,7 +9,7 @@ import { LIMITS, Sections, fill, loadPrompt } from './context.js';
 import { checkGenre, genreCheckText, readGenreCheck, summarize as summarizeGenreCheck, genreChanged } from './genre-check.js';
 import type { Llm } from './llm.js';
 import { loreSection, parseLore } from './lore.js';
-import { ASSIST_NAME, blankStart, draftProblem, focusForPrompt, keepText, writeNextScene, type AssistMode, type PipelineEvent, type SceneReport } from './pipeline.js';
+import { ASSIST_NAME, REMOVED_BEFORE, blankStart, draftProblem, failedSceneOf, focusForPrompt, keepText, writeNextScene, type AssistMode, type PipelineEvent, type Rejected, type SceneReport } from './pipeline.js';
 import { authoredFor, authoredLines } from './relations.js';
 import { findRecords, putBackFact, putBackHook, removeFact, removeHook, type Found } from './removed.js';
 import { Memory, namesIn } from './retrieve.js';
@@ -76,15 +76,17 @@ const ALIASES: Record<string, Action['type']> = {
 export function parseInput(line: string): Action | { type: 'error'; message: string } {
   const text = line.trim();
   if (!text) return { type: 'error', message: '输入为空。写下一场请输入方向，或者用 /next。' };
-  const m = text.match(/^[/／](\S+)\s*([\s\S]*)$/);
+  // 斜杠开头的一律当命令：“/ undo”（多打了一个空格）、单独一个“/”都不能当成方向去写一整场
+  const m = text.match(/^[/／]\s*(\S*)\s*([\s\S]*)$/);
   if (m) {
-    const kind = ALIASES[m[1]!.toLowerCase()];
+    const word = m[1]!.toLowerCase();
+    // 只认表里自己有的名字：“/constructor”“/__proto__”查到的是对象自带的东西，不是命令
+    const kind = Object.hasOwn(ALIASES, word) ? ALIASES[word] : undefined;
     const arg = m[2]!.trim();
     switch (kind) {
       case 'next': case 'rewrite': return { type: kind, direction: arg };
       case 'undo': case 'status': case 'help': return { type: kind };
       case 'assist': {
-        const word = m[1]!.toLowerCase();
         const mode = /^(polish|润色)$/.test(word) ? 'polish' : /^(expand|扩写)$/.test(word) ? 'expand' : 'keep';
         return { type: 'assist', mode, draft: '', note: arg };
       }
@@ -104,11 +106,19 @@ export function parseInput(line: string): Action | { type: 'error'; message: str
   return { type: 'next', direction: text };
 }
 
+/** 范围参数最长多少个字符 */
+const RANGE_MAX = 40;
+
 /** “14-22”“23-”“23”或者空：要检查的场次范围。 */
 export function parseRange(arg: string): Action | { type: 'error'; message: string } {
   if (!arg) return { type: 'genreCheck' };
-  const m = arg.match(/^第?\s*(\d+)\s*(?:(-|–|~|到)\s*(\d+)?)?\s*场?$/);
-  if (!m) return { type: 'error', message: `看不懂范围“${arg}”。写成 14-22（第 14 到 22 场）、23-（第 23 场到最后）或者 23` };
+  // 范围写不到这么长。先挡掉：以前的写法里几处可有可无的空白挨在一起，一条带十万个空格的输入要算好几秒，这期间整个服务都不动。
+  // 现在的写法空白只出现在必须跟着别的字的位置，不会反复重试；上限是第二道保险
+  const m = arg.length > RANGE_MAX ? null : arg.match(/^第?\s*(\d+)(?:\s*(-|–|~|到)(?:\s*(\d+))?)?\s*场?$/);
+  if (!m) {
+    const shown = arg.length > RANGE_MAX ? `${arg.slice(0, 20).replace(/\s+/g, ' ').replace(/[\ud800-\udbff]$/, '')}……` : arg;
+    return { type: 'error', message: `看不懂范围“${shown}”。写成 14-22（第 14 到 22 场）、23-（第 23 场到最后）或者 23` };
+  }
   const from = Number(m[1]);
   const to = m[2] ? (m[3] ? Number(m[3]) : undefined) : from;
   if (to !== undefined && to < from) return { type: 'error', message: `范围的开头比结尾大：${arg}` };
@@ -172,7 +182,7 @@ export async function statusText(book: Book): Promise<string> {
   for (const l of authored) out.push(`  ${l}（作者写定）`);
   for (const r of current) {
     const prev = s.relations.filter((x) => x.until === r.since && x.a === r.a && x.b === r.b);
-    const covered = authoredFor(authored, r.a, r.b) ? '；作者写过这两人，写作时用作者的' : '';
+    const covered = authoredFor(authored, r.a, r.b, s) ? '；作者写过这两人，写作时用作者的' : '';
     out.push(`  ${r.a}是${r.b}的${r.relation}（第 ${r.since} 场起${prev.length ? `，之前是${prev.map((x) => x.relation).join('、')}` : ''}${covered}）`);
   }
   const lore = parseLore(await book.controlDoc('lore'));
@@ -192,7 +202,8 @@ export async function statusText(book: Book): Promise<string> {
     const m = sc.metrics
       ? `｜重复 ${pct(sc.metrics.selfRepeat)}，重合 ${pct(sc.metrics.overlapPrev)}，写了 ${sc.metrics.attempts} 版`
         + (sc.metrics.issues ? `，仍有 ${sc.metrics.issues} 处可能的矛盾` : '')
-      : '｜导入';
+      // 没有查重数据的不都是导入的：写出来的场次改稿以后重新整理过，也没有这些数字
+      : sc.source === 'imported' ? '｜导入' : '';
     out.push(`  第 ${sc.index} 场（${sc.chars} 字${m}）：${sc.summary}`);
   }
   const orphans = await book.orphanScenes(s);
@@ -236,12 +247,98 @@ function findText(s: State, query: string): string {
   return out.join('\n');
 }
 
+/** “第12场 欠款”：前面的场次，后面的字 */
+const SCENE_PREFIX = /^第\s*(\d+)\s*场[\s:：，,]*([\s\S]+)$/;
+const sceneOf = (x: Found) => (x.kind === 'fact' ? x.item.scene : x.item.opened);
+
+/**
+ * /remove、/putback 指一条记录。和 findRecords 一样按文字或悬念编号找；两场里文字一样的事实只凭文字分不开，
+ * 所以前面可以写“第N场”，只在那一场记下的里面找（事实看记下它的场次，悬念看埋下的场次，和列出来的场号一致）。
+ * 有的记录本身就以“第N场”开头，所以整句也照原样找一遍；两种读法各对上不同的一条时都交出去，由 onlyOne 列给作者挑，不替作者选。
+ */
+function pickRecords(records: Records, query: string): Found[] {
+  const literal = findRecords(records, query);
+  const m = SCENE_PREFIX.exec(query.trim());
+  // 场次后面也要至少两个字（和 parseInput 对整句的要求一样）：只剩一个字时不按场次找，只留整句的读法
+  if (!m || normalize(m[2]!).length < 2) return literal;
+  const n = Number(m[1]);
+  const inScene = findRecords({ facts: records.facts.filter((f) => f.scene === n), hooks: records.hooks.filter((h) => h.opened === n) }, m[2]!);
+  return [...inScene, ...literal.filter((x) => !inScene.some((y) => y.item === x.item))];
+}
+
 /** 没有对上恰好一条时，告诉作者对上了哪些；对上一条就返回它 */
 function onlyOne(found: Found[], query: string, nothing: string, done: string): Found | string {
   if (found.length === 1) return found[0]!;
   if (!found.length) return nothing;
-  return [`“${query}”对上了 ${found.length} 条，${done}。写得再具体一点：这一条里别的字，或者把整条抄上；悬念可以写编号。`, ...recordLines(found)].join('\n');
+  // 文字一样的两条，再怎么“写具体一点”也分不开：告诉作者可以写场次（见 pickRecords）。
+  // 例子要照着写就能指到列出来的第一条：已经写了场次还对上几条的，例子里用那一条的原话，不把作者刚写的再抄一遍
+  const first = found[0]!;
+  const words = SCENE_PREFIX.test(query.trim()) ? first.item.text : query;
+  return [
+    `“${query}”对上了 ${found.length} 条，${done}。写得再具体一点：这一条里别的字，或者把整条抄上；悬念可以写编号。`,
+    ...recordLines(found),
+    `文字一样、分不开的，在前面写上是哪一场的，比如：第${sceneOf(first)}场 ${words}`,
+  ].join('\n');
 }
+
+/**
+ * 重写第 n 场时，这一场的删除记录是留着的（挡住从同一句原文再提取出来的那一条）。重写有了结果以后收拾一下：
+ * - text 是存好的新正文：依据还在新正文里的留着；依据不在了的去掉，那句话没有了，记录指不到任何东西。
+ *   没有依据的旧记录没法判断，留着。
+ *   例外：这次提取里实际挡住过东西的事实记录（blocked）留着，依据换成新正文里被挡住那一条引的那一句。事实只要文字一样就挡、
+ *   不看依据（removed.ts 的 matchesClaim），新稿换了说法时旧依据不在了；这时清掉记录的话，刚告诉作者“删掉过、没有收”，
+ *   下一次改稿重新提取这一场，那条事实又自己回来，/putback 的清单里也没有它了。
+ * - text 是 undefined（第 n 场现在不在书里：没写成，也没放回去）：这一场的记录都不留，和普通撤回一样。
+ * 没有要改的就原样返回。
+ */
+function settleRemoved(state: State, n: number, text: string | undefined, blocked: Rejected[] = []): State {
+  const removed = state.removed;
+  if (!removed) return state;
+  const body = text === undefined ? undefined : normalize(text);
+  const live = (scene: number, evidence?: string) => body === undefined ? scene < n : scene !== n || body.includes(normalize(evidence ?? ''));
+  /** 这次被挡住的事实：去掉标点的文字（和 applyExtract 比的是同一个样子）→ 它在新正文里的依据 */
+  const held = new Map<string, string | undefined>();
+  if (body !== undefined) for (const r of blocked) if (r.kind === '事实' && r.reason === REMOVED_BEFORE) held.set(normalize(clip(r.text.trim(), 60)), r.evidence);
+  const facts = removed.facts.flatMap((f) => {
+    if (live(f.scene, f.evidence)) return [f];
+    const key = normalize(f.text);
+    if (f.scene !== n || !held.has(key)) return [];
+    const evidence = held.get(key);
+    return [evidence ? { ...f, evidence } : f];
+  });
+  const hooks = removed.hooks.filter((h) => live(h.opened, h.evidence));
+  if (facts.length === removed.facts.length && facts.every((f, i) => f === removed.facts[i]) && hooks.length === removed.hooks.length) return state;
+  // 没删着的东西时不留空的 removed（和 removed.ts 一样）
+  const { removed: _old, ...rest } = state;
+  return facts.length || hooks.length ? { ...rest, removed: { facts, hooks } } : rest;
+}
+
+/** 引用一段文字的末尾给作者看：最多 12 个字，换行压成空格；两头如果切在一个字的中间（占两个码元的字），把那半个去掉 */
+const quoteTail = (text: string) =>
+  text.replace(/\s+/g, ' ').trim().slice(-12).replace(/^[\udc00-\udfff]/, '').replace(/[\ud800-\udbff]$/, '');
+
+/** 撤回时那一场的正文文件本来就不在：说清楚只恢复了状态，备份在哪 */
+const textWasMissing = (book: Book, u: Undone) =>
+  `第 ${u.index} 场的正文文件本来就不在 scenes/ 里，只恢复了状态；撤回前的状态备份在 ${relative(book.dir, u.backups[0]!)}`;
+
+/** 按书现在的样子收拾第 n 场的删除记录（见 settleRemoved）；blocked 是新的一场提取时没收的条目。没有要改的就不写文件。调用方持有写锁 */
+async function settleRewrite(book: Book, n: number, blocked: Rejected[] = []): Promise<void> {
+  const state = await book.state();
+  const text = state.scenes.at(-1)?.index === n ? await book.sceneText(n) : undefined;
+  if (settleRemoved(state, n, text, blocked) !== state) await book.updateState((s) => settleRemoved(s, n, text, blocked));
+}
+
+/** keep 收下的算作者自己交的稿子（记成导入的，没有方向），之后 /rewrite 不认它。劝人收下留底时要先交代，不然收下以后才发现 */
+export const KEPT_IS_YOURS = '（收下以后算你自己交的稿子，不能再让模型重写）';
+
+/**
+ * 提取这一步出的错会把新写的那一版留底（pipeline.ts 的 withFailedScene），报错里只说存在哪。
+ * 书里没有要让位的旧场时（写下一场、润色、扩写；或者重写时旧的一场没能放回去），把它原样收下就行：这是那句话，没有留底就是空的。
+ */
+const keepStash = (e: unknown): string => {
+  const stash = failedSceneOf(e);
+  return stash === undefined ? '' : `新写的那一版留了底（${stash}）：想用它，可以用 nh keep 把它原样收下${KEPT_IS_YOURS}；不想用就再写一次`;
+};
 
 /** 重写没写成、又没能放回去时，告诉作者各个文件现在在哪（只列真的在的） */
 async function whereUndone(book: Book, u: Undone): Promise<string> {
@@ -305,7 +402,7 @@ async function runActionInner(book: Book, makeLlm: () => Promise<Llm>, action: A
     const { index, revision } = action.expectedScene;
     const last = (await book.state()).scenes.at(-1);
     if (!last || last.index !== index || sceneRevision(last) !== revision) {
-      throw new Error(`第 ${index} 场的这个版本已撤回、已重写，或后面已有新场次。请从各场列表打开当前最后一场。`);
+      throw new Error(`第 ${index} 场的这个版本已撤回、已重写，或后面已有新场次，这一步没有执行。请先在各场列表里看一下现在的最后一场，再来一次。`);
     }
   }
   switch (action.type) {
@@ -317,7 +414,9 @@ async function runActionInner(book: Book, makeLlm: () => Promise<Llm>, action: A
       return;
     case 'undo': {
       const r = await book.undo();
-      emit({ type: 'info', text: `已撤回第 ${r.index} 场，正文移到了 ${relative(book.dir, r.trashed)}` });
+      emit({ type: 'info', text: r.textMissing
+        ? `已撤回第 ${r.index} 场。${textWasMissing(book, r)}`
+        : `已撤回第 ${r.index} 场，正文移到了 ${relative(book.dir, r.trashed)}` });
       emit({ type: 'state' });
       return;
     }
@@ -336,8 +435,8 @@ async function runActionInner(book: Book, makeLlm: () => Promise<Llm>, action: A
       return;
     case 'remove': {
       const s = await book.state();
-      const already = findRecords(s.removed ?? NONE, action.text);
-      const it = onlyOne(findRecords(s, action.text), action.text, already.length
+      const already = pickRecords(s.removed ?? NONE, action.text);
+      const it = onlyOne(pickRecords(s, action.text), action.text, already.length
         ? [`“${action.text}”已经删掉了，什么都没改：`, ...recordLines(already)].join('\n')
         : `没有找到带“${action.text}”的事实或悬念，什么都没删。可以先用 /find 找。`, '什么都没删');
       if (typeof it === 'string') { emit({ type: 'info', text: it }); return; }
@@ -355,7 +454,7 @@ async function runActionInner(book: Book, makeLlm: () => Promise<Llm>, action: A
           : '没有删掉的事实和悬念。' });
         return;
       }
-      const it = onlyOne(findRecords(gone, action.text), action.text, `删掉的里面没有带“${action.text}”的事实或悬念，什么都没改。/putback 不带字可以列出删掉的。`, '什么都没放回去');
+      const it = onlyOne(pickRecords(gone, action.text), action.text, `删掉的里面没有带“${action.text}”的事实或悬念，什么都没改。/putback 不带字可以列出删掉的。`, '什么都没放回去');
       if (typeof it === 'string') { emit({ type: 'info', text: it }); return; }
       if (it.kind === 'fact') {
         await book.updateState((st) => putBackFact(st, it.item));
@@ -384,6 +483,12 @@ async function runActionInner(book: Book, makeLlm: () => Promise<Llm>, action: A
       return;
     }
     case 'ask': {
+      // 问题有上限（提示词的大小是固定的），超出的部分模型看不到。不说的话，模型只照前半截回答，作者还以为它看了全部。
+      // 发给模型的和检索用的都不变，这里只是说明
+      if (action.question.length > LIMITS.question) {
+        const seen = clip(action.question, LIMITS.question).replace(/……$/, '');
+        emit({ type: 'info', text: `问题有 ${action.question.length} 字，超过 ${LIMITS.question} 字：模型只看得到前面的部分（到“${quoteTail(seen)}”为止）。要问的话放在最前面。` });
+      }
       const answer = await askBook(book, await makeLlm(), action.question, (d) => emit({ type: 'delta', text: d }));
       emit({ type: 'answer', text: answer });
       return;
@@ -401,10 +506,18 @@ async function runActionInner(book: Book, makeLlm: () => Promise<Llm>, action: A
       // 原稿不能用的话，先说清楚，不去准备模型
       const bad = draftProblem(action.mode, action.draft);
       if (bad) throw new Error(bad);
-      const report = await writeNextScene(book, await makeLlm(), {
-        assist: { mode: action.mode, draft: action.draft }, ...(action.note ? { direction: action.note } : {}),
-        ...(action.sceneChars ? { sceneChars: action.sceneChars } : {}), onEvent: emit,
-      });
+      const llm = await makeLlm();
+      let report: SceneReport;
+      try {
+        report = await writeNextScene(book, llm, {
+          assist: { mode: action.mode, draft: action.draft }, ...(action.note ? { direction: action.note } : {}),
+          ...(action.sceneChars ? { sceneChars: action.sceneChars } : {}), onEvent: emit,
+        });
+      } catch (e) {
+        const hint = keepStash(e);
+        if (hint) emit({ type: 'info', text: hint });
+        throw e;
+      }
       emit({ type: 'scene', scene: summarize(report) });
       emit({ type: 'state' });
       return;
@@ -434,10 +547,12 @@ async function runActionInner(book: Book, makeLlm: () => Promise<Llm>, action: A
       const llm = await makeLlm();
       let undone: Undone | undefined;
       if (action.type === 'rewrite') {
-        undone = await book.undo();
+        // 告诉 undo 这是重写：它会留一个标记，写新稿的这几分钟里程序没了，下次打开时据此把这一场放回去
+        undone = await book.undo({ rewriting: true });
         emit({ type: 'info', text: assist
           ? `已撤回第 ${undone.index} 场，照你的原稿重新${ASSIST_NAME[assist.mode]}${direction ? `，要求：${direction}` : ''}`
           : `已撤回第 ${undone.index} 场，开始重写${direction ? `，方向：${direction}` : ''}` });
+        if (undone.textMissing) emit({ type: 'info', text: textWasMissing(book, undone) });
         emit({ type: 'state' });
       }
       let report: SceneReport;
@@ -450,16 +565,39 @@ async function runActionInner(book: Book, makeLlm: () => Promise<Llm>, action: A
           let text: string;
           try {
             const r = await book.restore(undone);
+            // 放回去了，或者下面说清了为什么没放回：标记用不着了。放回去时出错的话标记留着，下次打开这本书时再试一次
+            await book.clearRewriteMark();
+            // 提取这一步出的错会把新写的那一版留底，报错里只说存在哪。怎么用它要在这里说：
+            // 重写时原来的第 n 场已经放回去了，直接 keep 会把新的一版接在它后面，成了内容重复的第 n+1 场
+            const stash = failedSceneOf(e);
+            const useNew = stash !== undefined
+              ? `。新写的那一版留了底（${stash}）：想改用它，要先撤回第 ${n} 场，再把这份留底原样收下${KEPT_IS_YOURS}；直接收下的话它会接在第 ${n} 场后面`
+              : '';
+            // 旧的一场没放回去：书里没有要让位的第 n 场，留底的那一版直接收下就行
+            const keepNew = keepStash(e);
             text = r.restored
-              ? `没有写成，第 ${n} 场已经放回去了${r.leftover ? `；没存完的新稿移到了 ${relative(book.dir, r.leftover)}` : ''}`
-              : `没有写成；${r.reason}，第 ${n} 场没有自动放回去。${await whereUndone(book, undone)}`;
+              ? `没有写成，第 ${n} 场已经放回去了${r.leftover ? `；没存完的新稿移到了 ${relative(book.dir, r.leftover)}` : ''}${useNew}`
+              // 正文本来就不在的那种：它没进过 trash/，不能照 restore 的说法讲“已经不在 trash/ 里了”
+              : `没有写成；${undone.textMissing ? `第 ${n} 场的正文文件本来就不在 scenes/ 里，没有可以放回去的正文` : r.reason}，第 ${n} 场没有自动放回去。${await whereUndone(book, undone)}${keepNew ? `\n${keepNew}` : ''}`;
+            // 没放回去：为重写留着的删除记录收拾掉，不然它们指着一场已经不在（或者已经换了正文）的场次
+            if (!r.restored) await settleRewrite(book, n).catch(() => {});
           } catch (re) {
             text = `没有写成，把第 ${n} 场放回去时也出错了（${re instanceof Error ? re.message : String(re)}）。${await whereUndone(book, undone)}`;
           }
           emit({ type: 'info', text });
           emit({ type: 'state' });
+        } else {
+          // 写下一场：书里没有要让位的旧场
+          const hint = keepStash(e);
+          if (hint) emit({ type: 'info', text: hint });
         }
         throw e;
+      }
+      if (undone) {
+        // 新的一场已经存好：去掉重写的标记（它自己不抛错，删不掉也不算这次重写失败）
+        await book.clearRewriteMark();
+        // 收拾这一场的删除记录。单独接住：这一步出错不能把已经存好的一场报成没写成，更不能触发上面的放回
+        await settleRewrite(book, report.index, report.rejected).catch(() => {});
       }
       emit({ type: 'scene', scene: summarize(report) });
       emit({ type: 'state' });

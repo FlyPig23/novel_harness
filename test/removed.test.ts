@@ -200,8 +200,8 @@ describe('rebase：从旧快照出发时，删掉的不回来，放回去的不�
     expect(ids(out)).toEqual(['H1']);
     // 第 3 场的记录不留：那一场撤回了
     expect(out.removed).toEqual({ facts: [F2B], hooks: [{ id: 'H2', text: H2.text, status: 'open', opened: 2 }] });
-    // 改稿重新提取时留着，用来认一字不差再提取出来的那一条
-    expect(rebase(snap(), now, 3, true).removed).toEqual({ facts: [F2B, F3], hooks: [{ id: 'H2', text: H2.text, status: 'open', opened: 2 }, now.hooks[1]] });
+    // 改稿重新提取时留着，用来认一字不差再提取出来的那一条；解决它的那一场还在，记录里的“已解决”不动
+    expect(rebase(snap(), now, 3, true).removed).toEqual({ facts: [F2B, F3], hooks: [now.hooks[0], now.hooks[1]] });
   });
 
   it('快照里删着、后来放回去了的，放回来', () => {

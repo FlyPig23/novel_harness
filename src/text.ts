@@ -3,18 +3,41 @@
 /** 去掉空白后的字数（中文习惯的“字数”）。 */
 export const countChars = (s: string): number => s.replace(/\s/g, '').length;
 
-/** 取末尾约 max 个字符，并从完整的一段开始。 */
+/**
+ * 取 text 的 [from, to) 给人看（片段、提示）。生僻字（“𠮷”）和 emoji 在字符串里占两个位置，
+ * 哪一头正好落在这样一个字的中间，就往外挪一个位置把整个字留下：留半个字，显示出来是“�”。
+ */
+export function sliceWhole(text: string, from: number, to: number = text.length): string {
+  const inPair = (at: number) => at > 0 && at < text.length && /[\uD800-\uDBFF]/.test(text[at - 1]!) && /[\uDC00-\uDFFF]/.test(text[at]!);
+  return text.slice(inPair(from) ? from - 1 : from, inPair(to) ? to + 1 : to);
+}
+
+/**
+ * 取末尾约 max 个字符，尽量从完整的一段开始。
+ * 末尾这一截大半是一个超长段落的后半截、后面只跟着一两句短句时（一段到底的旧稿、大段的独白），
+ * 从第一个换行后面开始就只剩那一两句了：这时改从长段里的一个句首开始，连句末也没有就硬截。
+ */
 export function tailParagraphs(text: string, max: number): string {
   if (text.length <= max) return text;
-  const cut = text.slice(text.length - max);
+  let cut = text.slice(text.length - max);
+  // 正好从一个占两个位置的字（生僻字、emoji）中间切开：前面那半个不要，不然存下来、显示出来是“�”。上限仍按位置算
+  if (/^[\uDC00-\uDFFF]/.test(cut)) cut = cut.slice(1);
+  // 从哪里开始都要留下至少一半，不然宁可从半句话开始
   const nl = cut.indexOf('\n');
-  return nl >= 0 && nl < cut.length - 1 ? cut.slice(nl + 1) : cut;
+  if (nl >= 0 && cut.length - nl - 1 >= max / 2) return cut.slice(nl + 1);
+  const end = /[。！？!?…]+[”’」』）)]*/.exec(cut);
+  const at = end ? end.index + end[0].length : -1;
+  // 句末正好也是段末：后面那个换行不要
+  if (at >= 0 && cut.length - at >= max / 2) return cut.slice(at).replace(/^\n/, '');
+  return cut;
 }
 
 /** 截到 max 个字符以内，尽量在句末或段末断开。 */
 export function clip(text: string, max: number): string {
   if (text.length <= max) return text;
-  const s = text.slice(0, max);
+  let s = text.slice(0, max);
+  // 同上：后面那半个字不要
+  if (/[\uD800-\uDBFF]$/.test(s)) s = s.slice(0, -1);
   const end = Math.max(s.lastIndexOf('。'), s.lastIndexOf('！'), s.lastIndexOf('？'), s.lastIndexOf('\n'));
   return (end > max * 0.6 ? s.slice(0, end + 1) : s) + '……';
 }
@@ -107,8 +130,11 @@ export interface RepetitionReport {
  * 比例阈值管“整体抄了多少”，这个管“有没有一整句照抄”：一句长句照抄，占比可能还不到阈值。
  */
 export function longestCopy(scene: string, previous: string): string {
-  const t = normalize(scene);
-  const p = normalize(previous);
+  return longestIn(normalize(scene), normalize(previous));
+}
+
+/** t 里能在 p 中原样找到的最长一段，一样长的取最先出现的；t 和 p 都已经去掉标点和空白 */
+function longestIn(t: string, p: string): string {
   let best = '';
   // t[i, k) 在 p 里能找到，t[i+1, k) 也一定能找到，所以 k 只往前走
   for (let i = 0, k = 0; i < t.length; i++) {
@@ -148,10 +174,25 @@ export function repetition(scene: string, previous = '', n = 8): RepetitionRepor
     i = j + 1;
   }
   const snippets = [...new Set(runs)].sort((a, b) => b.length - a.length).slice(0, 5).map((s) => clip(s, 24));
-  return {
-    selfRepeat: selfRep / grams.length, overlapPrev: overlap / grams.length, snippets,
-    longestCopy: overlap ? longestCopy(scene, previous) : '',
-  };
+  // 和前文相同的最长一段至少有 n 个字，所以一定整个落在“连着几个 n 字片段都在前文里”的某一截里：只在这些截里找。
+  // 拿整段正文去找，要的时间是两边字数相乘：nh check --prev 拿两份十几万字的稿子互相查，要十几秒到几分钟。
+  // 从前往后一截一截找，后面的要更长才换：和整段去找一样，一样长的取最先出现的那一段
+  let copy = '';
+  if (overlap) {
+    const p = normalize(previous);
+    for (let i = 0; i < grams.length; ) {
+      if (!prev.has(grams[i]!)) { i++; continue; }
+      let j = i;
+      while (j + 1 < grams.length && prev.has(grams[j + 1]!)) j++;
+      // 这一截一共 j + n - i 个字：不比已经找到的长，里面不会有更长的
+      if (j + n - i > copy.length) {
+        const found = longestIn(t.slice(i, j + n), p);
+        if (found.length > copy.length) copy = found;
+      }
+      i = j + 1;
+    }
+  }
+  return { selfRepeat: selfRep / grams.length, overlapPrev: overlap / grams.length, snippets, longestCopy: copy };
 }
 
 function bigrams(s: string): Set<string> {
@@ -304,6 +345,25 @@ function approximate(raw: string): [string, string] | null {
 interface Mention { text: string; parts?: string[] }
 
 const COUNT_WORD = /^\s*(?:公里|公斤|小时|分钟|厘米|毫米|公顷|[个名位人家户件只条枚把本张辆间栋层斤克吨米里寸天周场次道座双对套份瓶碗根封台箱支盏匹册艘楼组杯朵棵颗页秒])/;
+/**
+ * 只在原文那一边认的量词：“念了三遍”可以给“3遍”作依据。
+ * 不放进 COUNT_WORD：它还决定润色时作者原稿里哪些算数量，“三步并作两步”“三句话不离本行”“两口子”不是在报数。
+ */
+const SOURCE_COUNT_WORD = /^\s*[遍声步句趟级排圈顿]/;
+
+const CLOCK_NUM = '[零〇一二两三四五六七八九十]{1,3}';
+/**
+ * 汉字写的钟点：时段词（可以没有）、几点，后面可以跟“钟”“整”“半”“一刻”“三刻”“几分”，或者不带“分”的“二十”“四十五”。
+ * - 数词前面不能还连着数字或“点”：“一百二十三点”不是二十三点；
+ * - “五分钟”“五分之一”的“分”不是几点几分的分；
+ * - 不带“分”的分钟只认带“十”的：“三点五”是小数。
+ */
+const CLOCK = new RegExp(
+  '(凌晨|清晨|早上|早晨|上午|中午|正午|下午|傍晚|晚上|夜里|半夜|深夜|午夜)?'
+  + `(?<![零〇一二两三四五六七八九十百千万亿点])(${CLOCK_NUM})点`
+  + `(?:(钟|整)|(半)|([一三])刻|(${CLOCK_NUM})分(?![钟之])|([二三四五]十[一二三四五六七八九]?|十[一二三四五六七八九])(?![零〇一二两三四五六七八九十百千万亿分]))?`,
+  'g',
+);
 
 /**
  * 保留完整数值、带单位的数量，以及连续的年月日。数值按 sameNumber 换成同一种写法再比。
@@ -321,6 +381,51 @@ function numericMentions(text: string, loose = false, countQuantities = false): 
     if (Number(m) < 1 || Number(m) > 12 || Number(d) < 1 || Number(d) > 31) continue;
     for (const part of [y, `${y}年`, m, `${m}月`, d, `${d}日`, `${y}年${m}月`, `${m}月${d}日`, `${y}年${m}月${d}日`]) add(part);
     rest = rest.slice(0, date.index) + '#'.repeat(date[0].length) + rest.slice(date.index + date[0].length);
+  }
+  // 钟点。小说里几乎都写汉字（“凌晨三点”“两点半”“三点五十分”），模型提取事实、写摘要时常写成“凌晨3点”“3点50分”。
+  // 下面的循环里单个汉字不算数字，“三点五十分”还会读成小数 3.5，所以在这里单独认
+  const dated = rest;
+  const clocks: [from: number, to: number][] = [];
+  for (const m of dated.matchAll(CLOCK)) {
+    const [whole, daypart = '', h = '', exact, half, quarter, minuteWord, tens] = m;
+    const min = minuteWord ?? tens;
+    // “两三点钟”是约数，不是 23 点；分钟同理，但“零五分”是 5 分
+    const hour = h.length === 1 || h.includes('十') ? chineseInteger(h) : null;
+    const minute = min && (min.length === 1 || min.includes('十') || /^[零〇][一二三四五六七八九]$/.test(min)) ? chineseInteger(min) : null;
+    if (hour === null || Number(hour) > 24 || (min && (minute === null || Number(minute) > 59))) continue;
+    // 光是“几点”、前面也没有时段词的：“有一点冷”“快一点”多半不是一点钟；后面还跟着数字的是小数（“七点五个”）；“三点水”是偏旁
+    const bare = !daypart && !exact && !half && !quarter && !min;
+    if (bare && (h === '一' || /^[零〇一二两三四五六七八九十百千万亿0-9０-９水]/.test(dated[m.index + whole.length] ?? ''))) continue;
+    if (loose) {
+      // 原文这一边只加不盖：“他得了十点五分”还要能给“10.5分”作依据
+      add(String(Number(hour)));
+      // “零五分”“五分”写成阿拉伯数字，“5”“05”都有人写
+      if (minute !== null) { add(String(Number(minute))); add(String(Number(minute)).padStart(2, '0')); }
+      if (half) add('30');
+      if (quarter) add(quarter === '一' ? '15' : '45');
+      continue;
+    }
+    // 被核对的这一边：只管下面会读成小数的写法（“三点五十分”读成 3.5，“三点一刻”读成 3.1），把这一段盖掉，时段词留着。
+    // 两个字以上的数词各算一处数字，单个汉字和别处一样不算
+    if (!min && !quarter) continue;
+    if (!daypart && minuteWord && /^[一二三四五六七八九]$/.test(minuteWord)) {
+      // “九点八分”也可能是 9.8 分：两种读法都留着，原文里有 9.8，或者有 9 和 8，才算找到
+      add(sameNumber(`${h}点${minuteWord}`), [String(Number(hour)), minute!]);
+    } else {
+      if (h.length > 1) add(String(Number(hour)));
+      if (min && min.length > 1 && !/^[零〇]/.test(min)) add(minute!);
+    }
+    clocks.push([m.index + daypart.length, m.index + whole.length]);
+  }
+  if (clocks.length) {
+    // 一次拼好：每认出一处就整串重拼一遍的话，钟点多的长文是平方级的
+    const kept: string[] = [];
+    let from = 0;
+    for (const [start, end] of clocks) {
+      kept.push(dated.slice(from, start), '#'.repeat(end - start));
+      from = end;
+    }
+    rest = kept.join('') + dated.slice(from);
   }
   const numbers = /([0-9０-９]+(?:[,，][0-9０-９]{3})*(?:[.．][0-9０-９]+)?[十百千万亿]*|[零〇一二三四五六七八九十百千万亿两]+(?:点[零〇一二三四五六七八九]+[百千万亿]*)?)(?:[ \t]*(年|月|日|号|岁|元|块|两))?/g;
   let dateParts: string[] = [];
@@ -350,7 +455,7 @@ function numericMentions(text: string, loose = false, countQuantities = false): 
     const counted = COUNT_WORD.test(after);
     const around = raw === '四' && after.startsWith('周') && !/^周(?:之?[前后内]|以[前后内]|时间)/.test(after);
     const authorCount = countQuantities && counted && (raw !== '一' || before.endsWith('第')) && !around;
-    const singleCount = authorCount || (loose && (counted || standalone || identifier || before.endsWith('第')));
+    const singleCount = authorCount || (loose && (counted || SOURCE_COUNT_WORD.test(after) || standalone || identifier || before.endsWith('第')));
     if (unit || raw.length > 1 || /[0-9０-９]/.test(raw) || singleCount) add(value, range ?? undefined);
     // 口语常把“五万元”说成“五万块”或只说“五万”，金额按完整数值核对。
     if (unit && unit !== '元' && unit !== '块') {
@@ -529,10 +634,25 @@ export function diffText(before: string, after: string): DiffOp[] {
   return out;
 }
 
-/** 去掉 ```json 之类的代码块包裹。 */
+/**
+ * 去掉 ```json 之类的代码块包裹：服务端不按 response_format 约束输出时，模型常这样包，前后还各带一句话。
+ * 只用下标找，不用正则：/^```(?:json)?\s*([\s\S]*?)\s*```$/ 碰到“``` 后面一长串空白、结尾又不是 ```”的输出，
+ * 回溯的次数按空白长度的三次方涨，几千个换行就把整个进程卡住十几秒。
+ */
 export function stripFences(s: string): string {
-  const m = s.trim().match(/^```(?:json)?\s*([\s\S]*?)\s*```$/);
-  return m ? m[1]! : s.trim();
+  const t = s.trim();
+  const open = t.indexOf('```');
+  // 本来就是 JSON 的不动：摘要、事实是自由文本，字符串值里可能正好有 ```
+  if (open < 0 || t.startsWith('{') || t.startsWith('[')) return t;
+  let from = open + 3;
+  const lineEnd = t.indexOf('\n', from);
+  // ``` 这一行剩下的是语言标记（json、JSON、jsonc……）或者空的：从下一行起才是内容
+  if (lineEnd >= 0 && !/[^A-Za-z0-9_+-]/.test(t.slice(from, lineEnd).trim())) from = lineEnd + 1;
+  // 标记和内容写在同一行（```json {"a":1} ```）：只认 json
+  else if (t.slice(from, from + 4).toLowerCase() === 'json') from += 4;
+  // 收尾取最后一个 ```：内容里可能也有。只有开头那一个（输出被截断）就取到末尾
+  const close = t.lastIndexOf('```');
+  return t.slice(from, close >= from ? close : t.length).trim();
 }
 
 /**
@@ -559,13 +679,14 @@ const LEAK_PATTERNS: [RegExp, string][] = [
   [/（[^）\n]{0,40}(?:此处|正文|设定)[^）\n]{0,40}）/g, '括号里的说明'],
 ];
 
-export function leakedNotes(text: string): { kind: string; snippet: string }[] {
-  const out: { kind: string; snippet: string }[] = [];
+/** match 是命中的那几个字本身（“资料上说”“根据资料”），snippet 是连前后各 8 个字的一截 */
+export function leakedNotes(text: string): { kind: string; snippet: string; match: string }[] {
+  const out: { kind: string; snippet: string; match: string }[] = [];
   for (const [re, kind] of LEAK_PATTERNS) {
     for (const m of text.matchAll(re)) {
       const from = Math.max(0, m.index! - 8);
       const to = Math.min(text.length, m.index! + m[0].length + 8);
-      out.push({ kind, snippet: text.slice(from, to).replace(/\s+/g, ' ') });
+      out.push({ kind, snippet: sliceWhole(text, from, to).replace(/\s+/g, ' '), match: m[0] });
     }
   }
   return out;

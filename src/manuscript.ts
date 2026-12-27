@@ -1,9 +1,10 @@
 import { readFile } from 'node:fs/promises';
+import { basename } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { Book, emptyState, sceneRevision, StateSchema, type SceneMeta, type SceneTarget, type State } from './book.js';
 import type { Llm } from './llm.js';
 import { extractSceneState, relationOptions } from './pipeline.js';
-import { moveRemoved, rebase } from './removed.js';
+import { moveRemoved, rebase, sameHookReextracted } from './removed.js';
 
 export interface ParagraphChange {
   start: number;
@@ -20,6 +21,19 @@ type RebuildProgress = (index: number, lastIndex: number) => void;
 
 function fail(status: number, message: string): never {
   throw Object.assign(new Error(message), { status });
+}
+
+/**
+ * 读一场的正文。状态里有这一场、文件却不在（被手动删了、挪走了）时，不把带本机路径的 ENOENT 原样给作者，
+ * 和搜索（manuscript-search.ts）、读单场（server.ts）的说法一致。这时还什么都没写：改稿是全部重建完才一起落盘的。
+ */
+async function sceneTextOf(book: Book, index: number): Promise<string> {
+  try {
+    return await book.sceneText(index);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+    fail(409, `第 ${index} 场的正文文件不见了（scenes/${basename(book.scenePath(index))}），这次没有改动任何文件。请先核对原稿。`);
+  }
 }
 
 function replaceParagraph(raw: string, p: ParagraphChange): string {
@@ -68,9 +82,10 @@ async function startingState(book: Book, current: State, position: number) {
   return { state: emptyState(), position: 0 };
 }
 
+/** pins：固定放进提取提示词的悬念编号（见 changeManuscript） */
 async function replayScene(book: Book, llm: Llm, before: State, original: SceneMeta, index: number, raw: string,
-    relations: Awaited<ReturnType<typeof relationOptions>>, preserveMeta: boolean): Promise<State> {
-  const { next } = await extractSceneState(book, llm, before, raw, index, original.source, relations);
+    relations: Awaited<ReturnType<typeof relationOptions>>, preserveMeta: boolean, pins: string[] = []): Promise<State> {
+  const { next } = await extractSceneState(book, llm, before, raw, index, original.source, relations, undefined, pins);
   // 重放缺快照的前缀时，那里已经发布的场次没有改动；从编辑点起则生成新版本。
   const meta = next.scenes.at(-1)!;
   if (preserveMeta) next.scenes[next.scenes.length - 1] = original;
@@ -93,7 +108,7 @@ async function changeManuscript(book: Book, makeLlm: () => Promise<Llm>, target:
     const scenes = new Map<number, string | null>();
     const history = new Map<number, State | null>();
     if (change.kind === 'edit') {
-      const raw = await locked.sceneText(target.index);
+      const raw = await sceneTextOf(locked, target.index);
       const edited = replaceParagraph(raw, change.paragraph);
       if (edited === raw) return;
       scenes.set(target.index, edited);
@@ -106,14 +121,17 @@ async function changeManuscript(book: Book, makeLlm: () => Promise<Llm>, target:
     }
 
     const base = await startingState(locked, current, pos);
-    // 快照里没有作者后来删掉、放回去的事实和悬念：换成现在的删除记录，场次号按这次改动挪好。
-    // 要重新提取的场次，它们的删除记录留着：从同一句原文再提取出来的那一条不收（见 removed.ts 的 removedAgain）
-    const gone = change.kind === 'edit' ? current.removed : moveRemoved(current.removed, (scene) => {
+    /** 这次改动以后，原来的第 scene 场是第几场；那一场不在了返回 null */
+    const moveScene = (scene: number): number | null => {
+      if (change.kind === 'edit') return scene;
       if (change.kind === 'truncate') return scene < target.index ? scene : null;
       if (scene === target.index) return null;
       const at = current.scenes.findIndex((s) => s.index === scene);
       return scene > target.index && at > 0 ? current.scenes[at - 1]!.index : scene;
-    });
+    };
+    // 快照里没有作者后来删掉、放回去的事实和悬念：换成现在的删除记录，场次号按这次改动挪好。
+    // 要重新提取的场次，它们的删除记录留着：从同一句原文再提取出来的那一条不收（见 removed.ts 的 removedAgain）
+    const gone = change.kind === 'edit' ? current.removed : moveRemoved(current.removed, moveScene);
     let state = rebase(base.state, gone, current.scenes[base.position]!.index, true);
     const end = change.kind === 'truncate' ? pos : current.scenes.length;
     const keptCount = change.kind === 'remove' ? end - 1 : end;
@@ -125,13 +143,21 @@ async function changeManuscript(book: Book, makeLlm: () => Promise<Llm>, target:
       const original = current.scenes[i]!;
       const moved = change.kind === 'remove' && i > pos;
       const index = moved ? current.scenes[i - 1]!.index : original.index;
-      const text = change.kind === 'edit' && i === pos ? scenes.get(index)! : await locked.sceneText(original.index);
+      const text = change.kind === 'edit' && i === pos ? scenes.get(index)! : await sceneTextOf(locked, original.index);
       if (moved) scenes.set(index, text);
       history.set(index, state);
       llm ??= await makeLlm();
       if (relations === undefined) relations = await relationOptions(locked, await locked.config());
       onRebuild?.(index, finalIndex);
-      state = await replayScene(locked, llm, state, original, index, text, relations, i < pos);
+      // 改动之前在这一场解决的悬念，固定放进这一场的提取提示词（和写作时规划的 advanceHooks 一样）：
+      // 未解决的悬念多到悬念段放不下以后，只靠检索常常找不回来，模型看不到就标不成已解决，重建完它悄悄变回未解决。
+      // 按“埋下的场次 + 文字或依据”认，不按编号：重建以后编号可能重新发过。解决没解决仍由模型按正文判断
+      const answered = current.hooks.filter((h) => h.status === 'resolved' && h.resolved === original.index)
+        .map((h) => ({ ...h, opened: moveScene(h.opened) }));
+      const pins = state.hooks
+        .filter((h) => h.status === 'open' && answered.some((r) => r.opened === h.opened && sameHookReextracted(r, h)))
+        .map((h) => h.id);
+      state = await replayScene(locked, llm, state, original, index, text, relations, i < pos, pins);
     }
     await locked.replaceManuscript({ scenes, history, state });
   });

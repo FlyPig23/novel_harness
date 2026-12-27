@@ -1,10 +1,10 @@
 /** 一本书在磁盘上的样子：配置、控制文档、权威状态、分场正文、运行记录。 */
-import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, readFile, rename, rm, access, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
+import { lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, access, writeFile } from 'node:fs/promises';
+import { basename, join, relative } from 'node:path';
 import { z } from 'zod';
-import { manuscriptJournal, publishManuscript, recoverManuscript, writeAtomic } from './manuscript-storage.js';
-import { rebase } from './removed.js';
+import { manuscriptJournal, parseProblem, publishManuscript, recoverManuscript, resolvesInside, writeAtomic } from './manuscript-storage.js';
+import { rebase, reopenRemoved } from './removed.js';
 export { writeAtomic } from './manuscript-storage.js';
 
 export const CharacterSchema = z.object({
@@ -125,6 +125,10 @@ export const ConfigSchema = z.object({
    * 不对就带着问题重写。要先打开 relations
    */
   addressCheck: z.boolean(),
+  /** 发出请求后，等模型开始回答最多多少秒：本地模型排队、加载、读长提示词都算在里面 */
+  firstTokenTimeoutSec: z.number().int().positive().optional(),
+  /** 开始回答以后，两段输出之间最多停多少秒 */
+  idleTimeoutSec: z.number().int().positive().optional(),
 });
 export type Config = z.infer<typeof ConfigSchema>;
 
@@ -143,6 +147,8 @@ export const DEFAULT_CONFIG: Omit<Config, 'title'> = {
   retrieval: true,
   relations: true,
   addressCheck: false,
+  firstTokenTimeoutSec: 1200,
+  idleTimeoutSec: 300,
 };
 
 export const emptyState = (): State => ({ version: 1, scenes: [], characters: [], hooks: [], facts: [], relations: [], nextHookId: 1 });
@@ -183,6 +189,42 @@ const templateLines = (t: string): string[] => t.split('\n').map((l) => l.trim()
 
 const exists = (p: string) => access(p).then(() => true, () => false);
 const pad = (i: number) => String(i).padStart(4, '0');
+const missing = (e: unknown) => (e as NodeJS.ErrnoException).code === 'ENOENT';
+const sha256 = (data: string | Buffer) => createHash('sha256').update(data).digest('hex');
+const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const tryJson = (s: string): unknown => { try { return JSON.parse(s); } catch { return undefined; } };
+/** 恢复时要让作者知道的话写到 stderr：终端里、nh serve 的窗口里都看得到。写不出去（stderr 已经关了）不能反过来让恢复失败 */
+const notice = (text: string) => { try { process.stderr.write(text + '\n'); } catch { /* 见上 */ } };
+
+/**
+ * 读书里的文件之前调用：解析掉符号链接以后，文件还在书的文件夹里才读。
+ * 别人给的书里，lore.md、scenes/0001.txt、prompts/plan.md 都可以是指向 ~/.ssh/… 的符号链接，
+ * 读进来就进了提示词，也进了 runs/ 的记录。文件不存在时不报错，照各处原来的逻辑走。
+ */
+export async function ensureInsideBook(dir: string, path: string): Promise<void> {
+  if ((await resolvesInside(dir, path)) === false) {
+    throw new Error(`${relative(dir, path)} 指向书的文件夹以外，没有读取。要用这份内容，把它复制进书的文件夹`);
+  }
+}
+
+/** state.json 丢了、坏了时告诉作者去哪找旧的：都是程序平时留下的，要不要拿来用由作者定，程序不自动覆盖 */
+const STATE_BACKUPS = 'history/ 里编号最大的 .json 是写最后一场之前的状态；trash/ 下的 *.state.json 和 trash/manuscript-*/state.json 是历次撤回、改稿之前的状态';
+
+const REWRITE_MARK = '.nh-rewrite.json';
+/**
+ * 重写标记：重写时撤回了哪一场，它的正文和两份备份在 trash/ 里叫什么。
+ * 标记是磁盘上的文件，内容不能全信：文件名不带目录，只认“字母数字、下划线、连字符 + 固定后缀”，被改过的标记指不到书外面。
+ */
+const RewriteMarkSchema = z.object({
+  index: z.number().int().min(1),
+  trashed: z.string().regex(/^[\w-]+\.txt$/),
+  backups: z.tuple([z.string().regex(/^[\w-]+\.state\.json$/), z.string().regex(/^[\w-]+\.history\.json$/)]),
+  /** 撤回后写下的 state.json 的 sha256（按文件字节算）：书还停在这个样子才往回放 */
+  after: z.string().regex(/^[0-9a-f]{64}$/),
+  /** 被撤回的正文的 sha256：正文已经回到 scenes/ 里时，靠它确认那一份就是原稿，不是没存完的新稿 */
+  text: z.string().regex(/^[0-9a-f]{64}$/),
+});
+type RewriteMark = z.infer<typeof RewriteMarkSchema>;
 
 export interface ManuscriptChanges {
   scenes: Map<number, string | null>;
@@ -203,6 +245,8 @@ export interface Undone {
   snapshot: string;
   /** trash/ 里撤回前的 state.json 和撤回记录的备份 */
   backups: string[];
+  /** 撤回时这一场的正文文件本来就不在 scenes/ 里：只恢复了状态，trashed 那个位置没有文件 */
+  textMissing?: true;
 }
 
 export class Book {
@@ -227,6 +271,8 @@ export class Book {
       }
       locked.holdsWriteLock = true;
       await recoverManuscript(this.dir);
+      // 只在真正取得锁的这条路上做：重写全程持锁，嵌套进来的调用（上面第一行就返回了）不会把刚撤回的一场放回去
+      await locked.recoverRewrite();
       return await work(locked);
     } finally {
       locked.holdsWriteLock = false;
@@ -238,6 +284,8 @@ export class Book {
   get statePath() { return join(this.dir, 'state.json'); }
   get intentPath() { return join(this.dir, 'intent.md'); }
   get focusPath() { return join(this.dir, 'focus.md'); }
+  /** 重写进行中的标记（见 undo、recoverRewrite）。放在书的根目录：trash/ 和 scenes/ 里只放稿子和备份 */
+  get rewriteMarkPath() { return join(this.dir, REWRITE_MARK); }
   docPath(which: ControlDoc) { return join(this.dir, CONTROL_DOCS[which].file); }
   scenePath(i: number) { return join(this.dir, 'scenes', `${pad(i)}.txt`); }
   /** 写入第 i 场之前的状态，撤回时恢复 */
@@ -249,9 +297,36 @@ export class Book {
     await book.withWriteLock(async () => {
       if (await exists(book.configPath)) throw new Error(`这里已经有一本书了：${dir}`);
       const config = ConfigSchema.parse({ ...DEFAULT_CONFIG, ...overrides, title });
+      // book.json 是最后写的，它不在有两种可能：上次建书做到一半（state.json 还没有，或者是空的）；
+      // 或者一本写了很久的书丢了 book.json。后一种不能当成新书把 state.json 清空：每一场记了什么全在里面。
+      // 所以先看清楚再动手，下面的报错都发生在写任何文件之前
+      let old: string | undefined;
+      try {
+        old = await readFile(book.statePath, 'utf8');
+      } catch (e) {
+        if (!missing(e)) throw new Error(`这里的 state.json 读不了（${errorText(e)}），没有改动任何文件：${dir}`);
+      }
+      const texts = (await readdir(join(dir, 'scenes')).catch(() => [] as string[])).filter((f) => /^\d{4,}\.txt$/.test(f));
+      if (old === undefined) {
+        if (texts.length) {
+          throw new Error(`这里有一本书的正文（scenes/ 里有 ${texts.length} 个场次文件），但缺 book.json 和 state.json，没有改动任何文件：${dir}\n`
+            + `每一场的概括、人物、悬念和事实都记在 state.json 里，不能补一份空的。先把它找回来，再重新 init：${STATE_BACKUPS}。`);
+        }
+      } else {
+        try {
+          StateSchema.parse(JSON.parse(old));
+        } catch (e) {
+          // 一场正文都没有时多说一句：建书做到一半断了电，留下的可能就是一份写坏的空状态，这时没有旧状态可换，删掉重来就行。
+          // 有正文时不提“删掉”：那份 state.json 哪怕只剩半截，也可能是找回各场记录的唯一线索
+          throw new Error(`这里的 state.json 在，但读不出来（${parseProblem(e)}），没有改动任何文件：${dir}\n`
+            + `可以先拿旧的状态换掉它，再重新 init：${STATE_BACKUPS}。`
+            + (texts.length ? '' : 'scenes/ 里一场正文都没有：这要是一本还没开始写的新书（上次建书做到一半），删掉 state.json 再 init 就行。'));
+        }
+      }
       await mkdir(join(dir, 'scenes'), { recursive: true });
       await mkdir(join(dir, 'runs'), { recursive: true });
-      await writeAtomic(book.statePath, JSON.stringify(emptyState(), null, 2) + '\n');
+      // 已经有 state.json 就原样留着（空的也好，写了很多场的也好），下面只补 book.json 和缺的控制文档
+      if (old === undefined) await writeAtomic(book.statePath, JSON.stringify(emptyState(), null, 2) + '\n');
       for (const which of Object.keys(CONTROL_DOCS) as ControlDoc[]) {
         if (!(await exists(book.docPath(which)))) await writeAtomic(book.docPath(which), CONTROL_DOCS[which].template);
       }
@@ -262,12 +337,27 @@ export class Book {
 
   async config(): Promise<Config> {
     if (!(await exists(this.configPath))) throw new Error(`不是一本书的文件夹（找不到 book.json）：${this.dir}`);
-    const raw = JSON.parse(await readFile(this.configPath, 'utf8'));
-    return ConfigSchema.parse({ ...DEFAULT_CONFIG, ...raw });
+    const text = await readFile(this.configPath, 'utf8');
+    try {
+      return ConfigSchema.parse({ ...DEFAULT_CONFIG, ...JSON.parse(text) });
+    } catch (e) {
+      throw new Error(`book.json 读不出来（${parseProblem(e)}）：${this.configPath}\n`
+        + '可能是手改时写错了，或者写到一半时断电。书稿（state.json、scenes/）没有动。'
+        + '改好它；实在改不好就删掉它再重新 init：已有的 state.json 和正文不会动，配置要重新填。', { cause: e });
+    }
   }
 
   async state(): Promise<State> {
-    return this.readConsistent(async () => StateSchema.parse(JSON.parse(await readFile(this.statePath, 'utf8'))));
+    // 报错放在 work 里面：readConsistent 发现读的过程中书稿换了版本时会重读，“正在写入”的 409 也照旧从它那里出来
+    return this.readConsistent(async () => {
+      const text = await readFile(this.statePath, 'utf8');
+      try {
+        return StateSchema.parse(JSON.parse(text));
+      } catch (e) {
+        throw new Error(`state.json 读不出来（${parseProblem(e)}）：${this.statePath}\n`
+          + `可能是写到一半时断电或者磁盘满了。正文（scenes/）没有动，程序也不会自动拿旧的状态覆盖它；可以自己换回一份旧的：${STATE_BACKUPS}。`, { cause: e });
+      }
+    });
   }
 
   /** 读一次完整的编辑版本。work 只读，若读取期间提交或恢复了另一版本，可重新执行。 */
@@ -294,6 +384,7 @@ export class Book {
   async controlDoc(which: ControlDoc): Promise<string> {
     const p = this.docPath(which);
     if (!(await exists(p))) return '';
+    await ensureInsideBook(this.dir, p);
     // 只去掉模板自带的标题和说明行；作者自己写的行，哪怕是 # 开头或者整行括号，都要保留
     const skip = new Set(templateLines(CONTROL_DOCS[which].template));
     return (await readFile(p, 'utf8'))
@@ -303,8 +394,30 @@ export class Book {
       .trim();
   }
 
+  /**
+   * 写作、导入之前查一遍控制文档的编码。这几个文件是作者用自己的编辑器改的：中文 Windows 上另存成 GBK、
+   * 或者用 PowerShell 的 > 写成 UTF-16 的，按 UTF-8 读是满篇“�”，照样进提示词，模型对着乱码写，作者看不出原因。
+   * 只查不改：controlDoc 照旧宽松地读，网页和 /status 还能把内容显示出来，作者看得到、也能在网页里重写一遍。
+   */
+  async assertControlDocsReadable(): Promise<void> {
+    for (const which of Object.keys(CONTROL_DOCS) as ControlDoc[]) {
+      const p = this.docPath(which);
+      if (!(await exists(p))) continue;
+      await ensureInsideBook(this.dir, p);
+      try {
+        new TextDecoder('utf-8', { fatal: true }).decode(await readFile(p));
+      } catch (e) {
+        if (!(e instanceof TypeError)) throw e;
+        throw new Error(`${basename(p)} 不是 UTF-8 编码的文本，读进提示词会是乱码，没有往下做。用编辑器把它另存为 UTF-8 再试；或者在网页里把这一栏重新写一遍再保存。`);
+      }
+    }
+  }
+
   async sceneText(i: number): Promise<string> {
-    return this.readConsistent(() => readFile(this.scenePath(i), 'utf8'));
+    return this.readConsistent(async () => {
+      await ensureInsideBook(this.dir, this.scenePath(i));
+      return readFile(this.scenePath(i), 'utf8');
+    });
   }
 
   /** 批量保存编辑过的正文及撤回快照，null 表示移入备份，正文原样落盘。 */
@@ -343,7 +456,11 @@ export class Book {
       total += t.length + 1;
     }
     const joined = parts.join('\n');
-    return joined.length > maxChars ? joined.slice(joined.length - maxChars) : joined;
+    if (joined.length <= maxChars) return joined;
+    const tail = joined.slice(joined.length - maxChars);
+    // 按码元切，可能正好切在一个占两个码元的字（生僻字、表情）中间：开头剩下的后半个去掉，不然提示词里是一个坏字
+    const first = tail.charCodeAt(0);
+    return first >= 0xdc00 && first <= 0xdfff ? tail.slice(1) : tail;
   }
 
   async fullText(state: State): Promise<string> {
@@ -366,6 +483,8 @@ export class Book {
     if (!this.holdsWriteLock) return this.withWriteLock((book) => book.commit(sceneText, next));
     StateSchema.parse(next);
     const index = next.scenes.at(-1)!.index;
+    // scenes/ 可能不在：空文件夹不会跟着 git、网盘、压缩包走。放在写撤回记录之前，建不出来就什么都还没写
+    await mkdir(join(this.dir, 'scenes'), { recursive: true });
     await mkdir(join(this.dir, 'history'), { recursive: true });
     await writeAtomic(this.historyPath(index), await readFile(this.statePath, 'utf8'));
     await writeAtomic(this.scenePath(index), sceneText.trim() + '\n');
@@ -375,20 +494,40 @@ export class Book {
   /**
    * 撤回最后一场：状态恢复到写这一场之前，正文移到 trash/，不直接删除；撤回前的状态和撤回记录也在 trash/ 留一份。
    * 先改状态再移文件：中途出错，最多留下一个会被 orphanScenes 发现的残留文件。
+   *
+   * rewriting：这次撤回是重写的第一步，新稿还要写上几分钟。这期间程序没了（Ctrl-C、关终端、断电），
+   * 内存里的 Undone 就没了，所以先在书的根目录留一个标记，下次拿到写锁时据此把这一场放回去（见 recoverRewrite）。
+   * 普通撤回不留标记：作者有意撤回的一场不能自己回来。
    */
-  async undo(): Promise<Undone> {
-    if (!this.holdsWriteLock) return this.withWriteLock((book) => book.undo());
+  async undo(opts: { rewriting?: boolean } = {}): Promise<Undone> {
+    if (!this.holdsWriteLock) return this.withWriteLock((book) => book.undo(opts));
     const state = await this.state();
     const last = state.scenes.at(-1);
     if (!last) throw new Error('这本书还没有任何一场，没有可以撤回的');
     const snap = this.historyPath(last.index);
     if (!(await exists(snap))) throw new Error(`第 ${last.index} 场没有撤回记录（可能是加入撤回功能之前写的），没法安全撤回`);
     const snapshot = await readFile(snap, 'utf8');
-    // 快照是写这一场之前的样子：作者后来删掉的事实和悬念不能跟着回来
-    const prev = rebase(StateSchema.parse(JSON.parse(snapshot)), state.removed, last.index);
+    let was: State;
+    try {
+      was = StateSchema.parse(JSON.parse(snapshot));
+    } catch (e) {
+      throw new Error(`第 ${last.index} 场的撤回记录（history/${pad(last.index)}.json）读不出来（${parseProblem(e)}），没法撤回，没有改动任何文件`, { cause: e });
+    }
+    // 快照是写这一场之前的样子：作者后来删掉的事实和悬念不能跟着回来。
+    // 重写时这一场的删除记录也留着：新稿里从同一句原文再提取出来的那一条靠它挡住（见 removed.ts 的 removedAgain），
+    // 新的一场存好以后由调用方去掉依据已经不在新正文里的（见 session.ts）。普通撤回不留：那一场没有了。
+    // 留着的记录里“在这一场解决”的悬念先改回未解决：旧的那一场整场不要了，新稿里有没有交代没人判断过
+    //（rebase 在留着记录时不改这一项，那是给改稿用的：改稿时解决它的那一场还在）
+    const removed = opts.rewriting ? reopenRemoved(state.removed, last.index) : state.removed;
+    const prev = rebase(was, removed, last.index, !!opts.rewriting);
     if (prev.scenes.length !== state.scenes.length - 1 || prev.scenes.at(-1)?.index !== state.scenes.at(-2)?.index) {
       throw new Error(`第 ${last.index} 场的撤回记录和当前状态对不上，没有改动任何文件`);
     }
+    // 正文文件在不在，要在改任何东西之前弄清楚：以前是状态改完了才发现挪不动，报了错，书却已经少了一场。
+    // 不在也照常撤回（拒绝的话，写下一场和撤回都走不通，书就卡住了），只是没有正文可挪，返回里说明。
+    // 用 lstat：只要 scenes/ 里有这一项（哪怕是指不到东西的符号链接）就挪走，留在原地会被当成上次中断的残留
+    const textPath = this.scenePath(last.index);
+    const hasText = await lstat(textPath).then(() => true, (e) => { if (missing(e)) return false; throw e; });
     const before = await readFile(this.statePath, 'utf8');
     const after = JSON.stringify(prev, null, 2) + '\n';
     const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '');
@@ -401,11 +540,22 @@ export class Book {
     const backups = [`${base}.state.json`, `${base}.history.json`];
     await writeAtomic(backups[0]!, before);
     await writeAtomic(backups[1]!, snapshot);
-    await writeAtomic(this.statePath, after);
     const trashed = `${base}.txt`;
-    await rename(this.scenePath(last.index), trashed);
-    await rm(snap);
-    return { index: last.index, trashed, before, after, snapshot, backups };
+    // 正文不在（或者是指到书外面的符号链接）时不留标记：没有能自动放回去的东西
+    if (opts.rewriting && hasText && (await resolvesInside(this.dir, textPath))) {
+      // 标记要在两份备份之后、改状态之前写：这两步之间中断，状态对不上标记里的指纹，标记作废，书没动；
+      // 反过来写的话，会有一段“状态已经改了、标记还没有”的时间
+      const mark: RewriteMark = {
+        index: last.index, trashed: basename(trashed), backups: [basename(backups[0]!), basename(backups[1]!)],
+        after: sha256(after), text: sha256(await readFile(textPath)),
+      };
+      await writeAtomic(this.rewriteMarkPath, JSON.stringify(mark) + '\n');
+    }
+    await writeAtomic(this.statePath, after);
+    if (hasText) await rename(textPath, trashed);
+    // 状态和正文都已经撤回了；撤回记录收不走不算撤回失败（留下的那份下次写这一场时会被覆盖）
+    await rm(snap, { force: true }).catch(() => {});
+    return { index: last.index, trashed, before, after, snapshot, backups, ...(hasText ? {} : { textMissing: true as const }) };
   }
 
   /**
@@ -424,6 +574,7 @@ export class Book {
       leftover = u.trashed.replace(/\.txt$/, '.failed.txt');
       await rename(this.scenePath(u.index), leftover);
     }
+    await mkdir(join(this.dir, 'scenes'), { recursive: true });
     await mkdir(join(this.dir, 'history'), { recursive: true });
     await writeAtomic(this.historyPath(u.index), u.snapshot);
     await rename(u.trashed, this.scenePath(u.index));
@@ -436,6 +587,104 @@ export class Book {
     }
     await Promise.all(u.backups.map((b) => rm(b, { force: true }).catch(() => {})));
     return { restored: true, ...(leftover ? { leftover } : {}) };
+  }
+
+  /**
+   * 重写有了结果（新的一场存好了；或者旧的一场放回去了，或者已经告诉作者为什么没放回）：去掉标记。调用方持有写锁。
+   * 删不掉不抛错：不能把已经保存的重写报成失败，留下的标记下次拿锁时会因为状态对不上而作废。
+   */
+  async clearRewriteMark(): Promise<void> {
+    await rm(this.rewriteMarkPath, { force: true }).catch(() => {});
+  }
+
+  /**
+   * 上次重写途中程序没了：标记还在。书还停在“这一场已撤回”的样子，就把那一场放回去，和重写没写成时一样。
+   * 只在真正取得写锁时由 withWriteLock 调用；读（state、readConsistent）不做这件事，重写进行中别人照常读到少一场的书。
+   * 自己出什么错都不往外抛：放不回去，书也得打得开。
+   */
+  private async recoverRewrite(): Promise<void> {
+    let raw: string;
+    try {
+      raw = await readFile(this.rewriteMarkPath, 'utf8');
+    } catch (e) {
+      if (!missing(e)) notice(`重写标记 ${REWRITE_MARK} 读不了（${errorText(e)}），这次没有处理它。`);
+      return;
+    }
+    // 写到一半的、被改过的标记都按内容不对处理
+    const mark = RewriteMarkSchema.safeParse(tryJson(raw));
+    if (!mark.success) {
+      notice(`重写标记 ${REWRITE_MARK} 的内容不对，没有照它做任何事，已经删掉；书没有改动。`);
+      await this.clearRewriteMark();
+      return;
+    }
+    try {
+      const said = await this.putBackRewritten(mark.data);
+      if (said) notice(said);
+      await this.clearRewriteMark();
+    } catch (e) {
+      // 标记留着：这多半是一时的读写错误，下次拿到锁再试。
+      // 但这次加锁要做的事照常进行：它要是改了 state.json（写了新的一场、删了一条事实），标记里的指纹就对不上，
+      // 下次只会把标记删掉，不再放回。所以这里要把这一点和原稿在哪说清楚，不能只说“会再试”
+      const n = mark.data.index;
+      const kept = await exists(join(this.dir, 'trash', mark.data.trashed)).catch(() => false);
+      notice(`上次重写第 ${n} 场没有写完，把原来的第 ${n} 场放回去时出错了（${errorText(e)}）。书还停在撤回以后的样子（少第 ${n} 场），下次打开时会再试；`
+        + `在放回之前写了新的一场、撤回或者删改了资料，就不会再自动放回了。${kept ? `原来的正文在 trash/${mark.data.trashed}。` : ''}`);
+    }
+  }
+
+  /** 按标记把重写时撤回的那一场放回去。返回要告诉作者的话；书已经往下走了（标记作废）返回空串 */
+  private async putBackRewritten(mark: RewriteMark): Promise<string> {
+    // 一时读不了状态（不是文件不在）就往外抛：标记留着，下次再试，不能当成“书已经往下走了”把标记删掉
+    const now = await readFile(this.statePath).catch((e: unknown) => { if (missing(e)) return undefined; throw e; });
+    // 状态不是撤回时写下的那份：新的一场已经提交，或者书又被改过。旧的一场不能盖回来
+    if (!now || sha256(now) !== mark.after) return '';
+    const n = mark.index;
+    const trash = join(this.dir, 'trash');
+    const trashed = join(trash, mark.trashed);
+    const backups = mark.backups.map((b) => join(trash, b));
+    /** 不猜：别的文件都不动，说清楚东西在哪 */
+    const giveUp = async (why: string) => {
+      const parts: string[] = [];
+      for (const [p, what] of [[trashed, '原来的正文'], [backups[0]!, '撤回前的状态'], [backups[1]!, '撤回记录']] as const) {
+        if (await exists(p)) parts.push(`${what}在 ${relative(this.dir, p)}`);
+      }
+      return `上次重写第 ${n} 场没有写完，${why}，没有自动放回，书没有改动。${parts.length ? `${parts.join('；')}。` : ''}`;
+    };
+    /** 只读书里的文件；不存在返回 undefined */
+    const read = async (p: string): Promise<Buffer | undefined | 'outside'> => {
+      const inside = await resolvesInside(this.dir, p);
+      if (inside === undefined) return undefined;
+      return inside ? readFile(p) : 'outside';
+    };
+    const [before, snapshot] = [await read(backups[0]!), await read(backups[1]!)];
+    if (before === 'outside' || snapshot === 'outside') return giveUp('撤回时留的备份指向书的文件夹以外');
+    if (!before || !snapshot) return giveUp('撤回时留的两份备份不全');
+    const prior = StateSchema.safeParse(tryJson(before.toString('utf8')));
+    if (!prior.success || prior.data.scenes.at(-1)?.index !== n || !StateSchema.safeParse(tryJson(snapshot.toString('utf8'))).success) {
+      return giveUp('撤回时留的备份和这一场对不上');
+    }
+    const u: Undone = { index: n, trashed, before: before.toString('utf8'), after: now.toString('utf8'), snapshot: snapshot.toString('utf8'), backups };
+    const old = await resolvesInside(this.dir, trashed);
+    if (old === false) return giveUp('trash/ 里的正文指向书的文件夹以外');
+    if (old) {
+      // 原稿还在 trash/：走 restore，它会把没存完的新稿挪成 .failed.txt
+      const r = await this.restore(u);
+      if (!r.restored) return giveUp(r.reason ?? '放不回去');
+      return `上次重写没有写完，已把第 ${n} 场原样放回${r.leftover ? `；没存完的新稿移到了 ${relative(this.dir, r.leftover)}` : ''}。`;
+    }
+    // 原稿不在 trash/：撤回或放回只做了一半（状态改了，正文还在 scenes/ 里）时，补上状态就是完整的一场。
+    // 要确认 scenes/ 里那份就是原稿，撤回记录也是原来的：位置上也可能是没存完的新稿，不能把旧状态套上去
+    const text = await read(this.scenePath(n));
+    const history = await read(this.historyPath(n));
+    const original = Buffer.isBuffer(text) && sha256(text) === mark.text;
+    if (original && Buffer.isBuffer(history) && history.equals(snapshot)) {
+      await writeAtomic(this.statePath, u.before);
+      await Promise.all(backups.map((b) => rm(b, { force: true }).catch(() => {})));
+      return `上次重写没有写完，已把第 ${n} 场原样放回。`;
+    }
+    return giveUp(text === undefined ? '被撤回的正文已经不在 trash/ 里了'
+      : original ? `scenes/${pad(n)}.txt 是原来的正文，但撤回记录 history/${pad(n)}.json 不在或者对不上`
+        : `被撤回的正文不在 trash/ 里，scenes/${pad(n)}.txt 也不是那一份`);
   }
 
   /**
@@ -483,7 +732,9 @@ export class Book {
   /** 读回 drafts/ 里的一份原稿；name 是 saveDraft 返回的文件名 */
   async readDraft(name: string): Promise<string> {
     if (!/^[\w-]+\.txt$/.test(name)) throw new Error(`原稿的文件名不对：${name}`);
-    return readFile(join(this.dir, 'drafts', name), 'utf8');
+    const path = join(this.dir, 'drafts', name);
+    await ensureInsideBook(this.dir, path);
+    return readFile(path, 'utf8');
   }
 
   async newRunDir(label: string): Promise<string> {

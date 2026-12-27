@@ -12,7 +12,7 @@
  *   不能同段出现：湿仓、菌群
  * 名称本身也是触发词。“## 情境：看账本”这样的是情境词条，名称不当触发词，只按“触发”里写的词找。
  */
-import { clip, clipWhole, longestCopy } from './text.js';
+import { clip, clipWhole, longestCopy, sliceWhole } from './text.js';
 
 /** 一条词条的写法最多用这么多字 */
 export const LORE_TEXT_MAX = 150;
@@ -35,7 +35,22 @@ export interface Lore {
   problems: string[];
 }
 
-const HEADING = /^#{2,}\s*(.+?)\s*#*$/;
+/**
+ * “## 名称”“### 名称 ##”这样的标题行（已经去掉两头空白）里的名称；不是标题返回 null。
+ * 用下标找，不用正则：/^#{2,}\s*(.+?)\s*#*$/ 碰到名称中间一长串空白或 # 的行，每多看一个字都要把那一串重扫一遍，
+ * 几万字的一行要卡几秒到几十秒，而词条每次打开页面、每写一场都要解析。
+ * 名称中间的 # 和空白是名称的一部分（“C# 入门”），只去掉两头的。
+ */
+function headingOf(line: string): string | null {
+  if (!line.startsWith('##')) return null;
+  let start = 2;
+  while (line[start] === '#') start++;
+  let end = line.length;
+  while (end > start && line[end - 1] === '#') end--;
+  const name = line.slice(start, end).trim();
+  // 名称中间夹着单独的回车符或行分隔符：和以前一样不算标题
+  return /[\r\u2028\u2029]/.test(name) ? null : name;
+}
 const FIELD = /^[-*·•]?\s*(触发词?|别名|写法|不能同段(?:出现)?)\s*[：:]\s*(.*)$/;
 const SITUATION = /^情境\s*[：:]\s*/;
 const chars = (s: string) => [...s].length;
@@ -50,9 +65,8 @@ export function parseLore(doc: string): Lore {
   let stray = false;
   for (const line of doc.split(/\r?\n/).map((l) => l.trim())) {
     if (!line || /^#(?!#)/.test(line)) continue;
-    const h = HEADING.exec(line);
-    if (h) {
-      const full = h[1]!;
+    const full = headingOf(line);
+    if (full !== null) {
       raw.push({ name: full.replace(SITUATION, '').trim(), situation: SITUATION.test(full), triggers: [], text: [], avoid: [] });
       field = 'text';
       continue;
@@ -64,7 +78,8 @@ export function parseLore(doc: string): Lore {
     if (f) field = f[1]!.startsWith('写法') ? 'text' : f[1]!.startsWith('不能') ? 'avoid' : 'triggers';
     if (!value) continue;
     if (field === 'text') cur.text.push(value);
-    else cur[field].push(...listOf(value));
+    // 一个一个放：把一行里的词当参数展开，十几万个词会超出调用栈
+    else for (const item of listOf(value)) cur[field].push(item);
   }
   if (stray) problems.push(raw.length ? '第一条词条前面的文字没有用：每条词条要以“## 名称”开头' : '没有找到词条：每条词条要以“## 名称”开头，下面写“触发：”“写法：”');
 
@@ -74,11 +89,10 @@ export function parseLore(doc: string): Lore {
     if (!r.name) { problems.push('有一条词条没有名称，没有用'); continue; }
     const name = chars(r.name) > NAME_MAX ? [...r.name].slice(0, NAME_MAX).join('') : r.name;
     if (seen.has(name)) { problems.push(`有两条“${name}”，后一条没有用`); continue; }
-    seen.add(name);
     const full = r.text.join('').trim();
     if (!full) { problems.push(`“${name}”没有写法，不会用`); continue; }
     const text = clipWhole(full, LORE_TEXT_MAX);
-    if (text.length < full.length) problems.push(`“${name}”的写法有 ${full.length} 字，超过 ${LORE_TEXT_MAX} 字，只用到“${text.slice(-10)}”为止`);
+    if (text.length < full.length) problems.push(`“${name}”的写法有 ${full.length} 字，超过 ${LORE_TEXT_MAX} 字，只用到“${sliceWhole(text, Math.max(0, text.length - 10))}”为止`);
 
     // 单字的触发词不用：“石”会被“石头”“石阶”触发
     const all = [...(r.situation ? [] : [r.name]), ...r.triggers];
@@ -100,6 +114,8 @@ export function parseLore(doc: string): Lore {
       else if (low(text).includes(low(a))) problems.push(`“${name}”的不能同段出现里，“${a}”在写法里也用了，模型照着写法写就会算冲突，没有用：写法里换个说法`);
       else avoid.push(a);
     }
+    // 真的用上了才占名字：前一条没有写法或没有触发词时，后面同名的、写全了的那一条照常用
+    seen.add(name);
     entries.push({ name, triggers, text, avoid });
   }
   return { entries, problems };
@@ -197,26 +213,66 @@ export function loreConflicts(entries: LoreEntry[], text: string): LoreConflict[
         const key = `${e.name}\u0000${term}`;
         if (at < 0 || seen.has(key)) continue;
         seen.add(key);
-        out.push({ name: e.name, trigger, term, snippet: para.slice(Math.max(0, at - 12), at + term.length + 12).trim() });
+        out.push({ name: e.name, trigger, term, snippet: sliceWhole(para, Math.max(0, at - 12), at + term.length + 12).trim() });
       }
     }
   }
   return out;
 }
 
-/** 方向或当前重点明确要求同写的情节可放行。作者写出的禁令仍要在规划和正文里检查。 */
-export function requestedLorePairs(entries: LoreEntry[], directions: string): LoreConflict[] {
+/**
+ * 否定的分句管的是别的分句。方向分几行写时每一行是一个分句（换行换成了“，”），禁令和它禁的那件事常常不在同一行。
+ * 只认两种明白的写法，认宽了，同一行里人物的话（“沈知秋说这个不能动”“说不能放在楼梯下面”）会被当成作者的禁令：
+ * - AHEAD：指着后面说的，“以下情节不要出现：”“这一场别写下面这些”“下面的不能写”“不要出现：”。只管它后面的分句：
+ *   前面已经写完的那件事不归它管（“陆衡想把老丛水仙挪进湿仓，沈知秋不同意，这一场不要写：，- 二叔”里要的是前面那件事）。
+ *   “以下”前面是数目或量词的是“不到”的意思（“十度以下不能开仓”“三成以下”），不是指后面。
+ * - BARE：整个分句从头到尾只是一句禁令，“这个绝对不要”“以上都不要写”“千万别”“上一条不要写”“不要出现这样的情节”。
+ *   它指的是哪一句说不准，前后都管。依次是：列表符号或括号，“这一场”，“有几件事”，指别处的词（这个、这段、上一条、这种情节……），
+ *   都、也，绝对、千万，否定词，再、让，这么、这样，动词，指别处的宾语（这样的情节、下面的事……），语气词。
+ *   中间夹了别的话就不算（“不要写得太长”“别让二叔出场”“这一场不要太长”都不是）：只有指着别的行说“不要”的才算。
+ * 每一种都只从分句的开头或某个固定的字起往后看一遍，分句再长也不会反复回头。
+ */
+const AHEAD = /(?<![0-9０-９一二两三四五六七八九十百千万半几度岁成米斤元级层倍])以下|下列|如下|(?:^|写|出现|用)下面|[：:]\s*$/;
+const BARE = new RegExp(
+  '^[\\s\\-*·•\\d.、)）(（]*'
+  + '(?:(?:这一场|这场|这次|这一章|本场)(?:里|中)?)?'
+  + '(?:(?:有\\s*)?(?:[几两三四五六七八九十]|\\d{1,3})\\s*(?:件事情?|个情节|种情况|点|条|处))?'
+  + '(?:这个|这些|这样|这种|这类|这段|这条|这句|这几[条件句段点个]|那些|那样|以上|上面|上述|上一[条句段行个点]|前一[条句段行个点]|前面|的|情节|事情?|内容|东西|桥段|场面|写法|安排)*'
+  + '[都也]*(?:绝对|千万|一定|务必|请|可)*'
+  + '(?:不要|不能|不可|不许|不准|不得|禁止|严禁|别)(?:再|让)?(?:这么|这样|那么|那样)?(?:写|出现|有|用|提|安排|发生)?'
+  + '(?:(?:这样|这种|这类|这些|这个|这段|这几[条件句段点个]|以上|上面|上述|下面|以下)的?(?:情节|事情?|内容|东西|桥段|场面|写法|安排)?(?:发生|出现)?)?'
+  + '[了的啊吧呀哦\\s）)]*$',
+);
+
+/**
+ * 方向或当前重点明确要求同写的情节可放行。作者写出的禁令仍要在规划和正文里检查。
+ * authored：辅助创作时作者自己的原稿。那是小说正文，不是给模型的话：和查正文一样按段看，
+ * 同一段里写在一起的就放行，里面的“不要”“不能”是人物的话，不当成禁令。方向或当前重点里禁止的，原稿里有也照查。
+ */
+export function requestedLorePairs(entries: LoreEntry[], directions: string, authored = ''): LoreConflict[] {
   const allowed = new Map<string, LoreConflict>();
   const forbidden = new Set<string>();
   const prohibition = /不要|不能|不可|不许|不准|不得|不应|不该|绝不|禁止|严禁|避免|切忌|务必别|千万别|勿|别(?:再|把|将|让|写|用|提|放|出现|描写|安排)/;
   for (const sentence of directions.split(/[。！？!?；;\r\n]+/)) {
-    const negativeClauses = sentence.split(/[，,]/).filter((part) => prohibition.test(part)).map(low);
+    const parts = sentence.split(/[，,]/).map(low);
+    const negativeClauses = parts.map((part, at) => ({ part, at })).filter(({ part }) => prohibition.test(part));
     for (const hit of loreConflicts(entries, sentence)) {
       const key = `${hit.name}\u0000${hit.term}`;
-      const disallowed = negativeClauses.some((part) => part.includes(low(hit.term)) || part.includes(low(hit.trigger))
-        || /同段|同一段|同时出现|写在一起|放在一起|这样写/.test(part));
+      const term = low(hit.term);
+      const trigger = low(hit.trigger);
+      // 这一对里的词最后出现在第几个分句：指着后面说的禁令（AHEAD）只在它后面还有这两个词时才管得到这一对
+      let last = -1;
+      if (negativeClauses.length) parts.forEach((part, at) => { if (part.includes(term) || part.includes(trigger)) last = at; });
+      const disallowed = negativeClauses.some(({ part, at }) => part.includes(term) || part.includes(trigger)
+        || /同段|同一段|同时出现|写在一起|放在一起|这样写/.test(part) || BARE.test(part) || (at < last && AHEAD.test(part)));
       if (disallowed) forbidden.add(key);
       else if (!allowed.has(key)) allowed.set(key, hit);
+    }
+  }
+  if (authored) {
+    for (const hit of loreConflicts(entries, authored)) {
+      const key = `${hit.name}\u0000${hit.term}`;
+      if (!allowed.has(key)) allowed.set(key, hit);
     }
   }
   return [...allowed].filter(([key]) => !forbidden.has(key)).map(([, hit]) => hit);
