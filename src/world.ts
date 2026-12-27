@@ -85,7 +85,7 @@ const DREAM = /梦中|梦到|梦见|在梦里|梦境|做[了的]?梦|一场梦|�
 const DIALOGUE = /[“「『"]|声称|告诉|自称|宣称|(?:说|(?<!知)道|问|喊|答道)[：:，]|说起/;
 function dialogue(line: string) {
   // 刻在钥匙上的字母、门牌号码一类带引号的标签，不是人物对白。
-  const prose = line.replace(/(?:字母|数字|编号|门牌|字样|符号|刻着|写着|标着|印着)[“「『"][^”」』"。？！\n]{1,30}[”」』"]/gu, '');
+  const prose = line.replace(/(?:字母|数字|编号|门牌号?|字样|符号|刻着|写着|标着|印着|口令|密码|暗号|代号|船名|地名|路名|地址)(?:是|为|叫|[：:])?\s*[“「『"][^”」』"。？！\n]{1,30}[”」』"]/gu, '');
   return DIALOGUE.test(prose);
 }
 const NO_KNOW = /(?:不|未|没|无法|并非|尚未|没有|从未)(?:能|曾|有|会|太|得以|能夠|能够)?(?:知道|知情|知晓|明白|清楚|听[清到见]|看[清到见]|得知|认出|获悉|了解|察觉)|毫不知情|一无所知|蒙在鼓里|毫无头绪|并不知|无从得知|没听清|不知晓|一无所获/;
@@ -124,10 +124,16 @@ function entityMismatch(state: State, text: string, evidence: string, verified: 
   const cast = state.characters.flatMap(formsOf);
   if (changedBinding(text, evidence, cast) && /[，,。！？\n]/.test(evidence.trim().slice(0, -1))) return true;
   const who = cast.find((name) => text.startsWith(name));
-  if (who && !verified && !evidence.includes(text) && !text.includes(evidence)) {
+  if (who && !evidence.includes(text) && !text.includes(evidence)) {
     const removeNames = (line: string) => cast.reduce((s, n) => s.replaceAll(n, ' '), line).replace(/^(?:\s|的|是|曾经|原来|现在|已经)+/, '');
     const rest = removeNames(text);
-    if (normalize(rest).length >= 2 && !commonPhrase(rest, removeNames(evidence))) return true;
+    const evidenceBody = removeNames(evidence);
+    if (normalize(rest).length >= 2 && !commonPhrase(rest, evidenceBody)) {
+      // 复核可以确认词序不同的转述（“投信”和“把信投进”），但仍不能只凭人名相同就录入。
+      const shared = new Set([...normalize(rest)].filter((c) => !'一的是有了不在去过把给个也还这那他们她它将会为被'.includes(c)
+        && evidenceBody.includes(c)));
+      if (!verified || shared.size < 2) return true;
+    }
   }
   const clauses = evidence.split(/[，,。！？；;\n]/u).filter(Boolean);
   if (who && clauses.length > 1 && clauses.some((line) => !line.includes(who) && cast.some((n) => line.includes(n)))) {
@@ -287,8 +293,38 @@ export function supersede(prev: Fact, fact: Fact, state: State): boolean {
   const moved = names.some((n) => prev.text.includes(n) && fact.text.includes(n)) && place.test(prev.text) && place.test(fact.text);
   if (!moved && !commonPhrase(topic(prev.text), topic(fact.text))) return false;
   if (prev.origin) invalidateDescriptions(state, prev.origin);
-  prev.until = { ...fact.origin, evidence: fact.evidence };
+  prev.until = { ...fact.origin, evidence: fact.evidence, reason: 'replaced' };
   return true;
+}
+
+/** 从最新场次往前找明确的替代。编号在移除、恢复后可能改变，按人物及原文出处认。 */
+export function replacedFacts(state: State) {
+  const revisions = new Map(state.scenes.map((s) => [s.index, s.revision ?? s.createdAt]));
+  const key = (at: Origin, evidence: string, fact: Fact) => JSON.stringify([
+    at.scene, at.revision, at.start, at.end, evidence, fact.holder,
+    fact.kind === 'knows' || fact.kind === 'unaware' ? 'knowledge' : fact.kind ?? 'world',
+  ]);
+  const byOrigin = new Map<string, number | null>();
+  const history = new Map<number, Fact[]>();
+  const sorted = [...state.facts.entries()].sort((a, b) => b[1].scene - a[1].scene);
+  for (const [i, f] of sorted) {
+    if (f.origin && (f.scene !== f.origin.scene || revisions.get(f.scene) !== f.origin.revision)) continue;
+    let current: number | null = i;
+    if (f.until) {
+      current = f.until.reason === 'replaced' && f.until.scene > f.scene
+        ? byOrigin.get(key(f.until, f.until.evidence, f)) ?? null : null;
+      if (current !== null) {
+        const old = history.get(current) ?? [];
+        old.push(f);
+        history.set(current, old);
+      }
+    }
+    if (f.origin && f.evidence) {
+      const ref = key(f.origin, f.evidence, f);
+      byOrigin.set(ref, byOrigin.has(ref) ? null : current);
+    }
+  }
+  return history;
 }
 
 export function invalidateDescriptions(state: State, invalid: Origin) {

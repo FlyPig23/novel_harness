@@ -126,7 +126,7 @@ export function recordUpdates(
         const keyword = normalize(previous.text);
         const sameAnswer = keyword.length >= 2 && (normalize(fact.evidence).includes(keyword)
           || (normalize(fact.evidence).length >= 4 && keyword.includes(normalize(fact.evidence))));
-        if (sameAnswer) fact.until = { ...proof.origin, evidence: proof.evidence };
+        if (sameAnswer) fact.until = { ...proof.origin, evidence: proof.evidence, reason: 'retracted' };
       }
     }
     changed.add(key);

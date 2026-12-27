@@ -176,7 +176,7 @@ export function reanchorRemoved(state: State, source: Source): void {
     }
     if (fact.until?.scene === source.index) {
       const until = locateAgain(fact.until, fact.until.evidence);
-      if (until && modality(source, until, fact.until.evidence) === 'world') fact.until = { ...until, evidence: fact.until.evidence };
+      if (until && modality(source, until, fact.until.evidence) === 'world') fact.until = { ...fact.until, ...until };
       else delete fact.until;
     }
   }

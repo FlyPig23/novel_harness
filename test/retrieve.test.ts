@@ -126,6 +126,19 @@ describe('作者原词、事实出处和紧接的原文', () => {
     s.facts.push({ scene: 8, text: '沈姨喜欢牡丹鹦鹉', evidence: '沈姨喜欢牡丹鹦鹉' });
     expect((await get()).passageHints('沈姨的小鹦哥', [])).toEqual([]);
   });
+
+  it('同一物件留下多条记录时，单个少见的特征字也能找到相关的一条', async () => {
+    const book = await make();
+    const s = await book.state();
+    const first = '怀炉底部有一道焊痕';
+    const second = '怀炉是十年前从山里带回来的';
+    await writeFile(book.scenePath(7), first + '。' + padding);
+    await writeFile(book.scenePath(8), second + '。' + padding);
+    s.facts.push({ scene: 7, text: first, evidence: first }, { scene: 8, text: second, evidence: second });
+    const mem = await Memory.load(book, s, { passages: true });
+    expect(mem.passageHints('给怀炉补焊', [])).toMatchObject([{ key: 'P7-1', why: 'evidence' }]);
+    expect(mem.passageHints('给铜壶补焊', [])).toEqual([]);
+  });
 });
 
 describe('pick：在字数上限内挑选', () => {

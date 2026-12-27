@@ -8,7 +8,7 @@
 import type { Book, Character, Hook, State } from './book.js';
 import { authoredLines, formsOf, relationItems, relationPins, type RelationItem } from './relations.js';
 import { aliasGroups, withAliases } from './entities.js';
-import { currentWorld, factLabel } from './world.js';
+import { currentWorld, factLabel, replacedFacts } from './world.js';
 import { progressText, storyCorrections } from './threads.js';
 import { clip, splitAtSentences } from './text.js';
 
@@ -74,6 +74,8 @@ export interface Candidate {
   line: string;
   /** 用来打分的文字（可以比 line 多，比如附上原文依据） */
   text: string;
+  /** 旧称呼、旧地址只用于检索，不会以现状的身份写进提示词。 */
+  history?: string[];
   /** 越大越新 */
   order: number;
 }
@@ -86,13 +88,16 @@ export class Index {
   private readonly avg: number;
 
   constructor(readonly items: Candidate[], keep?: ReadonlySet<string>) {
+    this.lens = [];
     this.tfs = items.map((c) => {
       const tf = new Map<string, number>();
       for (const g of bigrams(c.text, keep)) tf.set(g, (tf.get(g) ?? 0) + 1);
+      this.lens.push([...tf.values()].reduce((a, b) => a + b, 0));
+      // 旧用语按别名打分，反复搬家不增加当前条目的长度或同一个词的频次。
+      for (const text of c.history ?? []) for (const g of bigrams(text, keep)) if (!tf.has(g)) tf.set(g, 1);
       for (const g of tf.keys()) this.df.set(g, (this.df.get(g) ?? 0) + 1);
       return tf;
     });
-    this.lens = this.tfs.map((tf) => [...tf.values()].reduce((a, b) => a + b, 0));
     this.avg = this.lens.reduce((a, b) => a + b, 0) / Math.max(items.length, 1) || 1;
   }
 
@@ -298,7 +303,7 @@ function indexQuotes(
   }
 }
 
-/** 问题只沿用了一个字（“戒烟”与“抽过烟”）时，须同时点名同一人物，且只有一条最强匹配。 */
+/** 问题只沿用了一个字（“戒烟”与“抽过烟”）时，还须点名同一人物或反复出现的物件。 */
 function rareDetail(state: State, items: Candidate[], question: string) {
   const owners = new Map<string, string[]>();
   for (const person of state.characters) {
@@ -310,7 +315,8 @@ function rareDetail(state: State, items: Candidate[], question: string) {
     }
   }
   const explicit = [...owners].filter(([n, xs]) => xs.length === 1 && question.includes(n));
-  if (!explicit.length) return;
+  const topics = new Set(bigrams(question));
+  if (!explicit.length && !topics.size) return;
   const people = new Set(explicit.map(([, xs]) => xs[0]));
   const names = [...owners].filter(([, xs]) => xs.length === 1 && people.has(xs[0])).map(([n]) => n);
   const words = new Set(question.match(/\p{Script=Han}/gu));
@@ -318,14 +324,21 @@ function rareDetail(state: State, items: Candidate[], question: string) {
   for (const c of FUNCTION_CHARS) words.delete(c);
   if (!words.size) return;
   const df = new Map<string, number>();
-  const candidates: { item: Candidate; shared: Set<string> }[] = [];
+  const recurring = new Map<string, number>();
+  const candidates: { item: Candidate; shared: Set<string>; head?: string }[] = [];
   for (const item of items) {
     const text = state.facts[item.order]!.text;
     const shared = new Set([...text].filter((c) => words.has(c)));
     for (const c of shared) df.set(c, 1 + (df.get(c) ?? 0));
+    const head = text.slice(0, 2);
+    if (topics.has(head)) recurring.set(head, (recurring.get(head) ?? 0) + 1);
     if (shared.size && names.some((n) => text.startsWith(n))) candidates.push({ item, shared });
+    else if (topics.has(head) && !owners.has(head)) {
+      for (const c of head) shared.delete(c);
+      if (shared.size) candidates.push({ item, shared, head });
+    }
   }
-  const ranked = candidates.map(({ item, shared }) => {
+  const ranked = candidates.filter(({ head }) => !head || recurring.get(head)! > 1).map(({ item, shared }) => {
     const terms = [...shared].filter((c) => df.get(c)! <= Math.max(1, items.length / 100));
     return { item, score: terms.reduce((s, c) => s + 1 / df.get(c)!, 0) };
   }).sort((a, b) => b.score - a.score);
@@ -462,13 +475,16 @@ export class Memory {
     const facts: Candidate[] = [];
     const perspectives: Candidate[] = [];
     const previous: Candidate[] = [];
+    const replacements = replacedFacts(state);
     for (const [i, f] of state.facts.entries()) {
       const key = 'F' + i;
       const text = [f.holder, f.text, f.evidence].filter(Boolean).join(' ');
       const label = '（第 ' + f.scene + ' 场）';
-      const item = { key, text, order: i };
-      if (currentWorld(f)) facts.push({ ...item, line: '- ' + f.text + (o.factScenes ? label : '') });
-      else if (!f.until || o.factScenes) perspectives.push({ ...item, line: '- ' + factLabel(f) + '：' + f.text + label });
+      const old = replacements.get(i);
+      const item = { key, text, order: i, ...(old ? { history: old.map((v) => v.text) } : {}) };
+      const note = old ? '（替代第' + old.slice(0, 3).map((v) => v.scene).reverse().join('、') + '场旧记录）' : '';
+      if (currentWorld(f)) facts.push({ ...item, line: '- ' + f.text + (o.factScenes ? label : '') + note });
+      else if (!f.until || o.factScenes) perspectives.push({ ...item, line: '- ' + factLabel(f) + '：' + f.text + label + note });
       if (!f.until) previous.push({ ...item, line: key + ' ' + factLabel(f) + '：' + f.text });
     }
     // 被推翻的答案和过期状态可能还出现在旧摘要、旧因果里，不能再次当成无条件有效的资料。

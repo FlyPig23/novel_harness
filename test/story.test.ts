@@ -55,6 +55,30 @@ describe('记忆的原文、人物视角和有效期', () => {
     expect(next.facts).toEqual([]);
   });
 
+  it('复核器也误签时，单凭人名不能更改职业，保留明确的同义动作', async () => {
+    const line = '林晚是码头售票员。';
+    const other = '林晚把那封信投进了邮筒。';
+    const { next } = await save(await seed(), line + other, extract({
+      characters: [{ name: '林晚', aliases: [], status: '', traits: '' }],
+      facts: [{ text: '林晚是外科医生', evidence: line, kind: 'world' },
+        { text: '林晚投信', evidence: other, kind: 'world' }],
+    }), [approve('林晚', line, 'F0'), approve('林晚投信', other, 'F1')]);
+    expect(next.facts.map((f) => f.text)).toEqual(['林晚投信']);
+  });
+
+  it.each([
+    ['林晚听清了船库的口令“雨过天青”。', true],
+    ['林晚终于听清了船库的口令是“雨过天青”。', true],
+    ['“林晚听清了船库的口令‘雨过天青’。”老金说。', false],
+    ['林晚以为自己听清了船库的口令“雨过天青”。', false],
+    ['林晚没能听清船库的口令“雨过天青”。', false],
+  ] as const)('区分引号里的口令和人物转述 %s', async (line, expected) => {
+    const { next } = await save(await seed(), line, extract({
+      facts: [{ text: '林晚知道船库的口令', holder: '林晚', kind: 'knows', evidence: line }],
+    }), [approve('口令', line, 'F0')]);
+    expect(next.facts.some((f) => f.kind === 'knows')).toBe(expected);
+  });
+
   it('不拿同一场别人的数字、相反的否定、含糊的引文和无关文字入库', () => {
     const text = '爷爷的电话是在两个月前。林晚带走了两把伞，老金带走了三把。周叙昨晚根本没有离开过码头。';
     const facts = [

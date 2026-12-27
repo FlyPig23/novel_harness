@@ -7,8 +7,10 @@
  * 假的规划直接复述方向，所以这里测的是检索本身，不含模型规划得好不好。
  *
  *   npm run recall-check
+ *   npm run recall-check -- --full [--selector 模型名] [--url 服务地址] [--out 新文件]
  */
-import { mkdtemp, readFile } from 'node:fs/promises';
+import { parseArgs } from 'node:util';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createModels, fauxAssistantMessage, fauxProvider } from '@earendil-works/pi-ai';
@@ -29,59 +31,73 @@ function fake(responses: string[]): Llm {
   return new Llm(models, faux.getModel(), true);
 }
 
-const book = await longBook(await mkdtemp(join(tmpdir(), 'nh-recall-')), SCENES);
-const state = await book.state();
-const factKey = new Map(state.facts.map((f, i) => [f.text, `F${i}`]));
+const { values } = parseArgs({ options: {
+  full: { type: 'boolean' }, selector: { type: 'string' }, url: { type: 'string' }, out: { type: 'string' },
+} });
+if (values.full || values.selector) {
+  const { recallSuite } = await import('./recall-suite.js');
+  await recallSuite(values);
+} else {
+  const dir = await mkdtemp(join(tmpdir(), 'nh-recall-'));
+  try { await originalChecks(dir); }
+  finally { await rm(dir, { recursive: true, force: true }); }
+}
 
-type Row = { plan: boolean; writeFact: boolean; writePassage: boolean; oldPlan: boolean; oldWrite: boolean };
-const results: Record<'lexical' | 'paraphrase', Row[]> = { lexical: [], paraphrase: [] };
-const maxPrompt: Record<string, number> = {};
+async function originalChecks(dir: string) {
+  const book = await longBook(dir, SCENES);
+  const state = await book.state();
+  const factKey = new Map(state.facts.map((f, i) => [f.text, `F${i}`]));
 
-for (const needle of NEEDLES) {
-  for (const kind of ['lexical', 'paraphrase'] as const) {
-    const direction = needle[kind];
-    const plan = json({
-      goal: direction, beats: [direction, '她把东西收好'], characters: namesIn(state, direction), newCharacter: '',
-      advanceHooks: [], mustAvoid: [], ending: '她关了灯',
-    });
-    const extract = json({ summary: '林晚回想往事。', characters: [], newHooks: [], resolvedHooks: [], facts: [] });
-    const llm = fake([plan, clean, json({ checks: [] }), extract]);
-    const report = await writeNextScene(book, llm, { direction, sceneChars: 500 });
-    const prompt = (step: string) => llm.calls.find((c) => c.step === step)?.prompt ?? '';
-    for (const c of llm.calls) maxPrompt[c.step.replace(/-\d+$/, '')] = Math.max(maxPrompt[c.step.replace(/-\d+$/, '')] ?? 0, c.prompt.length);
+  type Row = { plan: boolean; writeFact: boolean; writePassage: boolean; oldPlan: boolean; oldWrite: boolean };
+  const results: Record<'lexical' | 'paraphrase', Row[]> = { lexical: [], paraphrase: [] };
+  const maxPrompt: Record<string, number> = {};
 
-    // 以前的挑法（只按新旧）能不能放进来：被选中、而且不是检索找回来的
-    if (!report.runDir) throw new Error(`第 ${report.index} 场的运行记录没能保存，没法核对`);
-    const trace = JSON.parse(await readFile(join(report.runDir, 'context.json'), 'utf8'));
-    const key = factKey.get(needle.fact)!;
-    const oldHas = (step: 'plan' | 'write') => {
-      const picks: Pick[] = trace[step].find((s: { name: string }) => s.name === 'facts')?.picks ?? [];
-      return picks.some((p) => p.key === key && !p.recovered);
-    };
-    results[kind].push({
-      plan: prompt('plan').includes(needle.fact),
-      writeFact: prompt('write-1').includes(needle.fact),
-      writePassage: prompt('write-1').includes(needle.passage),
-      oldPlan: oldHas('plan'),
-      oldWrite: oldHas('write'),
-    });
-    await book.undo();
+  for (const needle of NEEDLES) {
+    for (const kind of ['lexical', 'paraphrase'] as const) {
+      const direction = needle[kind];
+      const plan = json({
+        goal: direction, beats: [direction, '她把东西收好'], characters: namesIn(state, direction), newCharacter: '',
+        advanceHooks: [], mustAvoid: [], ending: '她关了灯',
+      });
+      const extract = json({ summary: '林晚回想往事。', characters: [], newHooks: [], resolvedHooks: [], facts: [] });
+      const llm = fake([plan, clean, json({ checks: [] }), extract]);
+      const report = await writeNextScene(book, llm, { direction, sceneChars: 500 });
+      const prompt = (step: string) => llm.calls.find((c) => c.step === step)?.prompt ?? '';
+      for (const c of llm.calls) maxPrompt[c.step.replace(/-\d+$/, '')] = Math.max(maxPrompt[c.step.replace(/-\d+$/, '')] ?? 0, c.prompt.length);
+
+      // 以前的挑法（只按新旧）能不能放进来：被选中、而且不是检索找回来的
+      if (!report.runDir) throw new Error(`第 ${report.index} 场的运行记录没能保存，没法核对`);
+      const trace = JSON.parse(await readFile(join(report.runDir, 'context.json'), 'utf8'));
+      const key = factKey.get(needle.fact)!;
+      const oldHas = (step: 'plan' | 'write') => {
+        const picks: Pick[] = trace[step].find((s: { name: string }) => s.name === 'facts')?.picks ?? [];
+        return picks.some((p) => p.key === key && !p.recovered);
+      };
+      results[kind].push({
+        plan: prompt('plan').includes(needle.fact),
+        writeFact: prompt('write-1').includes(needle.fact),
+        writePassage: prompt('write-1').includes(needle.passage),
+        oldPlan: oldHas('plan'),
+        oldWrite: oldHas('write'),
+      });
+      await book.undo();
+    }
   }
-}
 
-const pct = (rows: Row[], k: keyof Row) => `${rows.filter((r) => r[k]).length}/${rows.length}`;
-console.log(`\n${SCENES} 场的书，${NEEDLES.length} 条埋在第 ${NEEDLES[0]!.scene}–${NEEDLES.at(-1)!.scene} 场的细节\n`);
-console.log('| 方向的写法 | 规划：事实 | 写作：事实 | 写作：原文 | 以前的挑法（规划 / 写作） |');
-console.log('|---|---|---|---|---|');
-for (const [kind, name] of [['lexical', '用词有重合'], ['paraphrase', '换了说法']] as const) {
-  const rows = results[kind];
-  console.log(`| ${name} | ${pct(rows, 'plan')} | ${pct(rows, 'writeFact')} | ${pct(rows, 'writePassage')} | ${pct(rows, 'oldPlan')} / ${pct(rows, 'oldWrite')} |`);
+  const pct = (rows: Row[], k: keyof Row) => `${rows.filter((r) => r[k]).length}/${rows.length}`;
+  console.log(`\n${SCENES} 场的书，${NEEDLES.length} 条埋在第 ${NEEDLES[0]!.scene}–${NEEDLES.at(-1)!.scene} 场的细节\n`);
+  console.log('| 方向的写法 | 规划：事实 | 写作：事实 | 写作：原文 | 以前的挑法（规划 / 写作） |');
+  console.log('|---|---|---|---|---|');
+  for (const [kind, name] of [['lexical', '用词有重合'], ['paraphrase', '换了说法']] as const) {
+    const rows = results[kind];
+    console.log(`| ${name} | ${pct(rows, 'plan')} | ${pct(rows, 'writeFact')} | ${pct(rows, 'writePassage')} | ${pct(rows, 'oldPlan')} / ${pct(rows, 'oldWrite')} |`);
+  }
+  console.log('\n逐条：');
+  NEEDLES.forEach((n, i) => {
+    const l = results.lexical[i]!;
+    const p = results.paraphrase[i]!;
+    const mark = (r: Row) => [r.plan, r.writeFact, r.writePassage].map((x) => (x ? '✓' : '·')).join('');
+    console.log(`  第 ${String(n.scene).padStart(2)} 场 ${n.fact.padEnd(18, '　')} 重合 ${mark(l)}  换说法 ${mark(p)}（${n.paraphrase}）`);
+  });
+  console.log('\n各步骤单次输入的最大字数：', maxPrompt);
 }
-console.log('\n逐条：');
-NEEDLES.forEach((n, i) => {
-  const l = results.lexical[i]!;
-  const p = results.paraphrase[i]!;
-  const mark = (r: Row) => [r.plan, r.writeFact, r.writePassage].map((x) => (x ? '✓' : '·')).join('');
-  console.log(`  第 ${String(n.scene).padStart(2)} 场 ${n.fact.padEnd(18, '　')} 重合 ${mark(l)}  换说法 ${mark(p)}（${n.paraphrase}）`);
-});
-console.log('\n各步骤单次输入的最大字数：', maxPrompt);

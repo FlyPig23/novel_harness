@@ -1,5 +1,7 @@
 /** 每对书只有一个段落不同。索引、人物卡、事实和摘要都一样，不能靠读取答案标签过关。 */
 import { writeFile } from 'node:fs/promises';
+import { sceneRevision, type Fact } from '../../src/book.js';
+import { checkFact, supersede } from '../../src/world.js';
 import { longBook } from './longbook.js';
 
 export const twins = [
@@ -38,6 +40,35 @@ export async function twinBook(path: string, test: typeof twins[number], version
   await writeFile(book.scenePath(test.scene), raw + '\n');
   state.scenes[test.scene - 1]!.chars = raw.length;
   state.facts.splice(test.scene * 3, 0, { text: test.fact, scene: test.scene, evidence: test.first.slice(0, 20) });
+  await writeFile(book.statePath, JSON.stringify(state));
+  return book;
+}
+
+export const moves = [
+  { scene: 8, text: '林晚住在青榕路六号。' },
+  { scene: 87, text: '林晚搬去了四方街二号。' },
+  { scene: 163, text: '林晚搬到了黄鹂巷八号。' },
+] as const;
+export const movedQuery = '以前住在青榕路六号的那个人现在住哪儿？';
+
+/** 变更由固定候选和正式入库逻辑建立。问题只含最初的旧地址，不能靠新地址的字面匹配。 */
+export async function movedBook(path: string) {
+  const book = await longBook(path, 200);
+  const state = await book.state();
+  let prev: Fact | undefined;
+  for (const { scene, text } of moves) {
+    const s = state.scenes[scene - 1]!;
+    const raw = text + '\n' + await book.sceneText(scene);
+    await writeFile(book.scenePath(scene), raw);
+    s.chars = raw.trim().length;
+    s.summary = text;
+    const src = { index: scene, text: raw, offset: 0, revision: sceneRevision(s) };
+    const fact = checkFact(state, src, { text, evidence: text, kind: 'world' }, [], true);
+    if (!fact || (prev && !supersede(prev, fact, state))) throw new Error('无法建立地址变更');
+    state.facts.push(fact);
+    prev = fact;
+  }
+  state.facts.sort((a, b) => a.scene - b.scene);
   await writeFile(book.statePath, JSON.stringify(state));
   return book;
 }

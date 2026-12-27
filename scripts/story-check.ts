@@ -1,5 +1,5 @@
 /**
- * 用短篇反例和成对长篇检查当前提取、复核、问答流程。只读合成样本，只写临时书。
+ * 用短篇反例、仓库旧样本和成对长篇检查提取、复核、问答流程。在临时书上操作。
  * npm run story-check -- --group plot --out scratch/plot
  * npm run story-check -- --group plot --replay scratch/plot
  * 重放只验证代码如何处理旧的模型输出，不能用来评估新提示词。
@@ -7,6 +7,7 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { z } from 'zod';
 import { Book, DEFAULT_CONFIG, emptyState, type State } from '../src/book.js';
@@ -16,8 +17,9 @@ import { askBook } from '../src/session.js';
 import { activeAnswers } from '../src/threads.js';
 import { currentWorld } from '../src/world.js';
 import { fake } from '../test/helpers/audit-s.js';
-import { twinBook, twins } from '../test/helpers/twins.js';
+import { movedBook, movedQuery, moves, twinBook, twins } from '../test/helpers/twins.js';
 
+const groups = ['plot', 'genres', 'archive', 'causes', 'chain', 'ask', 'updates', 'all'] as const;
 const { values } = parseArgs({ options: {
   model: { type: 'string', default: DEFAULT_CONFIG.model },
   url: { type: 'string', default: DEFAULT_CONFIG.baseUrl },
@@ -25,10 +27,10 @@ const { values } = parseArgs({ options: {
   out: { type: 'string' }, replay: { type: 'string' }, help: { type: 'boolean' },
 } });
 if (values.help) {
-  console.log('npm run story-check -- [--group plot|genres|causes|chain|ask|all] [--model 模型名] [--url 模型服务地址] [--out 新目录] [--replay 旧目录]');
+  console.log('npm run story-check -- [--group ' + groups.join('|') + '] [--model 模型名] [--url 模型服务地址] [--out 新目录] [--replay 旧目录]');
   process.exit(0);
 }
-const group = z.enum(['plot', 'genres', 'causes', 'chain', 'ask', 'all']).parse(values.group);
+const group = z.enum(groups).parse(values.group);
 const run = (name: string) => group === 'all' || group === name;
 const samples = z.object({
   opening: z.string(), questions: z.array(z.string()),
@@ -108,6 +110,19 @@ try {
       await report('genres', id, llm, resolved === (mode === 'full'), detail, resolved ? '已解' : '待答');
     }
   }
+  if (run('archive')) {
+    // 只取旧稿原文和问题，原来保存的结案判断不能暗示给模型。期望值是逐篇读稿后的人工标注。
+    const archive = new Book(fileURLToPath(new URL('../eval/runs/pullback-focus-v3/book/', import.meta.url)));
+    const old = await archive.state();
+    for (const [id, expected] of [['H2', true], ['H7', false], ['H10', false], ['H38', true], ['H69', false], ['H44', true]] as const) {
+      const h = old.hooks.find((h) => h.id === id);
+      if (!h?.resolved) throw new Error('旧样本缺失 ' + id);
+      const { llm, closed, detail } = await extractOne(id, await archive.sceneText(h.resolved), [h.text]);
+      const resolved = closed.includes('H1');
+      await report('archive', id, llm, resolved === expected, { ...detail, scene: h.resolved, expected },
+        (resolved ? '已解 ' : '待答 ') + h.text);
+    }
+  }
   if (run('causes')) for (const c of samples.causes) {
     const { llm, changes, detail } = await extractOne(c.id, c.text, []);
     const ok = c.cause && c.effect
@@ -129,6 +144,19 @@ try {
         && v.cause.includes(c.cause!) && v.effect.includes(c.effect!)) : !changes.length);
       await report('chain', c.id, llm, ok, { text: c.text, next, rejected, changes, traceable },
         changes.map((v) => '第' + v.causeAt.scene + '场 ' + v.cause + ' → ' + v.effect).join('，') || '无因果');
+    }
+  }
+  if (run('updates')) {
+    const book = await movedBook(join(root, 'updates'));
+    for (const [id, question, reference, marker] of [
+      ['moved', movedQuery, moves[2], '黄鹂巷八号'],
+      ['original', '林晚最初的住址是哪里？', moves[0], '青榕路六号'],
+      ['missing-reason', '林晚当初为什么从青榕路六号搬走？', null, '资料里没有'],
+    ] as const) {
+      const llm = await client(id);
+      const output = await askBook(book, llm, question);
+      const ok = output.includes(marker) && (!reference || output.replace(/\s/g, '').includes('第' + reference.scene + '场'));
+      await report('updates', id, llm, ok, { question, output, reference }, output);
     }
   }
   if (run('ask')) for (const test of twins) {

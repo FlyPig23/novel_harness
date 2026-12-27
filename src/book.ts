@@ -60,7 +60,11 @@ export const FactSchema = z.object({
   holder: z.string().optional(),
   origin: OriginSchema.optional(),
   /** 替代事实所在的原文。旧条目仍可用于查历史。 */
-  until: OriginSchema.extend({ evidence: z.string() }).optional(),
+  until: OriginSchema.extend({
+    evidence: z.string(),
+    /** 只有明确的替代才把旧检索词交给新记录，推翻一个答案不代表有新答案。 */
+    reason: z.enum(['replaced', 'retracted']).optional(),
+  }).optional(),
 });
 export const TurnSchema = z.object({ choice: z.string(), cost: z.string(), result: z.string() });
 export type Turn = z.infer<typeof TurnSchema>;
