@@ -158,9 +158,13 @@ try {
       const traceable = changes.every((v) => [v.causeAt, v.effectAt].every((at, side) =>
         at.revision === next.scenes[at.scene - 1]?.revision &&
         samples.chain[at.scene - 1]?.text.slice(at.start, at.end) === (side ? v.effect : v.cause)));
-      const ok = traceable && (c.from ? changes.some((v) => v.causeAt.scene === c.from && v.effectAt.scene === i + 1
+      // 第二、三场的前因必须就是上一场记录的结果，网页才能沿修订号和原文区间一路回溯。
+      const linked = changes.every((v) => v.causeAt.scene === i + 1 || next.scenes[i - 1]?.changes?.some(({ effectAt }) =>
+        effectAt.scene === v.causeAt.scene && effectAt.revision === v.causeAt.revision
+        && effectAt.start === v.causeAt.start && effectAt.end === v.causeAt.end));
+      const ok = traceable && linked && (c.from ? changes.some((v) => v.causeAt.scene === c.from && v.effectAt.scene === i + 1
         && v.cause.includes(c.cause!) && v.effect.includes(c.effect!)) : !changes.length);
-      await report('chain', c.id, llm, ok, { text: c.text, next, rejected, changes, traceable },
+      await report('chain', c.id, llm, ok, { text: c.text, next, rejected, changes, traceable, linked },
         changes.map((v) => '第' + v.causeAt.scene + '场 ' + v.cause + ' → ' + v.effect).join('，') || '无因果');
     }
   }

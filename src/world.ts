@@ -122,6 +122,39 @@ function commonPhrase(a: string, b: string): boolean {
   return false;
 }
 
+/** 同一句里两人都拿到钥匙，不能把只有别人那一分句才有的“银钥匙”移过来。 */
+function detailElsewhere(claim: string, mine: string[], others: string[]) {
+  if (!others.length) return false;
+  const parts = claim.replace(/(?:从未|没有|没能|不曾|已经|知道|得知|听清|听见|听到|看见|看到|得到|拿走|拿到|带走|收到|手中|手里|在场|终于|并不|仍然|不知情|不知|[了的把将着过])/gu, ' ');
+  for (const hit of parts.matchAll(/(?=([\p{L}\p{N}]{2}))/gu)) {
+    const pair = hit[1]!;
+    if (!mine.some((s) => s.includes(pair)) && others.some((s) => s.includes(pair))) return true;
+  }
+  return false;
+}
+
+/** 只对照“甲把物品交给乙”这种双方均明确的主动句，省略主语、被动句不猜。 */
+function oppositeHandoff(claim: string, clauses: string[], cast: string[]) {
+  const verbs = /(?:转交给|交给|送给|还给|递给|交到|递到|转给|卖给|借给|留给)(?:了)?/;
+  if (!verbs.test(claim)) return false;
+  const names = [...cast].sort((a, b) => b.length - a.length);
+  const endpoints = (line: string) => {
+    const m = verbs.exec(line);
+    if (!m) return;
+    const before = line.slice(0, m.index).trim();
+    const after = line.slice(m.index + m[0].length).trim();
+    const from = names.find((n) => before.startsWith(n));
+    const to = names.find((n) => after.startsWith(n));
+    if (!from || !to || from === to || /^的|被|由|让|帮|替|要求|请求|叫|从|嘱咐|委托/.test(before.slice(from.length))) return;
+    return { from, to };
+  };
+  const pair = endpoints(claim);
+  if (!pair) return false;
+  const seen = clauses.map(endpoints);
+  return seen.some((p) => p?.from === pair.to && p.to === pair.from)
+    && !seen.some((p) => p?.from === pair.from && p.to === pair.to);
+}
+
 function entityMismatch(state: State, text: string, evidence: string, verified: boolean): boolean {
   const cast = state.characters.flatMap(formsOf);
   if (changedBinding(text, evidence, cast) && /[，,。！？\n]/.test(evidence.trim().slice(0, -1))) return true;
@@ -138,6 +171,7 @@ function entityMismatch(state: State, text: string, evidence: string, verified: 
     }
   }
   const clauses = evidence.split(/[，,。！？；;\n]/u).filter(Boolean);
+  if (oppositeHandoff(text, clauses, cast)) return true;
   if (who && clauses.length > 1 && clauses.some((line) => !line.includes(who) && cast.some((n) => line.includes(n)))) {
     const mine = clauses.filter((line, i) => {
       if (line.includes(who)) return true;
@@ -146,6 +180,8 @@ function entityMismatch(state: State, text: string, evidence: string, verified: 
       return previous.includes(who) && !cast.some((n) => n !== who && previous.replaceAll(who, '').includes(n));
     });
     const rest = text.slice(who.length);
+    if (mine.length && detailElsewhere(rest, mine, clauses.filter((line) => !mine.includes(line)
+      && cast.some((n) => line.includes(n))))) return true;
     if (mine.length && normalize(rest).length >= 2
       && !mine.some((line) => commonPhrase(rest, line.replaceAll(who, '')) && NEGATION.test(line) === NEGATION.test(text))) return true;
   }
@@ -198,12 +234,16 @@ function speechProof(source: Source, proof: { evidence: string; origin: Origin }
 }
 
 /** 按认知动作之前的主语来分配知情状态。“林晚在场，周叙听清了”不能让两人都听清。 */
-function heldKnowledge(state: State, evidence: string, owner: string[], verified: boolean, unaware: boolean) {
+function heldKnowledge(state: State, text: string, evidence: string, owner: string[], verified: boolean, unaware: boolean) {
   const cast = [...new Set([...state.characters.flatMap(formsOf), ...owner])].filter(Boolean);
-  for (const match of evidence.matchAll(/[^。！？!?，,；;\r\n]+/gu)) {
+  const clauses = [...evidence.matchAll(/[^。！？!?，,；;\r\n]+/gu)];
+  const topic = owner.reduce((s, name) => s.replaceAll(name, ' '), text);
+  for (const match of clauses) {
     const line = match[0];
     const verb = line.match(unaware ? NO_KNOW : KNOW);
     if (!verb || (!unaware && NO_KNOW.test(line))) continue;
+    const other = clauses.filter((m) => m !== match && (KNOW.test(m[0]) || NO_KNOW.test(m[0]))).map((m) => m[0]);
+    if (detailElsewhere(topic, [line], other)) continue;
     const before = line.slice(0, verb.index);
     const names = cast.filter((n) => before.includes(n)).sort((a, b) => before.lastIndexOf(b) - before.lastIndexOf(a) || b.length - a.length);
     if (!names.length) {
@@ -259,7 +299,7 @@ export function checkFact(state: State, source: Source, candidate: FactClaim, re
   }
   if (kind === 'knows' || kind === 'unaware') {
     const owner = holder ? formsOf(holder) : [holderText ?? ''];
-    const about = heldKnowledge(state, evidence, owner, verified, kind === 'unaware');
+    const about = heldKnowledge(state, text, evidence, owner, verified, kind === 'unaware');
     if (!holderText || !about || scope !== 'world' || (kind === 'knows' ? NO_KNOW.test(text)
       : KNOW.test(text) && !NO_KNOW.test(text))) return reject('缺少该人物知情或不知情的明确证据');
   } else if (scope === 'dream') kind = 'dream';

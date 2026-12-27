@@ -4,7 +4,7 @@ import { Book, emptyState, sceneRevision, type Hook, type State } from '../src/b
 import { applyExtract, extractSceneState, focusProgress, keepText, type Extract } from '../src/pipeline.js';
 import { Memory } from '../src/retrieve.js';
 import { activeAnswers, completedAnswer, focusTargets, hookQuestions, storyCorrections, threadFocus } from '../src/threads.js';
-import { currentWorld, locate } from '../src/world.js';
+import { checkFact, currentWorld, locate } from '../src/world.js';
 import { putBackFact, putBackHook, reanchorRemoved, removeFact, removeHook } from '../src/removed.js';
 import { editParagraph, removeScene } from '../src/manuscript.js';
 import { cleanup, fake, tempDir } from './helpers/audit-s.js';
@@ -37,6 +37,25 @@ async function save(book: Book, text: string, raw: Extract, checks: ReturnType<t
 }
 
 describe('记忆的原文、人物视角和有效期', () => {
+  it.each([
+    ['林晚知道库房的位置，林晚没有听见船库的口令。', 'knows', '林晚知道船库的口令', false],
+    ['林晚知道库房的位置，林晚没有听见船库的口令。', 'knows', '林晚知道库房的位置', true],
+    ['林晚没有听见钟声，林晚听清了口令。', 'unaware', '林晚没听见口令', false],
+    ['林晚没有听见钟声，林晚听清了口令。', 'knows', '林晚知道口令', true],
+    ['林晚只知道开门的时间，周叙才知道口令。', 'knows', '林晚知道口令', false],
+    ['林晚听清了四个字，偏偏没有听见口令。', 'knows', '林晚知道口令', false],
+    ['林晚听清了船库的开门口令，四个字是雨过天青。', 'knows', '林晚知道船库的口令是雨过天青', true],
+    ['林晚拿走铜钥匙，周叙得到了银钥匙。', 'world', '林晚得到了银钥匙', false],
+    ['林晚拿走铜钥匙，周叙得到了银钥匙。', 'world', '林晚得到了铜钥匙', true],
+    ['林晚把钥匙交给了周叙。', 'world', '周叙将钥匙交给林晚', false],
+    ['林晚把钥匙交给了周叙。', 'world', '林晚将钥匙交给周叙', true],
+  ] as const)('独立复核通过后仍按人物、认知内容和交接方向核对 %s → %s %s', (evidence, kind, text, ok) => {
+    const state = emptyState();
+    state.characters = ['林晚', '周叙'].map((name) => ({ name, traits: '', status: '', firstScene: 1, lastScene: 1 }));
+    const fact = checkFact(state, origin(evidence), { kind, text, evidence, holder: kind === 'world' ? '' : '林晚' }, [], true);
+    expect(!!fact).toBe(ok);
+  });
+
   it('同义否定仍能保留，不让丢失否定的结论混入', () => {
     const evidence = '林晚把唯一的原件交给了警方。因此她手里再没有可以交给法院的凭证。';
     const text = '林晚将唯一原件交给警方后，手中无法院凭证';
