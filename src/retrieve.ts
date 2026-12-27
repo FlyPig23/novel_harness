@@ -117,7 +117,7 @@ export class Index {
 // ---------- 挑选 ----------
 
 /** 为什么选中：必须有、最新、最早（还没解决的老悬念）、和这一场有关、名额没用完时按新旧补上。 */
-export type Why = 'pinned' | 'newest' | 'oldest' | 'relevant' | 'fill';
+export type Why = 'pinned' | 'newest' | 'oldest' | 'relevant' | 'fill' | 'literal' | 'evidence' | 'adjacent';
 
 export interface Pick {
   key: string;
@@ -133,6 +133,8 @@ export interface PickOptions {
   query?: Query;
   /** 必须放进来的，排在最前面 */
   pinned?: string[];
+  /** 只在作者明确指定了检索内容时提供，检索命中的原文优先于一般的情节词匹配。 */
+  passageHints?: Pick[];
   /** 上限里留给最新内容的比例，保证最近的事不会被挤掉 */
   newestShare?: number;
   /** 另外放进来的最早几条（规划时给老悬念一个被想起来的机会） */
@@ -165,6 +167,17 @@ export function pick(index: Index, o: PickOptions): { lines: string[]; picks: Pi
 
   const pinned = (o.pinned ?? []).filter((k) => byKey.has(k));
   for (const k of pinned) take(byKey.get(k)!, { key: k, why: 'pinned' });
+  for (const hint of o.passageHints ?? []) {
+    const c = byKey.get(hint.key);
+    if (c) take(c, { ...hint, recovered: true });
+  }
+
+  // 取完字面命中和事实出处，再尝试带上首条后面的转折或更正。
+  // 按相邻的块号找，不能跨场，也不能越过已经在最近原文里展示的块。
+  const firstHint = o.passageHints?.find((h) => chosen.has(h.key));
+  const match = firstHint?.key.match(/^(P\d+)-(\d+)$/);
+  const next = match && byKey.get(match[1] + '-' + (Number(match[2]) + 1));
+  if (next) take(next, { key: next.key, why: 'adjacent', recovered: true });
 
   const newest = [...items].sort((a, b) => b.order - a.order);
   let newestUsed = 0;
@@ -285,6 +298,45 @@ export class Memory {
   plotQuery(q: Query): Query {
     if (!this.retrieval) return new Map();
     return new Map([...q].filter(([g]) => this.plotTerms.has(g)));
+  }
+
+  /**
+   * 作者明确提到的物件可能只在正文里。保留一处强匹配，其他原文仍按情节词打分。
+   * 再从已选的事实里挑至多两条，把它们的引文定到原场次。引文不唯一就不猜。
+   */
+  passageHints(authorText: string, selectedFacts: readonly Pick[]): Pick[] | undefined {
+    const q = this.query([{ text: authorText, weight: 1 }]);
+    if (!q.size || !this.passages.items.length) return undefined;
+    const hints: Pick[] = [];
+    const rare = new Map([...q].filter(([g]) => !this.plotTerms.has(g)));
+    if (rare.size) {
+      const scores = this.passages.score(rare);
+      let best = -1;
+      let matches = 0;
+      for (const [i, hit] of scores.entries()) {
+        if (!hit.score) continue;
+        matches++;
+        if (best < 0 || hit.score > scores[best]!.score) best = i;
+      }
+      if (best >= 0 && (matches === 1 || scores[best]!.terms.length >= 2)) {
+        hints.push({ key: this.passages.items[best]!.key, why: 'literal', terms: scores[best]!.terms });
+      }
+    }
+
+    const selected = new Set(selectedFacts.map((p) => p.key));
+    const ranked = this.facts.score(q).map((hit, i) => ({ ...hit, i }))
+      .filter(({ score, i }) => score > 0 && selected.has(this.facts.items[i]!.key))
+      .sort((a, b) => b.score - a.score);
+    for (const hit of ranked.slice(0, 2)) {
+      if (hit.score < ranked[0]!.score * 0.35) break;
+      const fact = this.state.facts[hit.i]!;
+      const evidence = fact.evidence?.trim();
+      if (!evidence) continue;
+      const prefix = 'P' + fact.scene + '-';
+      const matches = this.passages.items.filter((c) => c.key.startsWith(prefix) && c.text.includes(evidence));
+      if (matches.length === 1) hints.push({ key: matches[0]!.key, why: 'evidence', terms: hit.terms });
+    }
+    return hints;
   }
 
   static async load(book: Book, state: State, o: MemoryOptions = {}): Promise<Memory> {

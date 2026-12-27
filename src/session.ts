@@ -371,7 +371,7 @@ export async function askBook(book: Book, llm: Llm, question: string, onDelta?: 
     .picked('hooks', mem.hooks, { max: LIMITS.hooks, query, newestShare: 0.3 })
     .picked('facts', mem.facts, { max: LIMITS.facts, query, newestShare: 0.2 })
     .picked('summaries', mem.summaries, { max: LIMITS.summaries, query, newestShare: 0.4, display: 'oldest' })
-    .picked('passages', mem.passages, { max: LIMITS.passages, query: mem.plotQuery(query), fill: false, minRelative: 0.35, display: 'oldest' })
+    .passages(mem, query, clip(question, LIMITS.question))
     .text('question', question, LIMITS.question);
   s.add('recent', recent, usedRecent);
   // 问到的词条：作者写定的写法也是回答的依据

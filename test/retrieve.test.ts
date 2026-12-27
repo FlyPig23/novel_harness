@@ -24,6 +24,69 @@ function fake(responses: string[]): Llm {
 
 const cand = (i: number, text: string): Candidate => ({ key: `F${i}`, line: `- ${text}`, text, order: i });
 
+describe('作者原词、事实出处和紧接的原文', () => {
+  const clue = '青瓷耳坠藏在阁楼横梁的裂缝里。';
+  const turn = '她醒来时，才发现那只是一场梦。';
+  const question = '青瓷耳坠藏在哪里？';
+  const padding = '河面上浮着金色的波纹。'.repeat(10);
+  const make = async () => {
+    const book = await longBook(await mkdtemp(join(tmpdir(), 'nh-clue-')), 40);
+    await writeFile(book.scenePath(7), [clue + padding, turn + padding].join('\n'), 'utf8');
+    return book;
+  };
+
+  it('未被提取的细节和后文转折都进入问答、规划与写作，仍然使用原来的预算', async () => {
+    const book = await make();
+    const plan = { goal: question, beats: [question], characters: ['林晚'], newCharacter: '', advanceHooks: [], mustAvoid: [], ending: '天亮了' };
+    const llm = fake(['她做了一个梦。', json(plan), clean, json({ checks: [] }),
+      json({ summary: '她收好东西。', characters: [], newHooks: [], resolvedHooks: [], facts: [] })]);
+    await askBook(book, llm, question);
+    await writeNextScene(book, llm, { direction: question, sceneChars: 500 });
+    for (const step of ['ask', 'plan', 'write-1']) {
+      const prompt = llm.calls.find((c) => c.step === step)!.prompt;
+      const block = prompt.split(/【较早场次里相关的原文[^】]*】\s*/)[1]!.split('【')[0]!.trim();
+      expect(block).toContain(clue);
+      expect(block).toContain(turn);
+      expect(block.length).toBeLessThanOrEqual(LIMITS.passages);
+    }
+  });
+
+  it('关闭检索时，作者原词不会让原文重新出现', async () => {
+    const book = await make();
+    await writeFile(book.configPath, JSON.stringify({ ...(await book.config()), retrieval: false }));
+    const llm = fake(['资料里没有。']);
+    await askBook(book, llm, question);
+    expect(llm.calls[0]!.prompt).not.toContain(clue);
+    expect(llm.calls[0]!.prompt).not.toContain(turn);
+  });
+
+  it('事实只关联同场的唯一出处，未选中、已展示、引文歧义时不强行补入', async () => {
+    const book = await make();
+    const s = await book.state();
+    const key = 'F' + s.facts.length;
+    s.facts.push({ scene: 7, text: '花纹首饰藏在高处', evidence: clue });
+    const picked = [{ key, why: 'relevant' as const }];
+    await writeFile(book.scenePath(17), clue);
+    const mem = await Memory.load(book, s, { passages: true });
+    expect(mem.passageHints('花纹首饰', [])).toEqual([]);
+    expect(mem.passageHints('花纹首饰', picked)).toMatchObject([{ key: 'P7-1', why: 'evidence' }]);
+    const hidden = await Memory.load(book, s, { passages: true, skipText: clue + padding });
+    expect(hidden.passageHints('花纹首饰', picked)).toEqual([]);
+    await writeFile(book.scenePath(7), [clue + padding, clue + padding].join('\n'));
+    const ambiguous = await Memory.load(book, s, { passages: true });
+    expect(ambiguous.passageHints('花纹首饰', picked)).toEqual([]);
+  });
+
+  it('相邻块不能挤掉已选的原文，不能补到下一场', () => {
+    const index = new Index(['P1-1', 'P1-2', 'P2-1'].map((key, order) =>
+      ({ key, line: '等长原文', text: '等长原文', order })));
+    const a = { key: 'P1-1', why: 'literal' as const };
+    const b = { key: 'P2-1', why: 'evidence' as const };
+    expect(pick(index, { max: 10, fill: false, passageHints: [a, b] }).picks.map((p) => p.key)).toEqual(['P2-1', 'P1-1']);
+    expect(pick(index, { max: 80, fill: false, passageHints: [b] }).picks).toEqual([{ ...b, recovered: true }]);
+  });
+});
+
 describe('pick：在字数上限内挑选', () => {
   const items = Array.from({ length: 40 }, (_, i) => cand(i, `第${i}条普通的事情发生在码头`));
   items[2] = cand(2, '林晓左手腕上有一道月牙形的疤');

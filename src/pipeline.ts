@@ -292,8 +292,8 @@ interface Focus {
   hooks: string[];
   /** 另外放进来的最早几条未解决悬念（规划时用，让老伏笔有机会被回收） */
   oldestHooks?: number;
-  /** 是否附上检索出来的旧场次原文 */
-  passages?: boolean;
+  /** 附上相关原文时，单独传作者写下的方向。空串仍按情节词检索。 */
+  passageDirection?: string;
 }
 
 /**
@@ -308,9 +308,6 @@ function memorySections(s: Sections, mem: Memory, f: Focus): Sections {
     .picked('facts', mem.facts, { max: LIMITS.facts, query: f.query, newestShare: 0.35 })
     .picked('summaries', mem.summaries, { max: LIMITS.summaries, query: f.query, newestShare: 0.6, display: 'oldest' });
 }
-
-const passageSection = (s: Sections, mem: Memory, query: Query, pinned: string[] = []): Sections =>
-  s.picked('passages', mem.passages, { max: LIMITS.passages, query: mem.plotQuery(query), pinned, fill: false, minRelative: 0.35, display: 'oldest' });
 
 /**
  * 当前重点里已经做到的行：行里原样包含一条已解决悬念的文字（题材检查的“加到当前重点”按钮写的就是这样的行）。
@@ -385,7 +382,7 @@ async function baseSections(book: Book, state: State, cfg: Config, recent: strin
     .text('genre', await book.controlDoc('genre'), LIMITS.genre)
     .add('focus', focus.full, clip(focus.text, LIMITS.focus));
   memorySections(s, mem, f);
-  if (f.passages) passageSection(s, mem, f.query);
+  if (f.passageDirection !== undefined) s.passages(mem, f.query, f.passageDirection);
   const usedRecent = tailParagraphs(recent, Math.min(cfg.recentChars, LIMITS.recent));
   // 新书的第一场没有前文：模板里“紧接【最近的原文】”“沿用原文的口吻”都落空，这里说清楚是开篇
   s.add('recent', recent, state.scenes.length ? usedRecent : FIRST_SCENE);
@@ -457,7 +454,7 @@ async function checkScenePart(
   // 上一场的结尾固定放进去：新的一场是接着它写的，谁在场、什么时候、东西在谁手里，最容易在交界的地方写岔
   const last = state.scenes.at(-1)?.index;
   const tail = last === undefined ? [] : mem.passages.items.filter((c) => c.key.startsWith(`P${last}-`)).slice(-1).map((c) => c.key);
-  passageSection(s, mem, query, tail);
+  s.passages(mem, query, '', tail);
   // 词条按新写的这一场提到的挑：正文违反了作者写定的写法，也算矛盾
   const lore = loreInto(s, parseLore(await book.controlDoc('lore')).entries, [scene, context]);
   s.text('scene', scene, LIMITS.scene);
@@ -858,7 +855,7 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
     oldestHooks: 3,
     // 规划也要看得到较早的原文：人物的来历、物件的细节常常只在原文里（没被记成事实），
     // 规划看不到就自己编一个，写作再照着规划写错（评测里“许平是爷爷教语文时的学生”9 本书都写错了）
-    passages: true,
+    passageDirection: usedDirection,
   });
   // 方向、当前重点、最近原文的结尾里提到的词条优先，其次是规划提示词里别的地方提到的：
   // 规划常常自己把前文、事实里的专业词拿来安排情节，只按方向找的话多数词条它看不到
@@ -929,7 +926,7 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
     // 计划里提到的人（“她想起死去的父亲”）也算：不在场的人常常被提起
     relChars: [...new Set([...plan.characters, ...namesIn(state, planText)])],
     hooks: plan.advanceHooks,
-    passages: true,
+    passageDirection: usedDirection,
   });
   // 词条：计划里提到的优先，其次是方向和最近原文的结尾，最后是写作提示词里别的地方提到的
   const writeLore = loreInto(writeSections, lore.entries, [

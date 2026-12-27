@@ -6,7 +6,7 @@ import { readFile, access } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ensureInsideBook, type Book, type State } from './book.js';
-import { pick, type Index, type Pick, type PickOptions } from './retrieve.js';
+import { pick, type Index, type Memory, type Pick, type PickOptions, type Query } from './retrieve.js';
 import { clip, tailParagraphs } from './text.js';
 
 /** 各段落的字数上限。单次调用最多一万两千字左右（约 7.5K token），远低于 32K。 */
@@ -96,6 +96,15 @@ export class Sections {
     this.add(name, all, r.lines.join('\n'));
     this.trace.at(-1)!.picks = r.picks;
     return this;
+  }
+
+  /** 放在 facts 后面，沿用同一次调用已经选中的事实。检查正文时只固定上一场的结尾。 */
+  passages(mem: Memory, query: Query, authorText = '', pinned: string[] = []): this {
+    const facts = this.trace.find((x) => x.name === 'facts')?.picks ?? [];
+    return this.picked('passages', mem.passages, {
+      max: LIMITS.passages, query: mem.plotQuery(query), pinned, passageHints: mem.passageHints(authorText, facts),
+      fill: false, minRelative: 0.35, display: 'oldest',
+    });
   }
 
   /** 换掉已经加过的一段（重新规划时，词条要按上一版规划提到的重新挑）。 */
