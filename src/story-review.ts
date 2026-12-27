@@ -21,6 +21,7 @@ export const ReviewSchema = z.object({
 
 export interface Admission {
   hooks: Set<number>;
+  leads: Set<number>;
   facts: Set<number>;
   checkedFacts: Set<number>;
   factQuotes: Map<number, string>;
@@ -37,7 +38,7 @@ export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extrac
   slot?: ExtractionSlot, pendingScenes?: ReadonlyMap<number, string | null>) {
   const shown = (name: string) => s.trace.find((t) => t.name === name)?.picks?.map((p) => p.key) ?? [];
   const admission: Admission = {
-    hooks: new Set(), facts: new Set(), factQuotes: new Map(), duplicates: new Map(), checkedFacts: new Set(), changes: new Set(),
+    hooks: new Set(), leads: new Set(), facts: new Set(), factQuotes: new Map(), duplicates: new Map(), checkedFacts: new Set(), changes: new Set(),
     prior: new Map(), visibleHooks: new Set([...shown('hooks'), ...shown('closedHooks')]),
     visibleFacts: new Set(shown('previousFacts')),
   };
@@ -98,8 +99,18 @@ export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extrac
     const counts = new Map<string, number>();
     for (const c of review.checks) counts.set(c.key, 1 + (counts.get(c.key) ?? 0));
     for (const c of review.checks) {
-      if (!keys.has(c.key) || counts.get(c.key) !== 1 || c.verdict !== 'confirmed' || c.missing.trim() || !c.evidence.trim()) continue;
+      if (!keys.has(c.key) || counts.get(c.key) !== 1 || !c.evidence.trim()) continue;
       const i = Number(c.key.slice(1));
+      // 两次都读到了同一个动作，但核对者认为还缺证据。只保留连续原句，不把提取的答案写入问题。
+      if (c.verdict === 'partial' && c.key.startsWith('H') && c.missing.trim() && scene.includes(c.evidence.trim())) {
+        const update = ex.hookUpdates![i]!;
+        const quote = update.evidence.trim();
+        if (update.kind === 'answer' && update.text.trim() && quote.length <= 100 && c.evidence.includes(quote)
+          && quote.includes(update.text.trim()) && normalize(quote).length >= normalize(update.text).length + 3) {
+          admission.leads.add(i);
+        }
+      }
+      if (c.verdict !== 'confirmed' || c.missing.trim()) continue;
       if (!scene.includes(c.evidence.trim())) {
         // 因果的两端本来就分别定位。复核者分开摘录时，两端必须逐字对应、顺序一致。
         const link = c.key.startsWith('C') && ex.changes?.[i];

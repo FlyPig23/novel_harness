@@ -80,8 +80,9 @@ export function ground(source: Source, claim: { text: string; evidence: string }
 }
 
 const UNTRUE = /说了?谎|撒了?谎|谎称|假称|捏造|编造|信以为真|传言|传闻|谣言|听说|据说|未经证实|无法证实|无人证实|没有.{0,5}证实/;
-const MAYBE = /(?<![录图画肖摄影头塑偶雕])像是|看起来像|猜测?|怀疑|似乎|好像|仿佛|也许|或许|很可能|有可能|说不定|以为|推断|推测|推想|认定|觉得|相信/;
-const DREAM = /梦中|梦到|梦见|在梦里|梦境|做[了的]?梦|一场梦|幻觉|幻想中/;
+const MAYBE = /(?<![录图画肖摄影头塑偶雕])像是|看起来像|猜测?|怀疑|似乎|好像|仿佛|也许|或许|(?<![不无])可能|说不定|以为|推断|推测|推想|认定|觉得|相信/;
+const HYPOTHETICAL = /如果|假如|倘若|(?<![主需重])要是|假设|(?<![十百千])万一|要不是|设想中|试想/;
+const DREAM = /梦中|梦到|梦见|梦里|梦境|做[了的]?梦|一场梦|幻觉|幻想中/;
 const DIALOGUE = /[“「『"]|声称|告诉|自称|宣称|(?:说|(?<!知)道|问|喊|答道)[：:，]|说起/;
 function dialogue(line: string) {
   // 刻在钥匙上的字母、门牌号码一类带引号的标签，不是人物对白。
@@ -103,6 +104,7 @@ export function modality(source: Source, origin: Origin, evidence: string): Fact
     || (DREAM.test(before) && !/醒来|惊醒|现实/.test(before))) return 'dream';
   if (UNTRUE.test(line) || (/假认|说了?谎|撒了?谎|信以为真|只是.{0,8}传闻/.test(after) && /[”」』"]/.test(evidence + after))) return 'claim';
   if (dialogue(line) || /[“「『][^”」』]*$/.test(before) || /^[。，！？]?["”」』]/.test(after)) return 'claim';
+  if (HYPOTHETICAL.test(line)) return 'uncertain';
   if (MAYBE.test(line)) return 'belief';
   if (/[?？]/.test(evidence) || /^[?？]/.test(after)) return 'uncertain';
   return 'world';
@@ -276,7 +278,10 @@ export function checkFact(state: State, source: Source, candidate: FactClaim, re
 
 /** 只允许同一主体、同一类的旧记录失效。传闻和猜测不能改变现实。 */
 export function supersede(prev: Fact, fact: Fact, state: State): boolean {
-  if (prev.until || !fact.origin || !fact.evidence || prev.scene >= fact.scene || prev.holder !== fact.holder) return false;
+  if (!fact.origin || !fact.evidence || prev.scene >= fact.scene || prev.holder !== fact.holder) return false;
+  // 同一句反证可能先撤销了悬念答案。仍可记下独立核实过的新事实，不把撤销改写成普通变更。
+  if (prev.until && !(prev.until.reason === 'retracted' && prev.until.scene === fact.scene
+    && prev.until.revision === fact.origin.revision && prev.until.start < fact.origin.end && fact.origin.start < prev.until.end)) return false;
   const before = legacyKind(prev) ?? 'world';
   const after = fact.kind ?? 'world';
   const knowledge = ['knows', 'unaware'];
@@ -291,9 +296,17 @@ export function supersede(prev: Fact, fact: Fact, state: State): boolean {
     .replace(/现在|已经|之前|后来|不再|从未|终于|知道|听清|看到|拿着|拿走|手里|得到|手上/g, ' ');
   const place = /住在|居住|搬到|迁往|搬去|搬进|住址|地址/;
   const moved = names.some((n) => prev.text.includes(n) && fact.text.includes(n)) && place.test(prev.text) && place.test(fact.text);
-  if (!moved && !commonPhrase(topic(prev.text), topic(fact.text))) return false;
+  const denied = /(?:是|系|属|为|遭到|被)(?:人为|人工)?(?:伪造|捏造)|并不属实|纯属虚构|并不成立/.test(fact.evidence)
+    && !/并非|没有|不是|否认|未曾/.test(fact.evidence);
+  // “上一场的铁证系伪造”只有在前场唯一一条证据记录和复核都指向它时，才允许省略原名。
+  const proof = /铁证|证据|物证/;
+  const previousProof = denied && /上一场|上一章|刚才/.test(fact.evidence) && proof.test(fact.evidence) && proof.test(prev.text);
+  if (previousProof && (prev.scene !== fact.scene - 1
+    || state.facts.some((f) => f !== prev && f.scene === prev.scene && currentWorld(f) && proof.test(f.text)))) return false;
+  if (!moved && !previousProof && !commonPhrase(topic(prev.text), topic(fact.text))) return false;
+  if (prev.until) return true;
   if (prev.origin) invalidateDescriptions(state, prev.origin);
-  prev.until = { ...fact.origin, evidence: fact.evidence, reason: 'replaced' };
+  prev.until = { ...fact.origin, evidence: fact.evidence, reason: denied ? 'retracted' : 'replaced' };
   return true;
 }
 
@@ -376,6 +389,7 @@ export function legacyKind(f: Fact): FactKind | undefined {
   if (quantityConflict(f.text, f.evidence) || NEGATION.test(f.text) !== NEGATION.test(f.evidence)) return 'uncertain';
   if (DREAM.test(f.evidence)) return 'dream';
   if (UNTRUE.test(f.evidence) || dialogue(f.evidence)) return 'claim';
+  if (HYPOTHETICAL.test(f.evidence)) return 'uncertain';
   if (MAYBE.test(f.evidence)) return 'belief';
   return undefined;
 }

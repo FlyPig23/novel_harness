@@ -490,7 +490,7 @@ function hookHistory(h) {
   });
   for (const e of h.events ?? []) {
     const part = h.questions?.length > 1 ? '第 ' + e.part + ' 问 · ' : '';
-    const kind = { progress: '推进', answer: '回答', retract: '推翻' }[e.kind];
+    const kind = e.tentative ? '待核线索' : { progress: '推进', answer: '回答', retract: '推翻' }[e.kind];
     items.push(evidenceLink(e.origin, e.evidence, part + kind));
   }
   if (h.status === 'resolved' && !h.events?.length) items.push('旧记录未保存结案证据');
@@ -539,7 +539,7 @@ function plotRows(info) {
     const answers = new Map();
     for (const e of h.events ?? []) {
       const row = { kind: '悬念', scene: e.origin.scene, id: h.id, title: h.text, past: e.kind === 'retract',
-        label: { answer: '回答', retract: '推翻', progress: '推进' }[e.kind],
+        label: e.tentative ? '待核线索' : { answer: '回答', retract: '推翻', progress: '推进' }[e.kind],
         links: [{ ...e, label: h.questions?.length > 1 ? '第 ' + e.part + ' 问' : '原文' }] };
       if (e.kind === 'answer') answers.set(e.part, row);
       const old = answers.get(e.part);
@@ -1259,7 +1259,7 @@ function sceneStory(meta) {
   const events = (book?.state.hooks ?? []).flatMap((h) => (h.events ?? [])
     .filter((e) => e.origin.scene === meta.index && e.origin.revision === sceneTarget(meta).revision)
     .map((e) => ({ id: h.id, ...e })));
-  const missing = meta.plannedHooks?.filter((id) => !events.some((e) => e.id === id));
+  const missing = meta.plannedHooks?.filter((id) => !events.some((e) => e.id === id && !e.tentative));
   if (missing?.length) lines.push(el('div', { class: 'mem-line' }, '计划推进，尚未核实 · ' + missing.join('、')));
   for (const [i, change] of (meta.changes ?? []).entries()) {
     const correction = book?.withdrawn?.['C' + meta.index + '-' + i];
@@ -1267,7 +1267,8 @@ function sceneStory(meta) {
       evidenceLink(change.causeAt, change.cause, '起因'), evidenceLink(change.effectAt, change.effect, '结果'),
       correction ? evidenceLink(correction.origin, correction.evidence, '推翻') : null));
   }
-  for (const e of events) lines.push(evidenceLink(e.origin, e.evidence, e.id + ' · ' + { answer: '回答', retract: '推翻', progress: '推进' }[e.kind]));
+  for (const e of events) lines.push(evidenceLink(e.origin, e.evidence, e.id + ' · ' +
+    (e.tentative ? '待核线索' : { answer: '回答', retract: '推翻', progress: '推进' }[e.kind])));
   return lines.length ? [el('details', {}, el('summary', {}, '本场计划与剧情变化'), lines)] : [];
 }
 

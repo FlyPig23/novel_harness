@@ -19,7 +19,7 @@ import { JudgeSchema, countIssues, type Check, type Issue } from './metrics.js';
 import { authoredLines, findCharacter, mergeCharacters, mergeRelations, type MergeNote } from './relations.js';
 import { matchRemovedHooks, removedAgain } from './removed.js';
 import { ClaimSchema, FactClaimSchema, checkFact, ground, relationProof, supportedDescription, supersede, type Source } from './world.js';
-import { ChangeClaimSchema, UpdateSchema, focusTargets, recordChanges, recordUpdates, repeatedHook, threadFocus } from './threads.js';
+import { ChangeClaimSchema, UpdateSchema, focusTargets, recordChanges, recordUpdates, repeatedHook, retractionReason, threadFocus } from './threads.js';
 import { directionViolations, mistakenEndingCheck, paragraphToRepair, performedTurns, questionLimit, stopAtEnding, TopicSchema, topicChecks } from './intent.js';
 import { changedBinding } from './bindings.js';
 import { selectFacts } from './selector.js';
@@ -208,7 +208,7 @@ export function applyExtract(
     rejected.push({ kind: kind === 'fact' ? '事实' : '新悬念', text: c.text, reason: REMOVED_BEFORE, evidence: clip(c.evidence.trim(), 280) });
     return true;
   };
-  recordUpdates(next, src, (ex.hookUpdates ?? []).slice(0, 10), review?.hooks ?? new Set(), rejected, review?.visibleHooks);
+  recordUpdates(next, src, (ex.hookUpdates ?? []).slice(0, 10), review?.hooks ?? new Set(), rejected, review?.visibleHooks, review?.leads);
   const occurrences = new Map<string, number>();
   for (const [i, h] of ex.newHooks.slice(0, 5).entries()) {
     const text = h.text.trim();
@@ -627,6 +627,7 @@ export async function extract(
     { step: 'extract', prompt: fill(await loadPrompt(book, 'extract'), s.vars), temperature: 0.2, maxTokens: 2600 },
     ExtractResponse,
   );
+  if (ex.hookUpdates) ex.hookUpdates = ex.hookUpdates.map((u) => retractionReason(state, u));
   return { ex, sections: s, review: await reviewStory(book, llm, state, ex, sceneText, s, slot, pendingScenes) };
 }
 
@@ -1361,7 +1362,7 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
   }
   if (plan.advanceHooks.length) {
     next.scenes.at(-1)!.plannedHooks = plan.advanceHooks;
-    const missed = plan.advanceHooks.filter((id) => !next.hooks.find((h) => h.id === id)?.events?.some((e) => e.origin.scene === index));
+    const missed = plan.advanceHooks.filter((id) => !next.hooks.find((h) => h.id === id)?.events?.some((e) => !e.tentative && e.origin.scene === index));
     if (missed.length) emit({ type: 'step', text: '计划中有悬念没找到推进证据，仍待跟进：' + missed.join('、') });
   }
 

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { Book, emptyState, sceneRevision, type Hook, type State } from '../src/book.js';
 import { applyExtract, extractSceneState, focusProgress, keepText, type Extract } from '../src/pipeline.js';
 import { Memory } from '../src/retrieve.js';
-import { activeAnswers, focusTargets, hookQuestions, storyCorrections, threadFocus } from '../src/threads.js';
+import { activeAnswers, completedAnswer, focusTargets, hookQuestions, storyCorrections, threadFocus } from '../src/threads.js';
 import { currentWorld, locate } from '../src/world.js';
 import { putBackFact, putBackHook, reanchorRemoved, removeFact, removeHook } from '../src/removed.js';
 import { editParagraph, removeScene } from '../src/manuscript.js';
@@ -169,6 +169,30 @@ describe('记忆的原文、人物视角和有效期', () => {
     expect(rejected).toContainEqual(expect.objectContaining({ kind: '变更' }));
   });
 
+  it.each([false, true])('证据被证实是伪造的，撤销引用它的因果；前场有多条证据时不猜指代 %s', async (ambiguous) => {
+    const book = await seed();
+    const cause = '证据与供述相互印证';
+    const effect = '警方因此扣下了证人';
+    const nextProof = '另一份物证也已送检';
+    const text = cause + '，' + effect + '。' + (ambiguous ? nextProof : '');
+    await save(book, text, extract({
+      facts: [cause, ...(ambiguous ? [nextProof] : [])].map((item) => ({ text: item, evidence: item })),
+      changes: [{ cause, effect }],
+    }), [approve(cause, text, 'C0')]);
+    const refutation = '技术组证实上一场的铁证是伪造的';
+    const { next } = await save(book, refutation, extract({
+      facts: [{ kind: 'world', text: refutation, evidence: refutation, replaces: 'F0' }],
+    }), [approve(refutation, refutation, 'F0')]);
+    const old = next.facts[0]!;
+    expect(next.scenes[1]!.changes).toHaveLength(1);
+    expect(currentWorld(old)).toBe(ambiguous);
+    expect(storyCorrections(next).withdrawn.has('C2-0')).toBe(!ambiguous);
+    if (!ambiguous) {
+      expect(old.until?.reason).toBe('retracted');
+      expect(storyCorrections(removeFact(next, old)).withdrawn.has('C2-0')).toBe(true);
+    }
+  });
+
   it.each([
     ['叶鸣低声说：“今天不再发船。”', '叶鸣', '今天不再发船。'],
     ['“今天不再发船。”叶鸣答道。', '叶鸣', '今天不再发船。'],
@@ -233,6 +257,24 @@ describe('伏笔从推进到结案再被推翻', () => {
     expect((await book.state()).hooks).toEqual(identity.next.hooks);
   });
 
+  it('撤销栏复述了旧动机时，仍要独立核对新反证，记录推翻的原因', async () => {
+    const book = await seed();
+    await save(book, who, answer(1, '老金', who), [approve('老金', who)]);
+    await save(book, why, answer(2, '逼林晚搬走', why), [approve('逼林晚搬走', why)]);
+    const reason = '老金从未打算让林晚搬家';
+    for (const [evidence, old, confirmed] of [
+      [why, '逼林晚搬走', true], [reason, '为了买房', true], [reason, '逼林晚搬走', false],
+    ] as const) {
+      const step = await save(book, evidence, answer(2, old, evidence, 'retract'), confirmed ? [approve(evidence, evidence)] : []);
+      expect(step.next.hooks[0]!.status).toBe('resolved');
+    }
+    const step = await save(book, reason, answer(2, '逼林晚搬走', reason, 'retract'), [approve('从未打算', reason)]);
+    const h = step.next.hooks[0]!;
+    expect(step.llm.calls.at(-1)?.prompt).toContain('明确推翻原答案“逼林晚搬走”');
+    expect([...activeAnswers(h).keys()]).toEqual([1]);
+    expect(h.events?.at(-1)).toMatchObject({ kind: 'retract', part: 2, text: reason, evidence: reason });
+  });
+
   it('不能仅凭编号、一个无关回答、否定的答复或不完整核对结案', async () => {
     const book = await seed();
     const a = answer(1, '老金', who);
@@ -244,6 +286,38 @@ describe('伏笔从推进到结案再被推翻', () => {
     const bad = applyExtract(await book.state(), extract({ resolvedHooks: ['H1'] }), why, 8, 'imported');
     expect(bad.next.hooks[0]!.status).toBe('open');
     expect(bad.rejected[0]!.reason).toContain('只有编号');
+  });
+
+  it('两轮都定位了同一处动作，复核认为证据还不完整时只保留待核原句', async () => {
+    const book = await seed();
+    const quote = '老金在信箱边摘下了手套';
+    const candidate = answer(1, '老金', quote);
+    const partial = { ...approve('', quote), verdict: 'partial', missing: '没看到投信动作' };
+    const { next } = await save(book, quote + '。', candidate, [partial]);
+    const h = next.hooks[0]!;
+    expect(h.status).toBe('open');
+    expect(activeAnswers(h).size).toBe(0);
+    expect(h.events).toMatchObject([{ part: 1, kind: 'progress', text: quote, tentative: true }]);
+    expect((await Memory.load(book, next)).hooks.items[0]!.line).toContain('待核线索：' + quote);
+    const withAnswer = await save(book, who, answer(1, '老金', who), [approve('老金', who)]);
+    expect(activeAnswers(withAnswer.next.hooks[0]!).get(1)!.text).toBe('老金');
+    expect((await Memory.load(book, withAnswer.next)).hooks.items[0]!.line).not.toContain('待核线索');
+  });
+
+  it('尚未决定、传言、猜测和梦境不能通过部分核对变成确切进展', async () => {
+    const book = await seed();
+    for (const quote of ['据说是老金投了信', '她猜想昨夜是老金投信', '梦里老金投了信']) {
+      const check = { ...approve('', quote), verdict: 'partial', missing: '没有确证' };
+      const { next } = await save(book, quote, answer(1, '老金', quote), [check]);
+      expect(next.hooks[0]!.events).toBeUndefined();
+    }
+    for (const unknown of ['仍未查明投信人的身份', '新件何时到、哪天能够恢复生产，谁也说不准', '投信时间仍不清楚', '尚无结论']) {
+      const { next } = await save(book, unknown, answer(1, unknown, unknown, 'progress'), [approve(unknown, unknown)]);
+      expect(next.hooks[0]!.events).toBeUndefined();
+    }
+    const changed = '录像已经修复，投信时间仍不清楚';
+    const { next } = await save(book, changed, answer(1, changed, changed, 'progress'), [approve(changed, changed)]);
+    expect(next.hooks[0]!.events?.[0]?.kind).toBe('progress');
   });
 
   it('进展不能结案；作者指定的线索先出现，久未推进的其他线索轮换', async () => {
@@ -384,6 +458,22 @@ describe('证据的关联范围', () => {
     for (const text of ['失联的逃生舱最终由哪艘船救回，送到哪个港口？', '窑厂停产的真正原因是什么，哪一天恢复了生产？']) {
       expect(hookQuestions({ ...open, text })).toHaveLength(2);
     }
+  });
+
+  it.each([
+    ['工厂哪天恢复生产？', '维修队当天来了12人。', '12人', false],
+    ['工厂哪天恢复生产？', '十月初三工厂恢复生产。', '十月初三', true],
+    ['工厂哪天恢复生产？', '工厂于２０２５年５月３日恢复生产。', '２０２５年５月３日', true],
+    ['他何时离开？', '他在凌晨离开了大门。', '凌晨', true],
+    ['谁拿走了扳手？', '工头昨晚并没有拿走扳手。', '工头', false],
+    ['谁拿走了扳手？', '如果工头拿走了扳手，机器就不能开了。', '工头', false],
+    ['谁拿走了扳手？', '工头可能拿走了扳手。', '工头', false],
+    ['谁拿走了扳手？', '工头拿走了扳手。', '工头', true],
+    ['最终名次是多少？', '校队暂列第二，下周才决赛。', '第二', false],
+    ['坐标指向何处？', '纸条上并没有新的坐标。', '没有新的坐标', false],
+  ] as const)('核对结案用词 %s %s', (question, line, answer, ok) => {
+    const src = origin(line);
+    expect(completedAnswer(question, answer, locate(src, line)!, src)).toBe(ok);
   });
 });
 
@@ -579,6 +669,7 @@ describe('因果方向', () => {
     ['他这样做是为了救她', '让她赶在火灾前离开', false],
     ['为了低价买下房子', '录像和账本因此相互印证', false],
     ['他把门打开了', '街上的巴士刚好驶来', false],
+    ['如果桥被冲毁了', '因此他们只好绕道', false],
     ['周叙对林晚说了谎', '林晚却信以为真', true],
     ['周叙对林晚说了谎', '林晚似乎信以为真', false],
     ['周叙对林晚说了谎', '老金猜测林晚信以为真', false],

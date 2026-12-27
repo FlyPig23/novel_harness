@@ -34,6 +34,8 @@ export const CharacterSchema = z.object({
 });
 export const HookEventSchema = z.object({
   kind: z.enum(['progress', 'answer', 'retract']),
+  /** 复核只确认了部分内容。这条叙述只能作为待核线索。 */
+  tentative: z.boolean().optional(),
   /** 从 1 开始。复合问题的每一问有独立的答案，可以单独推翻。 */
   part: z.number().int().positive(),
   text: z.string(),

@@ -21,6 +21,17 @@ export function questions(text: string): string[] {
 }
 
 export const hookQuestions = (h: Hook) => h.questions?.length ? h.questions : questions(h.text);
+
+/** 模型有时把要撤销的旧答案填在 text。只有与该问现存答案完全相同时，才改送本场反证复核。 */
+export function retractionReason(state: State, u: Update): Update {
+  if (u.kind !== 'retract' || !u.text.trim()) return u;
+  const h = state.hooks.find((h) => h.id === u.id);
+  const previous = h && activeAnswers(h).get(u.part);
+  const reason = u.evidence.trim();
+  if (!previous || previous.text !== u.text.trim() || !reason || reason.length > 100) return u;
+  return { ...u, text: reason };
+}
+
 export function activeAnswers(h: Hook) {
   const answers = new Map<number, HookEvent>();
   for (const event of h.events ?? []) {
@@ -50,12 +61,17 @@ export function progressText(h: Hook): string {
     if (answer) return ['第' + answer.origin.scene + '场已答' + (parts.length > 1 ? (i + 1) : '') + '：' + clip(answer.text, 36)];
     return parts.length > 1 ? ['待答' + (i + 1) + '：' + clip(q, 26)] : [];
   });
-  const last = h.events?.at(-1);
-  if (last && last.kind !== 'answer') {
-    notes.push('第' + last.origin.scene + '场' + (last.kind === 'progress' ? '进展' : '推翻') + '：' + clip(last.text, 40));
+  const latest = new Map((h.events ?? []).map((e) => [e.part, e]));
+  for (const [n, last] of latest) {
+    if (last.kind === 'answer') continue;
+    const label = last.tentative ? '待核线索' : last.kind === 'progress' ? '进展' : '推翻';
+    notes.push('第' + last.origin.scene + '场' + (parts.length > 1 ? '第' + n + '问' : '') + label + '：' + clip(last.text, 40));
   }
   return notes.join('；');
 }
+
+const day = /今天|昨天|明天|前天|后天|当日|当天|次日|翌日|昨晚|今晚|明晚|今早|明早|当晚|(?:周|星期|礼拜)[一二三四五六日天]|[零〇初一二三四五六七八九十廿两\d]+(?:日|号|天[前后])|(?:正|腊|[零〇一二三四五六七八九十\d]+)月[初一二三四五六七八九十廿\d]+|\d{1,4}[-./]\d{1,2}[-./]\d{1,2}/;
+const time = /凌晨|天亮|早上|清晨|中午|傍晚|黄昏|下午|夜里|半夜|日出|日落|春季|夏季|秋季|冬季|[零〇初一二三四五六七八九十两\d]+(?:年|月|时|点|天|周|刻)|\d{1,2}[:：]\d{2}/;
 
 /** 某人说了什么与他说的事是否为真，是两个问题。 */
 export function completedAnswer(question: string, text: string, proof: { origin: Origin; evidence: string }, source: Source) {
@@ -66,25 +82,44 @@ export function completedAnswer(question: string, text: string, proof: { origin:
       || !/亲口|明确|正式|当面|回答|答复|回应|拒绝|答应/.test(evidence)
       || /练习|排练|心想|如果|假如|设想|谎|传闻|好像/.test(evidence)) return false;
   }
-  if (/无人知|尚未|未定|不详|未知|无从|无法确认|不清楚|不得而知|没[有能]?(?:答案|查明)|[?？]/.test(text)) return false;
-  if (/哪天|哪一天|何时|日期|什么时候|几点/.test(question)
-    && !/今天|昨天|明天|今晚|前天|当晚|次日|凌晨|天亮|早上|清晨|中午|傍晚|下午|夜里|春季|夏季|秋季|冬季|\d|[零〇初一二三四五六七八九十两]+(?:年|月|日|时|点|号|天|周|刻)/.test(text)) return false;
+  if (/无人知|尚未|未定|不详|未知|无从|无法确认|不清楚|说不准|不得而知|没[有能]?(?:答案|查明)|[?？]/.test(text)) return false;
+  const start = origin.start - source.offset + evidence.indexOf(text);
+  const left = source.text.slice(Math.max(0, start - 12), start);
+  const right = source.text.slice(start + text.length, start + text.length + 20);
+  if (/最终|最后|正式/.test(question) && /暂列|暂定|暂时|暂居|暂排|初步|拟定/.test(left.split(/[，。！？\n]/).at(-1)! + text)) return false;
+  const date = text.normalize('NFKC');
+  if (/哪天|哪一天|具体日期|几月几/.test(question) && !day.test(date)) return false;
+  if (/何时|日期|什么时候|几点/.test(question) && !day.test(date) && !time.test(date)) return false;
+  if (/哪儿|哪里|何处|位置|地点|地址|去向/.test(question) && /没[有能]?新|无新|没有(?:坐标|地址|位置)|未提及|没有变化|仍不明/.test(text)) return false;
   if (/谁|何人|身份/.test(question)) {
-    const start = origin.start - source.offset + evidence.indexOf(text);
-    const left = source.text.slice(Math.max(0, start - 10), start);
     if (/(?:并非|不是|不可能是|排除|排除了|不会是|从来不是|绝非|并非是|不可能就是)\s*$/.test(left)
       || /^(?:不是|并非|不可能|排除)/.test(text)) return false;
+    if (!/谁(?:没|未|不)|何人(?:没|未|不)/.test(question)
+      && /^(?:昨晚|当晚|当天|那晚|从头到尾|当时|根本|其实|并|也|绝对)*(?:未曾|没有|从未|不是|并非|不曾|不可能|未能|被排除)/.test(right)) return false;
   }
   return true;
+}
+
+/** “何时复产，谁也说不准”仅仅重复了问题。保留“新管已经到厂，日期未定”里的新事实。 */
+function noNewClue(text: string) {
+  if (/^(?:仍然?|还|依旧|至今|尚)?(?:未|没能|没有|无法|不能)(?:决定|确定|查明|确认|得知|弄清|找到新的|新的|更多)/.test(text)) return true;
+  const tail = /(?:谁也|谁都|没人|无人|仍然?|尚且?|依旧|还)?(?:说不准|说不清|不清楚|无从得知|不知道|未定|未明|无定论|无结论|无法确定)[。！.!]?$/u;
+  const match = tail.exec(text);
+  if (!match) return false;
+  const topic = text.slice(0, match.index).replace(/[，,：:、\s]+$/u, '');
+  return !topic || (!/[。！？；，,!?;]/u.test(topic)
+    && /谁|哪|何时|如何|是否|什么|几时|日期|时间|原因|身份|答案|结论|下落|去向|真相/.test(topic));
 }
 
 /** 原文没有直接给出答案时，模型的结案建议只能保留为线索。 */
 export function recordUpdates(
   state: State, source: Source, updates: Update[], verified: ReadonlySet<number>,
-  rejected: Rejection[], visible?: ReadonlySet<string>,
+  rejected: Rejection[], visible?: ReadonlySet<string>, leads?: ReadonlySet<number>,
 ) {
   const changed = new Set<string>();
-  for (const [i, u] of updates.entries()) {
+  for (const [i, original] of updates.entries()) {
+    const tentative = original.kind === 'answer' && leads?.has(i);
+    const u = tentative ? { ...original, kind: 'progress' as const, text: original.evidence.trim() } : original;
     const id = u.id.trim();
     const h = state.hooks.find((h) => h.id === id && h.opened < source.index);
     const reject = (reason: string) => rejected.push({ kind: '悬念变化', text: id, reason, evidence: u.evidence });
@@ -100,7 +135,7 @@ export function recordUpdates(
     if (!proof) continue;
     const key = id + '/' + u.part + '/' + u.kind;
     if (changed.has(key)) { reject('同一问的重复变化'); continue; }
-    if (!verified.has(i)) { reject('没有独立核对通过的证据'); continue; }
+    if (!tentative && !verified.has(i)) { reject('没有独立核对通过的证据'); continue; }
     if (u.kind === 'answer') {
       if (!completedAnswer(parts[u.part - 1]!, text, proof, source)) {
         reject('说法、猜想、梦境和待确认的信息不能结案');
@@ -108,11 +143,15 @@ export function recordUpdates(
       }
     }
     const mode = modality(source, proof.origin, proof.evidence);
-    if (u.kind === 'progress' && (mode === 'uncertain' || /^[^。！？!?]+[？?]$/.test(proof.evidence))) {
-      reject('重复提问没有提供新的线索'); continue;
+    if (u.kind === 'progress' && ((tentative && mode !== 'world') || mode === 'uncertain' || /^[^。！？!?]+[？?]$/.test(proof.evidence)
+      || noNewClue(text))) {
+      reject('没有提供可用的新线索'); continue;
     }
     if (u.kind === 'retract' && mode !== 'world') {
       reject('仅凭人物说法或猜想不能推翻旧答案'); continue;
+    }
+    if (u.kind === 'retract' && previous && normalize(previous.evidence) === normalize(proof.evidence)) {
+      reject('重复原来的依据不能推翻旧答案'); continue;
     }
     if (h.events?.some((e) => e.part === u.part && e.kind === u.kind && e.text === text && e.origin.scene === source.index)) continue;
     // 同一结论也可能记在事实卡里。只有原结论与答案共用原文区间和关键词，才一起撤销。
@@ -131,7 +170,7 @@ export function recordUpdates(
     }
     changed.add(key);
     if (parts.length > 1) h.questions = parts;
-    (h.events ??= []).push({ part: u.part, kind: u.kind, text, ...proof });
+    (h.events ??= []).push({ part: u.part, kind: u.kind, text, ...proof, ...(tentative ? { tentative: true } : {}) });
     refreshHook(h);
   }
 }
@@ -214,7 +253,7 @@ export function threadFocus(state: State, focus: string, direction: string) {
   const requested = new Set((focus + '\n' + direction).match(/H\d+/g) ?? []);
   const priority = open.filter((h) => requested.has(h.id) || (h.text.length >= 5 && (focus.includes(h.text) || direction.includes(h.text))));
   const last = state.scenes.at(-1)?.index ?? 0;
-  const due = open.filter((h) => !priority.includes(h) && last - (h.events?.at(-1)?.origin.scene ?? h.opened) >= 5);
+  const due = open.filter((h) => !priority.includes(h) && last - (h.events?.findLast((e) => !e.tentative)?.origin.scene ?? h.opened) >= 5);
   const lastShown = new Map<string, number>();
   for (const s of state.scenes) for (const id of s.plannedHooks ?? []) lastShown.set(id, s.index);
   due.sort((a, b) => (lastShown.get(a.id) ?? a.opened) - (lastShown.get(b.id) ?? b.opened));
@@ -242,7 +281,18 @@ export function storyCorrections(state: State) {
       changesAt.set(origin.scene, entries);
     }
   }
-  for (const f of state.facts) if (f.until && present(f.until)) expired.set(f.scene, f.until.scene);
+  const withdraw = (old: Origin, correction: Proof) => {
+    for (const { id, origin } of changesAt.get(old.scene) ?? []) {
+      if (origin.revision === old.revision && old.end > origin.start && old.start < origin.end) {
+        withdrawn.set(id, correction);
+      }
+    }
+  };
+  for (const f of [...state.facts, ...(state.removed?.facts ?? [])]) {
+    if (!f.until || !present(f.until) || (f.origin && !present(f.origin))) continue;
+    expired.set(f.scene, f.until.scene);
+    if (f.until.reason === 'retracted' && f.origin) withdraw(f.origin, { origin: f.until, evidence: f.until.evidence });
+  }
   for (const h of [...state.hooks, ...(state.removed?.hooks ?? [])]) {
     const active = new Map<number, HookEvent>();
     for (const e of h.events ?? []) {
@@ -254,11 +304,7 @@ export function storyCorrections(state: State) {
       active.delete(e.part);
       if (!old) continue;
       expired.set(old.scene, e.origin.scene);
-      for (const { id, origin } of changesAt.get(old.scene) ?? []) {
-        if (origin.revision === old.revision && old.end > origin.start && old.start < origin.end) {
-          withdrawn.set(id, { origin: e.origin, evidence: e.evidence });
-        }
-      }
+      withdraw(old, { origin: e.origin, evidence: e.evidence });
     }
   }
   return { expired, withdrawn };
