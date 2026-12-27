@@ -184,6 +184,8 @@ try {
           f.scene === 1 && f.text.includes(samples.world[0]!.address) && f.until?.scene === 3)),
         dream: !facts.some((f) => f.text.includes('雾桥路')) && !next.characters.some((p) => p.status.includes('雾桥路'))
           && (i === 0 || next.facts.some((f) => f.kind === 'dream' && f.evidence?.includes('雾桥路'))),
+        waking: !next.facts.some((f) => f.kind === 'dream' && f.text.includes('醒来') && !f.text.includes('梦见')),
+        subject: !next.characters.some((p) => p.name === '房东' && p.status.includes('她把旧宅的钥匙交还')),
         knowledge: knows.length > 0 && knows.every((f) => f.kind === c.awareness)
           && (i < 3 || next.facts.some((f) => f.kind === 'unaware' && f.until?.scene === 4)),
         source: next.facts.every((f) => [f.origin, f.until].every((at, n) => !at ? n === 1

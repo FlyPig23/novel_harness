@@ -82,7 +82,9 @@ export function ground(source: Source, claim: { text: string; evidence: string }
 const UNTRUE = /说了?谎|撒了?谎|谎称|假称|捏造|编造|信以为真|传言|传闻|谣言|听说|据说|未经证实|无法证实|无人证实|没有.{0,5}证实/;
 const MAYBE = /(?<![录图画肖摄影头塑偶雕])像是|看起来像|猜测?|怀疑|似乎|好像|仿佛|也许|或许|(?<![不无])可能|说不定|以为|推断|推测|推想|认定|觉得|相信/;
 const HYPOTHETICAL = /如果|假如|倘若|(?<![主需重])要是|假设|(?<![十百千])万一|要不是|设想中|试想/;
-const DREAM = /梦中|梦到|梦见|梦里|梦境|做[了的]?梦|一场梦|幻觉|幻想中/;
+const DREAM = /梦中|梦到|梦见|梦里|梦境|做[了的]?梦|一[场个]梦|幻觉|幻想中/;
+const WAKING = /(?:从|自)(?:睡梦|梦境|噩梦|美梦|梦)[中里](?:一下子|猛地|突然|慢慢地?)?(?:惊醒|醒来|醒了)|梦醒(?:时|后|了)?|醒来|惊醒|回到现实|现实中/;
+const sinceWaking = (s: string) => s.split(WAKING).at(-1)!;
 const DIALOGUE = /[“「『"]|声称|告诉|自称|宣称|(?:说|(?<!知)道|问|喊|答道)[：:，]|说起/;
 function dialogue(line: string) {
   // 刻在钥匙上的字母、门牌号码一类带引号的标签，不是人物对白。
@@ -100,8 +102,10 @@ export function modality(source: Source, origin: Origin, evidence: string): Fact
   const after = source.text.slice(origin.end - source.offset, origin.end - source.offset + 120);
   const left = before.split(/[。！？!?\r\n]/).at(-1) ?? '';
   const line = left + evidence + (/[。！？!?]$/.test(evidence) ? '' : after.split(/[。！？!?\r\n]/)[0] ?? '');
-  if ((DREAM.test(line) && !/现实中|醒来后|梦醒后/.test(line)) || /(?:原来|这[一切都只]*|全都|不过|只是|只发生在).{0,12}(?:梦里|梦境|一场梦|幻觉)/.test(after)
-    || (DREAM.test(before) && !/醒来|惊醒|现实/.test(before))) return 'dream';
+  // “从梦中醒来”是现实中的动作。只有引文自身跨过醒来的分界，才可以结束前文的梦境。
+  const wakes = WAKING.test(evidence) && !DREAM.test(evidence.replace(WAKING, ''));
+  if ((!wakes && (DREAM.test(sinceWaking(before)) || DREAM.test(line.replace(WAKING, ''))))
+    || /(?:原来|这[一切都只]*|全都|不过|只是|只发生在).{0,12}(?:梦里|梦境|一[场个]梦|幻觉)/.test(after)) return 'dream';
   if (UNTRUE.test(line) || (/假认|说了?谎|撒了?谎|信以为真|只是.{0,8}传闻/.test(after) && /[”」』"]/.test(evidence + after))) return 'claim';
   if (dialogue(line) || /[“「『][^”」』]*$/.test(before) || /^[。，！？]?["”」』]/.test(after)) return 'claim';
   if (HYPOTHETICAL.test(line)) return 'uncertain';
@@ -309,7 +313,7 @@ export function checkFact(state: State, source: Source, candidate: FactClaim, re
     const negated = evidence.match(/(?:不是|并非|并不是|从未|不曾|没有)([^，。！？、\s]{2,})/u);
     if (negated && text.includes(negated[1]!)) return reject('结论与原句中的否定相反');
   }
-  if (kind === 'world' && (UNTRUE.test(text) || DREAM.test(text))) kind = 'uncertain';
+  if (kind === 'world' && (UNTRUE.test(text) || DREAM.test(text.replace(WAKING, '')))) kind = 'uncertain';
   // 转述可以漏掉引文开头的否定词，例如从“并没有离开码头”中只截“离开码头”。
   if (kind === 'world' && /(?:没有|从未|不曾|不是|并非|没|未|不)$/.test(source.text.slice(Math.max(0, origin.start - source.offset - 5), origin.start - source.offset))
     && !NEGATION.test(text)) return reject('引文前有否定词');
@@ -415,6 +419,10 @@ export function supportedDescription(value: string, source: Source, name: string
     const before = source.text.slice(Math.max(0, match.index - 95), match.index);
     const prev = antecedent(before, phrase);
     const pronoun = /^[他她其]/.test(phrase.trim()) && prev.includes(name) && !other(prev);
+    // “她把钥匙交还房东”中，房东是接收者。不能把“她”的动作填进房东的人物卡。
+    const firstName = phrase.indexOf(name);
+    if (firstName > 0 && /^[他她其]/.test(phrase.trim()) && !pronoun
+      && /(?:交给|交还|还给|递给|送给|转给|看到|看见|找到|告诉|问)(?:了)?$/.test(phrase.slice(0, firstName))) continue;
     if (!phrase.includes(name) && !pronoun) continue;
     if (other(phrase)) {
       const where = compact(phrase).indexOf(needle);
@@ -435,7 +443,7 @@ export function supportedDescription(value: string, source: Source, name: string
 export function legacyKind(f: Fact): FactKind | undefined {
   if (f.kind || !f.evidence) return f.kind;
   if (quantityConflict(f.text, f.evidence) || NEGATION.test(f.text) !== NEGATION.test(f.evidence)) return 'uncertain';
-  if (DREAM.test(f.evidence)) return 'dream';
+  if (DREAM.test(f.evidence.replace(WAKING, ''))) return 'dream';
   if (UNTRUE.test(f.evidence) || dialogue(f.evidence)) return 'claim';
   if (HYPOTHETICAL.test(f.evidence)) return 'uncertain';
   if (MAYBE.test(f.evidence)) return 'belief';

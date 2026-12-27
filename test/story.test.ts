@@ -661,6 +661,31 @@ describe('人物和原文变化后的证据', () => {
 });
 
 describe('人物卡与正文共用同一份依据', () => {
+  it('把醒来的动作和醒来后的事实留在现实里，不给梦中行为改分类', () => {
+    const dream = '林晚梦见自己搬到了雾桥路三号。';
+    const wake = '林晚从梦中醒来。';
+    const real = '林晚仍住在青榕路六号。';
+    const source = origin(dream + wake + real);
+    const state = emptyState();
+    const facts = [dream, wake, real].map((evidence) =>
+      checkFact(state, source, { kind: 'world', text: evidence, evidence }, [], true));
+    expect(facts.map((f) => f?.kind)).toEqual(['dream', 'world', 'world']);
+    const flashback = '林晚梦见自己站在钟楼，梦里她从梦中醒来。';
+    expect(checkFact(state, origin(flashback), { kind: 'world', text: flashback, evidence: flashback }, [], true)?.kind).toBe('dream');
+    const sameLine = '林晚把钥匙扔进了河里。';
+    expect(checkFact(state, origin(sameLine + '醒来后才知道原来是一个梦。'),
+      { kind: 'world', text: sameLine, evidence: sameLine }, [], true)?.kind).toBe('dream');
+  });
+
+  it('上一句的主语把钥匙交还房东，不能把交还写成房东的动作', () => {
+    const status = '她把旧宅的钥匙交还房东';
+    const characters = ['林晚', '房东'].map((name) => ({ name, status, traits: '', aliases: [] }));
+    const scene = '林晚搬去了另一处街区。' + status + '。';
+    const { next } = applyExtract(emptyState(), extract({ characters }), scene, 1, 'imported');
+    expect(next.characters.find((p) => p.name === '房东')?.status).toBe('');
+    expect(next.characters.find((p) => p.name === '林晚')?.status).toBe(status);
+  });
+
   it('同一状态不重复归档。改变后保留两端原句，撤回后恢复，当前提示里不带旧伤', async () => {
     const book = await seed();
     const change = (status: string) => save(book, '林晚' + status + '。',
