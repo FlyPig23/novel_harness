@@ -21,6 +21,49 @@ const replay = (book: Book, llm: Llm, before = emptyState(), text = raw) =>
   extractSceneState(book, llm, before, text, 1, 'imported', { authored: [] }, undefined, [], 'new', true);
 
 describe('改稿只复用输入未改变的提取和核对，不跳过入库', () => {
+  it('改动第一场的排版后重新定位两条跨场因果；删除前因后，旧缓存和旧编号都不能把它接回来', async () => {
+    const book = await seed();
+    const cause = '洪水冲毁了桥墩';
+    const effects = ['公路桥因此封闭', '送药车因此折返', '镇卫生院因此缺药'];
+    const lines = [cause + '，' + effects[0] + '。', effects[1] + '。', effects[2] + '。'];
+    const proposal = (i: number): Extract => ({
+      ...ex, facts: [], summary: lines[i]!, changes: [{ cause: i ? 'C' + i + '-0' : cause, effect: effects[i]! }],
+    });
+    const review = (i: number) => ({ checks: [{ key: 'C0', verdict: 'confirmed', missing: '',
+      evidence: lines[i]!, answer: i ? effects[i - 1] : cause,
+    }] });
+    let state = emptyState();
+    for (const [i, text] of lines.entries()) {
+      state = (await extractSceneState(book, stable('m', proposal(i), review(i)), state,
+        text, i + 1, 'imported', { authored: [] })).next;
+      await book.commit(text, state);
+    }
+    const old = state.scenes[0]!;
+    expect(state.scenes[2]!.changes?.[0]?.causeAt).toEqual(state.scenes[1]!.changes![0]!.effectAt);
+    const shifted = '🧷 昨夜，' + lines[0];
+    const first = stable('m', proposal(0), review(0));
+    await editParagraph(book, async () => first, { index: 1, revision: sceneRevision(old) },
+      { start: 0, end: lines[0]!.length, original: lines[0]!, replacement: shifted });
+    expect(first.calls.map((c) => c.step)).toEqual(['extract', 'verify-story']);
+    const { scenes } = await book.state();
+    expect(scenes[0]!.revision).not.toBe(old.revision);
+    expect(scenes[0]!.changes![0]!.causeAt.start).toBe(shifted.indexOf(cause));
+    for (const i of [1, 2]) {
+      const link = scenes[i]!.changes![0]!;
+      expect(link.causeAt).toEqual(scenes[i - 1]!.changes![0]!.effectAt);
+      expect(link.causeAt.revision).toBe(scenes[i - 1]!.revision);
+      expect(link.effectAt.revision).toBe(scenes[i]!.revision);
+    }
+    const other = '桥头的茶铺已经打烊。';
+    const second = stable('m', { ...proposal(0), summary: other, changes: [] }, proposal(1), proposal(2));
+    await editParagraph(book, async () => second, { index: 1, revision: sceneRevision(scenes[0]!) },
+      { start: 0, end: shifted.length, original: shifted, replacement: other });
+    expect((await book.state()).scenes.flatMap((s) => s.changes ?? [])).toEqual([]);
+    await book.undo();
+    expect((await book.state()).scenes.flatMap((s) => s.changes ?? [])).toEqual([]);
+    expect((await book.sceneText(1)).trim()).toBe(other);
+  });
+
   it('复用后重新定位、更新修订号，作者删过的记录不能复活', async () => {
     const book = await seed();
     await extractSceneState(book, stable('same', ex, ok), emptyState(), raw, 1, 'imported', { authored: [] });

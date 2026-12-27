@@ -485,7 +485,7 @@ export class Memory {
       const note = old ? '（替代第' + old.slice(0, 3).map((v) => v.scene).reverse().join('、') + '场旧记录）' : '';
       if (currentWorld(f)) facts.push({ ...item, line: '- ' + f.text + (o.factScenes ? label : '') + note });
       else if (!f.until || o.factScenes) perspectives.push({ ...item, line: '- ' + factLabel(f) + '：' + f.text + label + note });
-      if (!f.until) previous.push({ ...item, line: key + ' ' + factLabel(f) + '：' + f.text });
+      if (!f.until) previous.push({ ...item, line: key + ' 第' + f.scene + '场 ' + factLabel(f) + '：' + f.text });
     }
     // 被推翻的答案和过期状态可能还出现在旧摘要、旧因果里，不能再次当成无条件有效的资料。
     const { expired, withdrawn } = storyCorrections(state);

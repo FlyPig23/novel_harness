@@ -421,6 +421,31 @@ describe('证据的关联范围', () => {
     expect(result.rejected.filter((r) => r.kind === '因果')).toHaveLength(2);
   });
 
+  it('前场末句可以紧接本场开头。中间隔了别的事件时必须明确指向前因', async () => {
+    const book = await seed();
+    const prior = '林晚的渡船因此停航了';
+    await save(book, prior + '。', extract({
+      facts: [{ text: prior, evidence: prior }], characters: [{ name: '林晚', traits: '', status: '', aliases: [] }],
+    }), []);
+    const read = async (effect: string, prefix = '') => {
+      const link = extract({ changes: [{ cause: 'F0', effect }] });
+      const llm = fake(link, { checks: [approve(prior, effect, 'C0')] });
+      const state = await book.state();
+      const { next } = await extractSceneState(book, llm, state, prefix + effect, state.scenes.length + 1, 'imported', null);
+      return { llm, changes: next.scenes.at(-1)!.changes };
+    };
+    const direct = await read('林晚因此只好改乘火车');
+    expect(direct.changes?.[0]?.cause).toBe(prior);
+    expect(direct.llm.calls[1]!.prompt).toContain('末句和本场开头紧接');
+    const interrupted = await read('林晚因此只好改乘火车', '公路已经关闭。');
+    expect(interrupted.changes).toBeUndefined();
+    await save(book, '村子里停了电。', extract(), []);
+    expect((await read('林晚因此只好点起蜡烛')).changes).toBeUndefined();
+    const distant = await read('因为渡船停航，林晚只好改乘火车');
+    expect(distant.changes?.[0]?.cause).toBe(prior);
+    expect(distant.llm.calls[1]!.prompt).toContain('中间另有情节');
+  });
+
   it('两问分开核对，上一句点名、下一句代词作主语时保留完整证据', async () => {
     const book = await seed();
     const a = '老金的脸清晰可辨。';

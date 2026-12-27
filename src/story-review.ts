@@ -68,10 +68,20 @@ export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extrac
   for (const [i, c] of (ex.changes ?? []).slice(0, 3).entries()) {
     const prior = await previousProof(book, state, c.cause, shown('priorChanges'), admission.visibleFacts, pendingScenes);
     if (!prior && /^(?:F\d+|C\d+-\d+)$/.test(c.cause)) continue;
-    if (prior) admission.prior.set(i, prior);
-    const priorQuestion = prior ? '是否由第' + prior.origin.scene + '场已证实的“' + clip(prior.evidence, 140)
-      + '”造成？若成立，answer 摘录上述前因，evidence 摘本场原句。' : '具体由什么造成？';
-    rows.push('C' + i + ' “' + clip(c.effect, 100) + '”确已发生吗？' + priorQuestion);
+    if (!prior) {
+      rows.push('C' + i + ' “' + clip(c.effect, 100) + '”确已发生吗？具体由什么造成？');
+      continue;
+    }
+    if (!c.effect.trim() || !scene.includes(c.effect.trim())) continue;
+    const adjacent = prior.atEnd && !slot?.part && scene.trimStart().startsWith(c.effect.trim());
+    if (!adjacent && !refersBack(state, prior.evidence, c.effect)) continue;
+    admission.prior.set(i, { origin: prior.origin, evidence: prior.evidence });
+    // 跨场要把两段原文都当作证据。只有实际读过上一场的尾部，才能声称两句紧接。
+    const where = adjacent ? '末句和本场开头紧接，合起来读' : '的原句与本场原句，中间另有情节';
+    rows.push('C' + i + ' 以下两处均是已核实的正文。第' + prior.origin.scene + '场' + where + '：\n'
+      + '前文原句：“' + prior.evidence + '”\n本场原句：“' + clip(c.effect, 280) + '”\n'
+      + '后一句明确承接前一句，且发生了实际后果吗？前文已提供，不必在本场重复。'
+      + '成立时填 confirmed，answer 抄前文原句，evidence 抄本场原句。若有其他原因或指代不清，不能确认。');
   }
   if (!rows.length) return admission;
   // 把本批真实编号给结构化解码器。旧服务仍可能在编号后面跟上整句说明，
@@ -177,6 +187,19 @@ export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extrac
   return admission;
 }
 
+/** 隔了别的事件时，“因此”本身不能证明指代。至少要提到同一事物或动作，光是同名人物也不够。 */
+function refersBack(state: State, cause: string, effect: string) {
+  const names = state.characters.flatMap((c) => [c.name, ...(c.aliases ?? [])]).filter((s) => s.length >= 2);
+  const topic = (s: string) => names.reduce((t, n) => t.replaceAll(n, ' '), s)
+    .replace(/因此|只好|不得不|因为|于是|终于|导致|所以|后来|当时|已经|这一|那一|从此|由此|才得以|只得|因而|造成|使得|结果|为此/g, ' ');
+  const prior = topic(cause);
+  const current = topic(effect);
+  for (const item of prior.matchAll(/(?=([\p{L}\p{N}]{2}))/gu)) {
+    if (current.includes(item[1]!)) return true;
+  }
+  return false;
+}
+
 /** 跨场只接受本次确实提供过、仍在当前书稿中的证据编号。 */
 async function previousProof(book: Book, state: State, key: string, shown: string[], facts: Set<string>, pendingScenes?: ReadonlyMap<number, string | null>) {
   const match = /^C(\d+)-(\d+)$/.exec(key);
@@ -197,5 +220,7 @@ async function previousProof(book: Book, state: State, key: string, shown: strin
       if (e.code !== 'ENOENT') throw e;
       return undefined;
     });
-  if (raw?.slice(proof.origin.start, proof.origin.end) === proof.evidence) return proof;
+  if (raw?.slice(proof.origin.start, proof.origin.end) === proof.evidence) {
+    return { ...proof, atEnd: state.scenes.at(-1)?.index === old.index && !normalize(raw.slice(proof.origin.end)) };
+  }
 }
