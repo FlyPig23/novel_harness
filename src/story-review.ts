@@ -68,8 +68,8 @@ export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extrac
     const prior = await previousProof(book, state, c.cause, shown('priorChanges'), admission.visibleFacts, pendingScenes);
     if (!prior && /^(?:F\d+|C\d+-\d+)$/.test(c.cause)) continue;
     if (prior) admission.prior.set(i, prior);
-    const cause = prior ? '第' + prior.origin.scene + '场已证实的前因“' + clip(prior.evidence, 140) + '”' : clip(c.cause, 100);
-    rows.push('C' + i + ' 本场是否明确写出这个因果关系？' + cause + ' → ' + clip(c.effect, 100));
+    const priorQuestion = prior ? '是否由第' + prior.origin.scene + '场已证实的“' + clip(prior.evidence, 140) + '”造成？' : '具体由什么造成？';
+    rows.push('C' + i + ' “' + clip(c.effect, 100) + '”确已发生吗？' + priorQuestion);
   }
   if (!rows.length) return admission;
   const proposals = ex.newHooks.slice(0, 5).map((h, i) => 'N' + i + ' ' + clip(h.text, 100));
@@ -92,8 +92,16 @@ export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extrac
     for (const c of review.checks) counts.set(c.key, 1 + (counts.get(c.key) ?? 0));
     for (const c of review.checks) {
       if (counts.get(c.key) !== 1 || c.verdict !== 'confirmed' || c.missing.trim() || !c.evidence.trim()
-        || !scene.includes(c.evidence.trim()) || !rows.some((row) => row.startsWith(c.key + ' '))) continue;
+        || !rows.some((row) => row.startsWith(c.key + ' '))) continue;
       const i = Number(c.key.slice(1));
+      if (!scene.includes(c.evidence.trim())) {
+        // 因果的两端本来就分别定位。复核者分开摘录时，两端必须逐字对应、顺序一致。
+        const link = c.key.startsWith('C') && ex.changes?.[i];
+        const pair = c.evidence.split(/…+|\.{3,}/).map((part) => part.trim());
+        if (link && c.answer.trim() && pair.length === 2 && pair[0]!.includes(link.cause) && pair[1]!.includes(link.effect)
+          && pair.every((q) => scene.includes(q))) admission.changes.add(i);
+        continue;
+      }
       const evidence = normalize(c.evidence);
       const answer = normalize(c.answer);
       if (!evidence || (!answer && !c.key.startsWith('F'))) continue;
@@ -138,7 +146,10 @@ export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extrac
         }
       } else if (c.key.startsWith('C')) {
         const change = ex.changes![i]!;
-        if (overlaps(change.effect)) admission.changes.add(i);
+        const cause = normalize(change.cause);
+        const sharesCause = admission.prior.has(i) || overlaps(change.cause) || answer.includes(cause)
+          || (answer.length >= 4 && cause.includes(answer));
+        if (overlaps(change.effect) && sharesCause) admission.changes.add(i);
       }
     }
   } catch (err) {

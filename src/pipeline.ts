@@ -19,7 +19,7 @@ import { JudgeSchema, countIssues, type Check, type Issue } from './metrics.js';
 import { authoredLines, findCharacter, mergeCharacters, mergeRelations, type MergeNote } from './relations.js';
 import { matchRemovedHooks, removedAgain } from './removed.js';
 import { ClaimSchema, FactClaimSchema, checkFact, ground, locate, modality, relationProof, supportedDescription, supersede, type Source } from './world.js';
-import { ChangeClaimSchema, UpdateSchema, recordChanges, recordUpdates, repeatedHook, threadFocus } from './threads.js';
+import { ChangeClaimSchema, UpdateSchema, focusTargets, recordChanges, recordUpdates, repeatedHook, threadFocus } from './threads.js';
 import { directionViolations, mistakenEndingCheck, paragraphToRepair, questionLimit, stopAtEnding, TopicSchema, topicChecks } from './intent.js';
 import { changedBinding } from './bindings.js';
 import { selectFacts } from './selector.js';
@@ -61,6 +61,8 @@ export const ExtractSchema = z.object({
 });
 export type Extract = z.infer<typeof ExtractSchema>;
 const ExtractResponse = ExtractSchema.extend({
+  // 提供给结构化解码的字段是完整的。旧提示词没有这些字段时，仍走兼容的本地校验。
+  facts: z.array(FactClaimSchema.meta({ required: Object.keys(FactClaimSchema.shape) })),
   hookUpdates: z.array(UpdateSchema).default([]),
   changes: z.array(ChangeClaimSchema).default([]),
   entityLinks: z.array(AliasClaimSchema).default([]),
@@ -425,7 +427,7 @@ function focusIndents(lines: string[]): number[] {
  * 还没做到的行本身就超出 max 时，交给调用的地方照常截断。full 是全部标上以后的样子，用来记下截掉了多少。
  */
 export function focusForPrompt(focus: string, state: State, max: number = LIMITS.focus): { text: string; query: string; full: string } {
-  const lines = focusProgress(focus, state).map((l) => ({
+  const lines = focusProgress(focusTargets(state, focus), state).map((l) => ({
     ...l, shown: l.done ? `${l.line}（第 ${l.done.scene} 场已经做到了，不要再重复）` : l.line, keep: true,
   }));
   const text = () => lines.filter((l) => l.keep).map((l) => l.shown).join('\n');

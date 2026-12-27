@@ -121,6 +121,12 @@ aside { display: flex; flex-direction: column; min-height: 0; background: var(--
 .mem-link { display: block; padding: 2px 0; max-width: 100%; border: 0; text-align: left; font-size: 13px; line-height: 1.6; color: var(--accent); background: transparent; white-space: normal; overflow-wrap: anywhere; }
 .mem-link:hover { text-decoration: underline; }
 .trail { border-left: 2px solid var(--line-strong); padding-left: 12px; margin: 10px 0; font-size: 13px; color: var(--secondary); }
+.plot-controls { position: sticky; top: -12px; z-index: 1; padding: 12px 4px 8px; background: var(--surface); border-bottom: 1px solid var(--line); }
+.plot-controls input { width: 100%; color: var(--text); background: var(--bg); border: 1px solid var(--line-strong); border-radius: 6px; padding: 6px 8px; }
+.plot-item .tag { white-space: normal; overflow-wrap: anywhere; }
+.plot-controls [aria-pressed="true"] { color: var(--accent); border-color: currentColor; }
+.plot-controls .mem-line { margin: 8px 0 0; }
+.plot-item .trail { margin-bottom: 0; }
 #readerStory details { margin-bottom: 16px; color: var(--secondary); font-size: 14px; }
 #readerStory summary { cursor: pointer; }
 #readerActions { display: flex; gap: 5px; flex-wrap: wrap; }
@@ -373,6 +379,7 @@ const TABS = [
   ['relations', '关系', (b) => authoredLines(b.relations).length + b.state.relations.filter((r) => r.until == null).length],
   ['hooks', '悬念', (b) => b.state.hooks.filter((h) => h.status === 'open').length],
   ['facts', '事实', (b) => b.state.facts.length],
+  ['plot', '剧情', () => null],
   ['docs', '意图与重点', (b) => (b.intent ? null : '待写')],
 ];
 
@@ -494,11 +501,98 @@ function focusHook(h, hold) {
   const lines = (docDrafts.focus ?? book.focus ?? '').trim().split(/\r?\n/).filter(Boolean);
   const target = h.id + ' ' + h.text;
   const next = (hold ? '暂不揭晓 ' : '推进主线 ') + target;
-  const old = lines.findIndex((l) => ['推进主线 ' + target, '暂不揭晓 ' + target].includes(l));
+  const old = lines.findIndex((l) => /^(?:推进主线|暂不揭晓) H\d+ /.test(l) &&
+    l.replace(/^(?:推进主线|暂不揭晓) H\d+ /, '') === h.text);
   if (old < 0) lines.push(next);
   else lines[old] = next;
   setDocDraft('focus', lines.join('\n'));
   openDocs('focus');
+}
+
+// 同一场相邻的两个事件未必有因果关系。只有同一修订、同一处原文才能把两段因果串起来。
+function plotRows(info) {
+  const rows = [];
+  const effects = new Map();
+  const key = (o) => JSON.stringify([o.scene, o.revision, o.start, o.end]);
+  const st = info.state;
+  for (const s of st.scenes) {
+    for (const [i, c] of (s.changes ?? []).entries()) {
+      const id = 'C' + s.index + '-' + i;
+      const links = [
+        { origin: c.causeAt, evidence: c.cause, label: '起因' },
+        { origin: c.effectAt, evidence: c.effect, label: '结果' },
+      ];
+      const correction = info.withdrawn?.[id];
+      if (correction) links.push({ ...correction, label: '推翻' });
+      const row = { kind: '因果', scene: s.index, id, links, label: correction ? '原依据已推翻' : '因果',
+        past: !!correction, previous: effects.get(key(c.causeAt)) };
+      rows.push(row);
+      // 同一结果有多个前因时，显示全部独立记录，不擅自选择一条。
+      const k = key(c.effectAt);
+      effects.set(k, effects.has(k) ? null : row);
+    }
+  }
+  for (const h of st.hooks) {
+    for (const e of h.events ?? []) {
+      rows.push({ kind: '悬念', scene: e.origin.scene, id: h.id, title: h.text, past: e.kind === 'retract',
+        label: { answer: '回答', retract: '推翻', progress: '推进' }[e.kind],
+        links: [{ ...e, label: h.questions?.length > 1 ? '第 ' + e.part + ' 问' : '原文' }] });
+    }
+  }
+  for (const [i, f] of st.facts.entries()) {
+    const links = [{ origin: f.origin, evidence: f.evidence, label: '原文' }];
+    if (f.until) links.push({ origin: f.until, evidence: f.until.evidence, label: '变更' });
+    const label = info.factLabels?.[i] ?? '旧记录';
+    rows.push({ kind: (f.kind ? f.kind !== 'world' : !label.startsWith('旧记录')) ? '视角' : '事实', scene: f.scene,
+      title: f.text, label, past: !!f.until, links });
+  }
+  return rows.sort((a, b) => b.scene - a.scene);
+}
+
+let plotTerm = '';
+let plotKind = '全部';
+function plotPane() {
+  const rows = plotRows(book);
+  const search = el('input', { id: 'plotSearch', type: 'search', placeholder: '搜人名、物件、场次或悬念编号', 'aria-label': '搜索剧情记录' });
+  search.value = plotTerm;
+  const kinds = el('div', { class: 'mem-line' });
+  const list = el('div', { id: 'plotList' });
+  const note = el('div', { class: 'sub', role: 'status' });
+  const evidence = (row) => row.links.map((p) => evidenceLink(p.origin, p.evidence, p.label)).filter(Boolean);
+  const item = (row) => {
+    const history = [];
+    for (let earlier = row.previous; earlier; earlier = earlier.previous) history.push(earlier);
+    const more = history.length ? el('details', { class: 'trail' }, el('summary', {}, '追溯前因 · ' + history.length)) : null;
+    if (more) more.ontoggle = () => {
+      if (!more.open || more.children.length > 1) return;
+      for (const earlier of history.reverse()) more.append(el('div', { class: 'trail' },
+        earlier.past ? el('span', { class: 'tag warn' }, earlier.label) : null, ...evidence(earlier)));
+    };
+    return el('div', { class: 'item plot-item' },
+      el('div', { class: 'row' }, el('button', { class: 'ghost small', onclick: () => openScene(row.scene) }, '第 ' + row.scene + ' 场'),
+        row.id?.startsWith('H') ? el('span', { class: 'name' }, row.id) : null,
+        el('span', { class: row.past ? 'tag warn' : 'tag' }, row.label)),
+      row.title ? el('div', { class: 'text' }, row.title) : null, ...evidence(row), more);
+  };
+  let limit = 40;
+  function draw() {
+    const terms = plotTerm.toLowerCase().trim().split(/\s+/).filter(Boolean);
+    const found = rows.filter((r) => {
+      if (plotKind !== '全部' && r.kind !== plotKind) return false;
+      const content = [r.title, r.label, '第' + r.scene + '场', ...r.links.map((p) => p.evidence)].join(' ').toLowerCase();
+      return terms.every((t) => /^h\d+$/.test(t) ? r.id?.toLowerCase() === t : content.includes(t));
+    });
+    note.textContent = found.length ? '共 ' + found.length + ' 条，按场次倒序。点引文查看原稿。' : rows.length ? '没有匹配的剧情记录。' : '写完或导入后，已核实的记录会出现在这里。';
+    list.replaceChildren(...found.slice(0, limit).map(item));
+    if (found.length > limit) list.append(el('button', { class: 'small', onclick: () => { limit += 40; draw(); } }, '继续往前看'));
+    for (const button of kinds.children) button.setAttribute('aria-pressed', String(button.textContent === plotKind));
+  }
+  for (const k of ['全部', '因果', '悬念', '视角', '事实']) {
+    kinds.append(el('button', { class: 'small', onclick: () => { plotKind = k; limit = 40; draw(); } }, k));
+  }
+  search.oninput = () => { plotTerm = search.value; limit = 40; draw(); };
+  draw();
+  return [el('div', { class: 'plot-controls' }, search, kinds, note), list];
 }
 
 function renderPane() { keepFocus($('pane'), drawPane); }
@@ -524,6 +618,8 @@ function drawPane() {
       c.traitsProof ? evidenceLink(c.traitsProof.origin, c.traitsProof.evidence, '人物依据') : null,
       c.status ? el('div', { class: 'text' }, `现状：${c.status}`) : null,
       c.statusProof ? evidenceLink(c.statusProof.origin, c.statusProof.evidence, '现状依据') : null)));
+  } else if (tab === 'plot') {
+    pane.replaceChildren(...plotPane());
   } else if (tab === 'hooks') {
     const open = st.hooks.filter((h) => h.status === 'open').sort((a, b) => b.opened - a.opened);
     const done = st.hooks.filter((h) => h.status === 'resolved');
@@ -1132,8 +1228,11 @@ function sceneStory(meta) {
     .map((e) => ({ id: h.id, ...e })));
   const missing = meta.plannedHooks?.filter((id) => !events.some((e) => e.id === id));
   if (missing?.length) lines.push(el('div', { class: 'mem-line' }, '计划推进，尚未核实 · ' + missing.join('、')));
-  for (const change of meta.changes ?? []) {
-    lines.push(el('div', { class: 'trail' }, evidenceLink(change.causeAt, change.cause, '起因'), evidenceLink(change.effectAt, change.effect, '结果')));
+  for (const [i, change] of (meta.changes ?? []).entries()) {
+    const correction = book?.withdrawn?.['C' + meta.index + '-' + i];
+    lines.push(el('div', { class: 'trail' }, correction ? el('span', { class: 'tag warn' }, '原依据已推翻') : null,
+      evidenceLink(change.causeAt, change.cause, '起因'), evidenceLink(change.effectAt, change.effect, '结果'),
+      correction ? evidenceLink(correction.origin, correction.evidence, '推翻') : null));
   }
   for (const e of events) lines.push(evidenceLink(e.origin, e.evidence, e.id + ' · ' + { answer: '回答', retract: '推翻', progress: '推进' }[e.kind]));
   return lines.length ? [el('details', {}, el('summary', {}, '本场计划与剧情变化'), lines)] : [];

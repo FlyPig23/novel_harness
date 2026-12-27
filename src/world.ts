@@ -124,6 +124,11 @@ function entityMismatch(state: State, text: string, evidence: string, verified: 
   const cast = state.characters.flatMap(formsOf);
   if (changedBinding(text, evidence, cast) && /[，,。！？\n]/.test(evidence.trim().slice(0, -1))) return true;
   const who = cast.find((name) => text.startsWith(name));
+  if (who && !verified && !evidence.includes(text) && !text.includes(evidence)) {
+    const removeNames = (line: string) => cast.reduce((s, n) => s.replaceAll(n, ' '), line).replace(/^(?:\s|的|是|曾经|原来|现在|已经)+/, '');
+    const rest = removeNames(text);
+    if (normalize(rest).length >= 2 && !commonPhrase(rest, removeNames(evidence))) return true;
+  }
   const clauses = evidence.split(/[，,。！？；;\n]/u).filter(Boolean);
   if (who && clauses.length > 1 && clauses.some((line) => !line.includes(who) && cast.some((n) => line.includes(n)))) {
     const mine = clauses.filter((line, i) => {
@@ -140,14 +145,25 @@ function entityMismatch(state: State, text: string, evidence: string, verified: 
     && !formsOf(c).some((n) => evidence.includes(n)) && !/[他她它其]/.test(evidence));
 }
 
-/** 只回看到上一句，不跨段；两人并列时不能猜“他”是谁。最终仍保存原文的连续区间。 */
+/** 同段连续两句都用同一个代词时，可以再往前找一次。出现第二个人就不猜指代。 */
+function antecedent(before: string, current: string) {
+  const last = /[^。！？\n\r]+[。！？][”」』]?\s*$/;
+  const previous = before.match(last)?.[0] ?? '';
+  if (!previous || /[\r\n]/.test(previous)) return '';
+  const pronoun = current.trim().match(/^[他她它]/)?.[0];
+  if (!pronoun || !previous.trim().startsWith(pronoun)) return previous;
+  const prior = before.slice(0, -previous.length).match(last)?.[0] ?? '';
+  return /[\r\n]/.test(prior) ? previous : prior + previous;
+}
+
+/** 只有代词有唯一指代时才扩展引文，最终保存原文的连续区间。 */
 function withSubject(state: State, source: Source, claim: FactClaim): FactClaim {
   const quote = claim.evidence.trim();
   if (!/^[他她它也才又还]|^现实中[他她]/.test(quote)) return claim;
   const pos = source.text.indexOf(quote);
   if (pos < 1 || pos !== source.text.lastIndexOf(quote)) return claim;
   const before = source.text.slice(Math.max(0, pos - 95), pos);
-  const prefix = before.match(/[^。！？\n\r]+[。！？]?[”」』]?[^。！？\n\r]*$/)?.[0];
+  const prefix = antecedent(before, quote) || before.match(/[^。！？\n\r]+$/)?.[0];
   if (!prefix) return claim;
   const candidates = state.characters.filter((c) => formsOf(c).some((n) => prefix.includes(n)));
   if (candidates.length !== 1) return claim;
@@ -157,15 +173,20 @@ function withSubject(state: State, source: Source, claim: FactClaim): FactClaim 
 }
 
 /** 按认知动作之前的主语来分配知情状态。“林晚在场，周叙听清了”不能让两人都听清。 */
-function heldKnowledge(state: State, evidence: string, owner: string[], expanded: boolean, initial: string, unaware: boolean) {
+function heldKnowledge(state: State, evidence: string, owner: string[], verified: boolean, unaware: boolean) {
   const cast = [...new Set([...state.characters.flatMap(formsOf), ...owner])].filter(Boolean);
-  for (const line of evidence.split(/[。！？!?，,；;\r\n]/)) {
+  for (const match of evidence.matchAll(/[^。！？!?，,；;\r\n]+/gu)) {
+    const line = match[0];
     const verb = line.match(unaware ? NO_KNOW : KNOW);
     if (!verb || (!unaware && NO_KNOW.test(line))) continue;
     const before = line.slice(0, verb.index);
     const names = cast.filter((n) => before.includes(n)).sort((a, b) => before.lastIndexOf(b) - before.lastIndexOf(a) || b.length - a.length);
     if (!names.length) {
-      if (expanded && /^[他她它]/.test(before) && initial.includes(line)) return true;
+      const earlier = evidence.slice(0, match.index);
+      const previous = earlier.match(/[^。！？!?\r\n]+[，,]$/)?.[0] ?? antecedent(earlier, line);
+      const omitted = /[，,]$/.test(earlier) && /^(?:但|却|才|终于|仍然?|也|还|始终|并|没有|从未|完全){0,4}(?:对[^，。]{1,30})?$/.test(before);
+      if (verified && (omitted || /^[他她它]/.test(before)) && owner.some((name) => previous.includes(name))
+        && !cast.some((n) => !owner.includes(n) && previous.includes(n))) return true;
       continue;
     }
     const subject = names[0]!;
@@ -204,7 +225,7 @@ export function checkFact(state: State, source: Source, candidate: FactClaim, re
   }
   if (kind === 'knows' || kind === 'unaware') {
     const owner = holder ? formsOf(holder) : [holderText ?? ''];
-    const about = heldKnowledge(state, evidence, owner, expanded, initial, kind === 'unaware');
+    const about = heldKnowledge(state, evidence, owner, verified, kind === 'unaware');
     if (!holderText || !about || scope !== 'world' || (kind === 'knows' ? NO_KNOW.test(text)
       : KNOW.test(text) && !NO_KNOW.test(text))) return reject('缺少该人物知情或不知情的明确证据');
   } else if (scope === 'dream') kind = 'dream';
@@ -264,7 +285,7 @@ export function supportedDescription(value: string, source: Source, name: string
     const phrase = match[0];
     if (!compact(phrase).includes(needle) || quantityConflict(claim, phrase)) continue;
     const before = source.text.slice(Math.max(0, match.index - 95), match.index);
-    const prev = before.match(/[^。！？\n\r]+[。！？][”」』]?$/)?.[0] ?? '';
+    const prev = antecedent(before, phrase);
     const pronoun = /^[他她其]/.test(phrase.trim()) && prev.includes(name) && !other(prev);
     if (!phrase.includes(name) && !pronoun) continue;
     if (other(phrase)) {

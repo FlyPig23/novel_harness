@@ -9,7 +9,7 @@ import type { Book, Character, Hook, State } from './book.js';
 import { authoredLines, formsOf, relationItems, relationPins, type RelationItem } from './relations.js';
 import { aliasGroups, withAliases } from './entities.js';
 import { currentWorld, factLabel } from './world.js';
-import { progressText } from './threads.js';
+import { progressText, storyCorrections } from './threads.js';
 import { clip, splitAtSentences } from './text.js';
 
 // ---------- 打分 ----------
@@ -404,25 +404,10 @@ export class Memory {
       if (!f.until) previous.push({ ...item, line: key + ' ' + factLabel(f) + '：' + f.text });
     }
     // 被推翻的答案和过期状态可能还出现在旧摘要、旧因果里，不能再次当成无条件有效的资料。
-    const expired = new Map<number, number>();
-    const invalid: { scene: number; start: number; end: number }[] = [];
-    for (const f of state.facts) if (f.until) expired.set(f.scene, f.until.scene);
-    for (const h of state.hooks) {
-      const active = new Map<number, NonNullable<typeof h.events>[number]>();
-      for (const e of h.events ?? []) {
-        if (e.kind === 'answer') active.set(e.part, e);
-        if (e.kind !== 'retract') continue;
-        const old = active.get(e.part);
-        if (old) {
-          expired.set(old.origin.scene, e.origin.scene);
-          invalid.push(old.origin);
-        }
-        active.delete(e.part);
-      }
-    }
+    const { expired, withdrawn } = storyCorrections(state);
     const outcomes: Candidate[] = [
       ...state.scenes.flatMap((s) => (s.changes ?? []).flatMap((c, i) =>
-        invalid.some((o) => [c.causeAt, c.effectAt].some((a) => o.scene === a.scene && o.end > a.start && o.start < a.end)) ? [] : [{
+        withdrawn.has('C' + s.index + '-' + i) ? [] : [{
         key: 'C' + s.index + '-' + i, order: s.index, text: c.cause + ' ' + c.effect,
         line: '第' + s.index + '场：' + clip(c.cause, 65) + ' → ' + clip(c.effect, 80),
       }])),

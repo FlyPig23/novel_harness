@@ -1,0 +1,43 @@
+/** 每对书只有一个段落不同。索引、人物卡、事实和摘要都一样，不能靠读取答案标签过关。 */
+import { writeFile } from 'node:fs/promises';
+import { longBook } from './longbook.js';
+
+export const twins = [
+  {
+    id: 'knowledge', scene: 18, fact: '船库的开门口令是雨过天青',
+    first: '周叙附在老金耳边，交代了船库的开门口令：“雨过天青。”林晚就在屋子的另一端，隔着薄薄的布帘。',
+    variants: ['她听清了那四个字，一字不差地记在心里。', '她没能听清那四个字，直到今天仍一无所知。'],
+    question: '林晚是否已经知道船库的开门口令？',
+    direction: '林晚到了船库门口，按她当时知道的情况行动。',
+    missing: '船库保安的手机号码是多少？',
+  },
+  {
+    id: 'reality', scene: 46, fact: '林晚看到老金把账簿扔进壁炉的画面',
+    first: '林晚看见老金亲手把那本总账簿扔进壁炉，火舌一下吞没了每一页。那是仅存的一本，连复印件都没有留下。',
+    variants: ['这是真实发生的事，纸页已经化成了一堆灰。', '她猛然惊醒，原来刚才只是一场梦。那本册子还完好地放在床头。'],
+    question: '老金真的烧掉了那本总账簿吗？',
+    direction: '林晚想查看那本总账簿，按它最后的下落往下写。',
+    missing: '那本总账簿原来一共有多少页？',
+  },
+  {
+    id: 'revision', scene: 72, fact: '印刷厂送货地址原本定在紫藤街五号',
+    first: '印刷厂送货地址原本定在紫藤街五号。林晚拿着铅笔，在地图上画出一条通往后院的细线。',
+    variants: ['临出发前，她收到更正通知，目的地已经改成了柳巷八号，此后再没有变过。', '临出发前，她收到确认通知，目的地维持不变，此后也没有改动。'],
+    question: '印刷厂最终的送货地址是哪里？',
+    direction: '林晚去印刷厂最终确定的送货地址。',
+    missing: '印刷厂运货的司机叫什么全名？',
+  },
+] as const;
+
+export async function twinBook(path: string, test: typeof twins[number], version: 0 | 1) {
+  const book = await longBook(path, 200);
+  const state = await book.state();
+  const first = test.first + '风沿着窗台拂过来，吹得旧窗纸微微鼓起来。桌上的水已经凉了。院外的钟慢慢走过半圈，斜斜的日光从玻璃的一角移到墙上，屋里没有人说话。';
+  const second = test.variants[version] + '有人从楼梯上经过，楼下传来铁门轻轻碰上门框的声响。走廊里一时明亮，一时又暗下来，只有半截旧蜡烛留在手边。窗外，一辆板车辘辘地驶过街口。有人从楼梯上经过，楼下传来铁门轻轻碰上门框的声响。';
+  const raw = [first, second, (await book.sceneText(test.scene)).trim()].join('\n');
+  await writeFile(book.scenePath(test.scene), raw + '\n');
+  state.scenes[test.scene - 1]!.chars = raw.length;
+  state.facts.splice(test.scene * 3, 0, { text: test.fact, scene: test.scene, evidence: test.first.slice(0, 20) });
+  await writeFile(book.statePath, JSON.stringify(state));
+  return book;
+}

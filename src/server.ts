@@ -10,6 +10,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { basename, dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
+import { storyCorrections } from './threads.js';
 import { acceptanceStats, markAcceptance } from './acceptance.js';
 import { factLabel } from './world.js';
 import { sceneRevision, SceneTargetSchema, type Book } from './book.js';
@@ -168,6 +169,7 @@ async function bookInfo(book: Book, busy: string | null, bookId: string) {
     },
     acceptance: acceptanceStats(state.scenes),
     factLabels: state.facts.map(factLabel),
+    withdrawn: Object.fromEntries(storyCorrections(state).withdrawn),
     totalChars: state.scenes.reduce((n, s) => n + s.chars, 0),
     orphans: await book.orphanScenes(state),
     busy,

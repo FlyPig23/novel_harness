@@ -2070,6 +2070,27 @@ describe('和别的组配合的三处小改动（#63、#65、#64、#62 的页面
 });
 
 describe('剧情记录的出处和当前重点', () => {
+  it('因果按完全相同的原文位置接续，旧版本不能串线，推翻证据和人物视角分别标明', () => {
+    const ctx = load(['plotRows'], {});
+    const a = { scene: 1, revision: 'a', start: 0, end: 7 };
+    const b = { scene: 2, revision: 'b', start: 8, end: 16 };
+    const c = { scene: 3, revision: 'c', start: 0, end: 9 };
+    const info = { state: { scenes: [
+      { index: 2, changes: [{ cause: '交出了唯一原件', effect: '失去证据', causeAt: a, effectAt: b }] },
+      { index: 3, changes: [
+        { cause: '失去证据', effect: '败诉', causeAt: b, effectAt: c },
+        { cause: '失去证据', effect: '旧稿', causeAt: { ...b, revision: 'old' }, effectAt: c },
+      ] },
+    ], hooks: [], facts: [{ text: '她没有收到通知', kind: 'unaware', scene: 1 }] },
+    withdrawn: { 'C2-0': { origin: c, evidence: '原件仍在' } } };
+    const rows = ctx.plotRows(info);
+    expect(rows.map((r: Loose) => r.kind)).toEqual(['因果', '因果', '因果', '视角']);
+    expect(rows[0].previous).toBe(rows[2]);
+    expect(rows[1].previous).toBeUndefined();
+    expect(rows[2].past).toBe(true);
+    expect(rows[2].links.at(-1)).toMatchObject({ label: '推翻', evidence: '原件仍在' });
+  });
+
   it('原文、场号、版本、区间缺一不可，同一段有重复文字也只标记指定的那一次', () => {
     const quote = '钟声响了。';
     const rawText = '🧷 ' + quote + quote + '\r\n';

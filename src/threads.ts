@@ -136,6 +136,32 @@ export function recordUpdates(
   }
 }
 
+const intended = /为了|以便|以求|好在.{0,16}(?:之前|之后|以前|以后)|希望|正准备|计划要|打算|想要|想让|企图|试图|盼着|将会|尚未|目的是|以免/;
+const consequence = /所以|因此|因而|因为|由此|正因|导致|使得|从而|以至于?|造成|引发|于是|迫使|逼得|害得|换来|之下只得|不得不|只好|只得|才得以|再也没法|从此无法|结果却|这才|这让|这使|为此|缘故/;
+const deception = /说了?谎|撒了?谎|骗了|欺骗了?|捏造了|谎称|假称/;
+const believed = /信以为真|信了(?:他|她|这|那)|相信了|上了当|受了骗|中计了/;
+type Proof = { origin: Origin; evidence: string };
+
+/** 规划里想促成的事、镜头拍到的事，都可能被错读为前一句造成的后果。 */
+function causalEvidence(source: Source, cause: Proof, effect: Proof, earlier: boolean): boolean {
+  const a = cause.evidence;
+  const b = effect.evidence;
+  const gap = earlier ? '' : source.text.slice(cause.origin.end - source.offset, effect.origin.start - source.offset);
+  const prefix = (p: Proof) => source.text.slice(Math.max(0, p.origin.start - source.offset - 18), p.origin.start - source.offset)
+    .split(/[，。！？；\n]/).at(-1)!;
+  if (intended.test((earlier ? '' : prefix(cause)) + a) || intended.test(prefix(effect) + b)) return false;
+  const first = earlier ? 'world' : modality(source, cause.origin, a);
+  const last = modality(source, effect.origin, b);
+  // 叙述者写明撒谎和误信，是两个已经发生的动作。谎言的内容仍然只属于说话人。
+  if (deception.test(a) && believed.test(b) && !/[“”「」『』"？?]|没有|从未|并未|并非|差点|也许|假如|可能/.test(a + b)
+    && [first, last].every((mode) => mode === 'claim' || mode === 'world' || mode === 'belief')) return true;
+  if (first !== 'world' || last !== 'world') return false;
+  if (consequence.test(b) || /因为|由于|正因|导致|引发|造成|迫使/.test(a)) return true;
+  if (gap.length <= 18 && consequence.test(gap)) return true;
+  // 反证使已经有答案的问题重新变得未知。
+  return /推翻|伪造|证伪|作废|撤销|被否定/.test(a) && /再次|重新|又成了|又都成了|不再成立|再度/.test(b);
+}
+
 export function recordChanges(
   source: Source, claims: { cause: string; effect: string }[], rejected: Rejection[],
   verified: ReadonlySet<number>, previous: ReadonlyMap<number, { origin: Origin; evidence: string }> = new Map(),
@@ -146,9 +172,7 @@ export function recordChanges(
     const a = prev ?? locate(source, cause);
     const b = locate(source, effect);
     if (!verified.has(i) || !a || !b || (prev ? a.origin.scene >= source.index : a.origin.end > b.origin.start)
-      || (!prev && modality(source, a.origin, a.evidence) !== 'world')
-      || modality(source, b.origin, b.evidence) !== 'world'
-      || /^(?:好在|以便|为了|希望|准备|计划|打算|想要|企图|试图|盼着|将会)/.test(b.evidence)) {
+      || !causalEvidence(source, a, b, !!prev)) {
       rejected.push({ kind: '因果', text: clip(cause + ' → ' + effect, 100), reason: '需要经核对的前因和本场结果，先后出现本身不能证明因果' });
       continue;
     }
@@ -161,7 +185,7 @@ export function recordChanges(
 
 /** 同一个问题别因为被推翻、措辞变了，就再领一个编号。允许同场不同来源的同名线索。 */
 export function similarQuestion(a: string, b: string): boolean {
-  const kinds = [/谁|何人|身份|姓名|名字/, /为什|为何|原因|缘故|动机|目的/, /哪里|哪儿|何处|去向|位置|地点|地址|坐标/, /时间|日期|哪天|哪一天|何时|几点/, /如何|怎么|怎样|经过|过程/];
+  const kinds = [/谁|何人|身份|姓名|名字/, /为什|为何|为了|原因|缘故|动机|目的/, /哪里|哪儿|何处|去向|位置|地点|地址|坐标/, /时间|日期|哪天|哪一天|何时|几点/, /如何|怎么|怎样|经过|过程/];
   const left = kinds.filter((r) => r.test(a));
   return left.length ? left.some((r) => r.test(b)) : !kinds.some((r) => r.test(b));
 }
@@ -171,8 +195,18 @@ export function repeatedHook(state: State, text: string, index: number) {
   return state.hooks.find((h) => h.opened < index && key(h.text) === key(text));
 }
 
+/** 重建后同一编号可能发给别的悬念。网页写下的整行还带有原问题，按原话重新找到它。 */
+export function focusTargets(state: State, focus: string): string {
+  return focus.replace(/^(推进主线|暂不揭晓) (H\d+) ([^\n\r]+)$/gm, (line, verb, id, text) => {
+    const matches = state.hooks.filter((h) => h.text === text.trim());
+    if (matches.some((h) => h.id === id)) return line;
+    return verb + ' ' + (matches.length === 1 ? matches[0]!.id + ' ' : '') + text;
+  });
+}
+
 /** 重点可以直接写悬念原话或编号。其余旧线索轮流出现，避免规划总盯着最近一场。 */
 export function threadFocus(state: State, focus: string, direction: string) {
+  focus = focusTargets(state, focus);
   const open = state.hooks.filter((h) => h.status === 'open');
   const requested = new Set((focus + '\n' + direction).match(/H\d+/g) ?? []);
   const priority = open.filter((h) => requested.has(h.id) || (h.text.length >= 5 && (focus.includes(h.text) || direction.includes(h.text))));
@@ -189,4 +223,36 @@ export function threadFocus(state: State, focus: string, direction: string) {
     for (const h of open) if ((h.text.length >= 4 && line.includes(h.text)) || ids.has(h.id)) held.add(h.id);
   }
   return { priority: priority.slice(0, 4), older, held };
+}
+
+/** 历史记录保留原样。阅读器和写作时共用同一份更正，避免旧摘要或因果又把推翻的结论带回来。 */
+export function storyCorrections(state: State) {
+  const expired = new Map<number, number>();
+  const withdrawn = new Map<string, Proof>();
+  const changesAt = new Map<number, { id: string; origin: Origin }[]>();
+  for (const s of state.scenes) for (const [i, c] of (s.changes ?? []).entries()) {
+    for (const origin of [c.causeAt, c.effectAt]) {
+      const entries = changesAt.get(origin.scene) ?? [];
+      entries.push({ id: 'C' + s.index + '-' + i, origin });
+      changesAt.set(origin.scene, entries);
+    }
+  }
+  for (const f of state.facts) if (f.until) expired.set(f.scene, f.until.scene);
+  for (const h of [...state.hooks, ...(state.removed?.hooks ?? [])]) {
+    const active = new Map<number, HookEvent>();
+    for (const e of h.events ?? []) {
+      if (e.kind === 'answer') active.set(e.part, e);
+      if (e.kind !== 'retract') continue;
+      const old = active.get(e.part)?.origin;
+      active.delete(e.part);
+      if (!old) continue;
+      expired.set(old.scene, e.origin.scene);
+      for (const { id, origin } of changesAt.get(old.scene) ?? []) {
+        if (origin.revision === old.revision && old.end > origin.start && old.start < origin.end) {
+          withdrawn.set(id, { origin: e.origin, evidence: e.evidence });
+        }
+      }
+    }
+  }
+  return { expired, withdrawn };
 }
