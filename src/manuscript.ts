@@ -1,10 +1,11 @@
 import { readFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { syncAcceptance } from './acceptance.js';
 import { Book, emptyState, sceneRevision, StateSchema, type SceneMeta, type SceneTarget, type State } from './book.js';
 import type { Llm } from './llm.js';
 import { extractSceneState, relationOptions } from './pipeline.js';
-import { moveRemoved, rebase, sameHookReextracted } from './removed.js';
+import { reanchorRemoved, moveRemoved, rebase, sameHookReextracted } from './removed.js';
 
 export interface ParagraphChange {
   start: number;
@@ -75,6 +76,7 @@ async function startingState(book: Book, current: State, position: number) {
     try { parsed = JSON.parse(data); } catch { continue; }
     const result = StateSchema.safeParse(parsed);
     if (!result.success || result.data.scenes.length !== i) continue;
+    result.data.scenes.forEach((scene, j) => syncAcceptance(scene, current.scenes[j]));
     if (result.data.scenes.every((scene, j) => isDeepStrictEqual(scene, current.scenes[j]))) {
       return { state: result.data, position: i };
     }
@@ -84,17 +86,26 @@ async function startingState(book: Book, current: State, position: number) {
 
 /** pins：固定放进提取提示词的悬念编号（见 changeManuscript） */
 async function replayScene(book: Book, llm: Llm, before: State, original: SceneMeta, index: number, raw: string,
-    relations: Awaited<ReturnType<typeof relationOptions>>, preserveMeta: boolean, pins: string[] = []): Promise<State> {
-  const { next } = await extractSceneState(book, llm, before, raw, index, original.source, relations, undefined, pins);
+    relations: Awaited<ReturnType<typeof relationOptions>>, preserveMeta: boolean, sameText: boolean, pins: string[], planned: string[],
+    pendingScenes: ReadonlyMap<number, string | null>): Promise<State> {
+  const { next } = await extractSceneState(book, llm, before, raw, index, original.source, relations, undefined, pins, preserveMeta ? sceneRevision(original) : undefined, true, pendingScenes);
   // 重放缺快照的前缀时，那里已经发布的场次没有改动；从编辑点起则生成新版本。
   const meta = next.scenes.at(-1)!;
   if (preserveMeta) next.scenes[next.scenes.length - 1] = original;
   else {
     meta.createdAt = original.createdAt;
     meta.direction = original.direction;
+    if (original.turn) meta.turn = original.turn;
+    if (sameText && original.performed) meta.performed = original.performed.flatMap((proof) =>
+      raw.slice(proof.origin.start, proof.origin.end) === proof.evidence
+        ? [{ ...proof, origin: { ...proof.origin, scene: index, revision: sceneRevision(meta) } }] : []);
+    if (planned.length) meta.plannedHooks = planned;
+    // 编辑点以后的场次也会换版本，但段落没动时作者对原文的采纳依然有效。
+    if (sameText && original.acceptedAt) meta.acceptedAt = original.acceptedAt;
     if (original.assist) meta.assist = original.assist;
     if (original.keepGroup) meta.keepGroup = original.keepGroup;
   }
+  reanchorRemoved(next, { text: raw, index, offset: 0, revision: sceneRevision(next.scenes.at(-1)!) });
   return next;
 }
 
@@ -152,12 +163,15 @@ async function changeManuscript(book: Book, makeLlm: () => Promise<Llm>, target:
       // 改动之前在这一场解决的悬念，固定放进这一场的提取提示词（和写作时规划的 advanceHooks 一样）：
       // 未解决的悬念多到悬念段放不下以后，只靠检索常常找不回来，模型看不到就标不成已解决，重建完它悄悄变回未解决。
       // 按“埋下的场次 + 文字或依据”认，不按编号：重建以后编号可能重新发过。解决没解决仍由模型按正文判断
-      const answered = current.hooks.filter((h) => h.status === 'resolved' && h.resolved === original.index)
+      const answered = current.hooks.filter((h) => (h.status === 'resolved' && h.resolved === original.index)
+        || h.events?.some((e) => e.origin.scene === original.index) || original.plannedHooks?.includes(h.id))
         .map((h) => ({ ...h, opened: moveScene(h.opened) }));
       const pins = state.hooks
-        .filter((h) => h.status === 'open' && answered.some((r) => r.opened === h.opened && sameHookReextracted(r, h)))
+        .filter((h) => answered.some((r) => r.opened === h.opened && sameHookReextracted(r, h)))
         .map((h) => h.id);
-      state = await replayScene(locked, llm, state, original, index, text, relations, i < pos, pins);
+      const planned = state.hooks.filter((h) => answered.some((r) => original.plannedHooks?.includes(r.id)
+        && r.opened === h.opened && sameHookReextracted(r, h))).map((h) => h.id);
+      state = await replayScene(locked, llm, state, original, index, text, relations, i < pos, i !== pos, pins, planned, scenes);
     }
     await locked.replaceManuscript({ scenes, history, state });
   });

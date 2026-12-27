@@ -1,0 +1,135 @@
+/** 作者可以自由描述方向。这里只拦有明确原话、数值或正文证据的冲突。 */
+import { clip } from './text.js';
+import { z } from 'zod';
+import type { Check } from './metrics.js';
+
+export interface Violation {
+  reason: string;
+  /** 出问题的原文位置。不知道应该改哪一段时，不能替作者挑一段。 */
+  at?: number;
+}
+const quoted = /[“「『"]([^”」』"\r\n]{1,180})[”」』"]/gu;
+const no = /(?:不必|不要|不想|不得|不能|无需|避免|不以|不要以|不用|别)(?:再|去|把|让|将)?$/;
+const lastLine = /(?:最后一句(?:话)?|最后一行|末句|结尾|收尾)(?:请|要|需|就|必须|务必|一定|严格|逐字|原样|一字不[改差]地?|写成|写作|写|用|留|只能|为|是|[：:\s])*$/;
+const utterance = /(?:逐字(?:写|保留|照抄|说出)|原样(?:写[下出]?|保留|说出)|必须(?:写[下出]?|保留|说出|出现)|不能改动)(?:这句(?:话)?|[：:\s])*$/;
+const keepLine = /(?:不要|不许|不得|不能|禁止|别)(?:让[^，。！？\n]{1,10})?(?:提前|中途|先|就此)?(?:挂(?:断|掉|了)?(?:电话|听筒)|挂断(?=[，。！？\n]|$)|结束通话)|(?:电话|通话)(?:始终|一直|仍然?|要|保持|必须|最后|还|得|都|是|继续)*(?:通着|接通状态|保持接通|没有挂断|不能断)|整场留在电话中/;
+const ended = /(?:挂断|挂掉|挂了)(?:了|这通|手里的)?(?:电话|手机|听筒)?|(?:电话|通话|线路)(?:突然|已经|就|被)?(?:中断|结束|断了|切断|挂了)|(?:只剩下?|传来|响起|[一二两三几数]声|变成了?)[^。！？”\n]{0,10}忙音(?!般|似的|一样|一样的)|(?:电话|听筒|耳边)[^。！？”\n]{0,9}忙音(?!般|似的|一样)/gu;
+const disclaim = /(?:没|没有|还没|未|并未|不曾|不敢|不会|不要|不许|不能|想|要|别|差点|差一点|险些|正要|等他|如果|上次|昨天|才没有|拒绝|阻止|以为)(?:就|去|再|把|真|立刻|直接|让他|让她|听到|听见|传来|响起|等到|任何|一声){0,4}$/;
+
+/** 只在作者限制了询问范围时，请检查者逐句核对实际问了什么。 */
+export const questionLimit = (direction: string) => direction.match(/(?<![不别])只(?:能|许|可|准)?(?:追问|询问|问及|问|打听)[^，。！？；\n]{2,50}/u)?.[0];
+export const TopicSchema = z.array(z.object({
+  evidence: z.string(), verdict: z.enum(['范围内', '越界', '不确定']), reason: z.string(),
+})).default([]);
+
+export function topicChecks(direction: string, text: string, topics: z.infer<typeof TopicSchema>): Check[] {
+  const fact = questionLimit(direction);
+  if (!fact) return [];
+  const spoken = [...text.matchAll(quoted)].map((m) => m[1]!);
+  const required = [...direction.matchAll(quoted)].map((m) => m[1]!);
+  return topics.flatMap(({ verdict, evidence, reason }) => {
+    const raw = evidence.trim().replace(/^[“「『"]|[”」』"]$/gu, '');
+    if (verdict !== '越界' || !reason.trim() || raw.length < 4 || !spoken.some((q) => q.includes(raw))
+      || required.some((q) => q.includes(raw) || raw.includes(q))) return [];
+    return [{ fact, evidence: raw, reason, verdict: '矛盾' as const }];
+  });
+}
+
+function quotedRequirements(direction: string) {
+  return [...direction.matchAll(quoted)].map((m) => {
+    const before = direction.slice(0, m.index).split(/[，,。？！；;\n]/).at(-1)!.trim();
+    const after = direction.slice(m.index + m[0].length).trimStart();
+    const end = before.match(lastLine);
+    const suffix = /(?:以|用)$/.test(before) && /^(?:作为|做|作|为)?(?:收尾|结尾|最后一句)/.test(after);
+    return { phrase: m[1]!, before, ending: !!end || suffix, negative: no.test(before.slice(0, end?.index ?? -1)) || no.test(before) };
+  });
+}
+
+const boundary = (prefix: string) => /(^|[。！？!?\s“「『"：:…])$/u.test(prefix);
+function endsWithSentence(text: string, phrase: string) {
+  const body = text.trimEnd().replace(/[”」』"]+$/u, '');
+  return body.endsWith(phrase) && boundary(body.slice(0, -phrase.length));
+}
+
+/** 明确的末句已写出来，模型又续了一小段。只在新生成的稿件中收尾，原输出仍在调用记录里。 */
+export function stopAtEnding(direction: string, text: string): string {
+  const endings = quotedRequirements(direction).filter((r) => r.ending && !r.negative);
+  if (endings.length !== 1) return text;
+  const { phrase } = endings[0]!;
+  if (!/[。！？!?]$/.test(phrase) || endsWithSentence(text, phrase)) return text;
+  const pos = text.indexOf(phrase);
+  if (pos < 0 || pos !== text.lastIndexOf(phrase) || !boundary(text.slice(0, pos))) return text;
+  const after = text.slice(pos + phrase.length);
+  if (after.length > Math.min(250, text.length * 0.35)) return text;
+  const prefix = text.slice(0, pos + phrase.length) + (after.match(/^[”」』"]+/)?.[0] ?? '');
+  if (/[“「『][^”」』]*$/.test(prefix) || (prefix.match(/"/g)?.length ?? 0) % 2 !== 0) return text;
+  return prefix;
+}
+
+/** 对逐字末句和停笔位置，已经逐字通过的结果优先于模型关于位置的判断。 */
+export function mistakenEndingCheck(direction: string, text: string, check: Check) {
+  if (!direction.includes(check.fact.trim()) || !/停笔|句后.{0,6}(?:仍|还|又|继续|出现|有)|后面还有|未逐字|没有逐字|(?:最后一句|结尾|末句).{0,6}(?:不符|不一致|不同|改成|变成)/.test(check.reason)) return false;
+  return quotedRequirements(direction).some(({ phrase, ending, negative }) => ending && !negative
+    && endsWithSentence(text, phrase) && text.indexOf(phrase) === text.lastIndexOf(phrase)
+    && (check.fact.includes(phrase) || /最后一句|末句|停笔|结尾/.test(check.fact)));
+}
+
+export function directionViolations(direction: string, text: string, names: string[] = []): Violation[] {
+  if (!direction.trim()) return [];
+  const blocked: Violation[] = [];
+  for (const { phrase, before, ending, negative } of quotedRequirements(direction)) {
+    if (ending) {
+      if (negative) continue;
+      if (!endsWithSentence(text, phrase)) {
+        blocked.push({ reason: '最后一句须逐字写“' + phrase + '”，写完停笔', at: Math.max(0, text.trimEnd().length - 1) });
+      }
+    } else if (utterance.test(before) && !no.test(before.replace(utterance, '')) && !text.includes(phrase)) {
+      blocked.push({ reason: '缺少作者指定的原句“' + phrase + '”' });
+    } else if (/(?:不要|不得|不许|禁止|不能)(?:在正文(?:中|里)?)?(?:写出|使用|出现|提及|提到|写|用)\s*$/.test(before) && text.includes(phrase)) {
+      blocked.push({ reason: '作者要求不出现“' + phrase + '”', at: text.indexOf(phrase) });
+    }
+  }
+  for (const m of direction.matchAll(/(号码|分机号|编号|数字|密码|警号|门牌号|房号|序号|金额|日期|年份|年龄)(?:一定|必须|只能|固定|务必|指定)(?:写成|是|为|用|写|填)?[：:\s“「"]*([0-9０-９]{1,30})(?![\d０-９.．])/gu)) {
+    const digits = m[2]!.normalize('NFKC');
+    const has = new RegExp('(?<![0-9])' + digits + '(?![0-9])').test(text.normalize('NFKC'));
+    if (!has) blocked.push({ reason: m[1] + '必须是 ' + digits + '（完整数字）' });
+  }
+  if (keepLine.test(direction)) {
+    for (const m of text.matchAll(ended)) {
+      const left = text.slice(Math.max(0, m.index - 20), m.index).split(/[，。！？\n]/).at(-1)!;
+      if (disclaim.test(left) || /没(?:有)?|仿佛|好像|如同/.test(m[0]) || /^(?:前|之前|吗|？|的话|的打算|的冲动|的念头)/.test(text.slice(m.index + m[0].length))) continue;
+      blocked.push({ reason: '电话应保持接通，正文写了“' + m[0] + '”', at: m.index });
+      break;
+    }
+  }
+  // 只检查能在同段内归到指定说话人的直接引语。旁白提到秘密、对方追问，都不能据此认定泄密。
+  for (const m of direction.matchAll(/(?:瞒住|隐瞒|不提(?:起)?|不透露|不能提及)(?:那张|那件|关于)?([^，。！？、；\n]{2,16}?)(?:的事(?:情)?|这件事|(?=[，。！？、；\n]|$))/gu)) {
+    const before = direction.slice(0, m.index).split(/[，。！？；\n]/).at(-1)!;
+    const actor = names.filter((n) => before.includes(n)).sort((a, b) => before.lastIndexOf(b) - before.lastIndexOf(a))[0];
+    if (!actor || no.test(before) || /并未|不再|放弃/.test(before)) continue;
+    for (const line of text.matchAll(/[^\n\r]+/gu)) {
+      const voice = line[0].replace(quoted, ' ');
+      if (!voice.includes(actor) || names.some((n) => n !== actor && voice.includes(n))) continue;
+      if (/心想|默念|想起|写在|回忆|想说|差点说|没有说出口/.test(voice)) continue;
+      const spoken = [...line[0].matchAll(quoted)].find((q) => q[1]!.includes(m[1]!));
+      if (spoken) {
+        blocked.push({ reason: actor + '应瞒住“' + m[1] + '”，却说了“' + clip(spoken[1]!, 38) + '”', at: line.index + spoken.index! });
+        break;
+      }
+    }
+  }
+  return blocked;
+}
+
+/** 修订只能替换一段。其他段落连空白都原样保留，拼好后再走一遍完整检查。 */
+export function paragraphToRepair(text: string, violations: Violation[]) {
+  if (!violations.length || violations.some((v) => v.at === undefined)) return;
+  const at = violations[0]!.at!;
+  const start = text.lastIndexOf('\n', at) + 1;
+  const end = text.indexOf('\n', at) < 0 ? text.length : text.indexOf('\n', at);
+  if (end - start > 550 || (start === 0 && end === text.length) || violations.some((v) => v.at! < start || v.at! >= end)) return;
+  return {
+    prefix: text.slice(0, start), line: text.slice(start, end), suffix: text.slice(end),
+    problem: violations.map((v) => v.reason).join('。'),
+  };
+}

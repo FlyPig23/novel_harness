@@ -10,6 +10,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { basename, dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
+import { acceptanceStats, markAcceptance } from './acceptance.js';
+import { factLabel } from './world.js';
 import { sceneRevision, SceneTargetSchema, type Book } from './book.js';
 import { LIMITS } from './context.js';
 import { readGenreCheck, genreUsed } from './genre-check.js';
@@ -39,7 +41,7 @@ const ParagraphSchema = z.object({
 
 /** 场次前移、重写后，编号和文字都可能相同，必须同时确认页面看到的来源场版本。 */
 const RecordSchema = z.discriminatedUnion('kind', [
-  z.object({ op: z.enum(['remove', 'putBack']), kind: z.literal('fact'), scene: z.number().int(), text: z.string().min(1), revision: z.string().min(1) }),
+  z.object({ op: z.enum(['remove', 'putBack']), kind: z.literal('fact'), holder: z.string().nullable().optional(), perspective: z.string().nullable().optional(), scene: z.number().int(), text: z.string().min(1), revision: z.string().min(1) }),
   z.object({ op: z.enum(['remove', 'putBack']), kind: z.literal('hook'), id: z.string().min(1), opened: z.number().int(), text: z.string().min(1),
     evidence: z.string().nullable().optional(), revision: z.string().min(1) }),
 ]);
@@ -164,6 +166,8 @@ async function bookInfo(book: Book, busy: string | null, bookId: string) {
       /** 对话里的提问最多用多少字，后面的模型看不到 */
       question: LIMITS.question,
     },
+    acceptance: acceptanceStats(state.scenes),
+    factLabels: state.facts.map(factLabel),
     totalChars: state.scenes.reduce((n, s) => n + s.chars, 0),
     orphans: await book.orphanScenes(state),
     busy,
@@ -345,6 +349,16 @@ export function createBookServer(book: Book, opts: ServeOptions): Server {
           return send(res, 409, { error: '这份文档在别处改过，页面上的不是最新的。已保存的内容没有动。', conflict: true, current });
         }
         return send(res, 200, { ok: true });
+      }
+
+      if (url.pathname === '/api/accept') {
+        if (busy) return send(res, 409, { error: '正在处理 ' + busy });
+        const change = SceneTargetSchema.extend({ previous: z.string().nullable(), accept: z.boolean() }).safeParse(body);
+        if (!change.success) return send(res, 400, { error: '请重新打开要标记的版本。' });
+        const c = change.data;
+        const next = await book.updateState((s) => markAcceptance(s, c, c.previous, c.accept));
+        const scene = next.scenes.find((s) => s.index === c.index)!;
+        return send(res, 200, { acceptedAt: scene.acceptedAt ?? null });
       }
 
       if (url.pathname === '/api/removed') {

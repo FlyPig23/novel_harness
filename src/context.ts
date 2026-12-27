@@ -9,7 +9,7 @@ import { ensureInsideBook, type Book, type State } from './book.js';
 import { pick, type Index, type Memory, type Pick, type PickOptions, type Query } from './retrieve.js';
 import { clip, tailParagraphs } from './text.js';
 
-/** 各段落的字数上限。单次调用最多一万两千字左右（约 7.5K token），远低于 32K。 */
+/** 各段落的字数上限。按模板计算单次调用的总上限，见 promptCap。 */
 export const LIMITS = {
   intent: 600,
   /** 题材约定：这本书是什么题材、不能出现什么 */
@@ -21,6 +21,23 @@ export const LIMITS = {
   /** 人物关系：出场人物之间的、和出场人物有关的放在前面 */
   relations: 500,
   hooks: 700,
+  closedHooks: 450,
+  previousFacts: 500,
+  priorChanges: 360,
+  entities: 300,
+  perspectives: 460,
+  outcomes: 440,
+  threadsToAdvance: 320,
+  held: 400,
+  scope: 300,
+  turn: 240,
+  before: 500,
+  after: 500,
+  line: 550,
+  problem: 500,
+  candidates: 5100,
+  dedupe: 1800,
+  catalog: 3600,
   facts: 600,
   summaries: 1500,
   recent: 2400,
@@ -33,7 +50,7 @@ export const LIMITS = {
   draft: 6000,
   /** 辅助创作：作者对这一次润色、扩写的要求 */
   note: 500,
-  /** 作者给的本次方向：只进规划。超出时会告诉作者 */
+  /** 作者给的本次方向：贯穿规划、写作和检查。超出时会告诉作者 */
   direction: 500,
   /** 没过检查、自动重写时附带的上一版问题。称呼问题后面要写各人该怎么叫，多给 100 字，免得后面的矛盾列表被截掉 */
   retryNote: 500,
@@ -105,6 +122,12 @@ export class Sections {
       max: LIMITS.passages, query: mem.plotQuery(query), pinned, passageHints: mem.passageHints(authorText, facts),
       fill: false, minRelative: 0.35, display: 'oldest',
     });
+  }
+
+  story(mem: Memory, query: Query): this {
+    return this.picked('entities', mem.entities, { max: LIMITS.entities, query, fill: false })
+      .picked('perspectives', mem.perspectives, { max: LIMITS.perspectives, query, newestShare: 0.25 })
+      .picked('outcomes', mem.outcomes, { max: LIMITS.outcomes, query, newestShare: 0.3 });
   }
 
   /** 换掉已经加过的一段（重新规划时，词条要按上一版规划提到的重新挑）。 */

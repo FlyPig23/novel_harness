@@ -50,7 +50,7 @@ describe('截断不留半个字（生僻字、emoji 在 UTF-16 里占两个位�
   });
 
   it('提取结果存进 state.json 再读回来：事实、悬念、摘要都没有半个字', async () => {
-    const quote = '她在码头的旧仓库里找到了那只生锈的铁皮盒';
+    const quote = '她在码头的旧仓库里找到了那只生锈的铁皮盒，盒上写着' + '吉'.repeat(59) + '𠮷' + '野'.repeat(12);
     const scene = `${quote}，盒子里放着三封没有寄出去的信。`;
     const long = (n: number) => '吉'.repeat(n - 1) + '𠮷' + '野'.repeat(12);
     const ex: Extract = {
@@ -65,7 +65,8 @@ describe('截断不留半个字（生僻字、emoji 在 UTF-16 里占两个位�
     const saved = await book.state();
     for (const s of [saved.facts[0]!.text, saved.hooks[0]!.text, saved.scenes[0]!.summary]) {
       expect(loneSurrogate(s)).toBe(false);
-      expect(s.endsWith('吉……')).toBe(true);
+      // 摘要按 160 截断，事实和悬念的短句完整保留，不能截掉句末否定。
+      expect(s).toBe(s === saved.scenes[0]!.summary ? '吉'.repeat(159) + '……' : long(60));
     }
   });
 

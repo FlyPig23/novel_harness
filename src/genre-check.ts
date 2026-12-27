@@ -18,7 +18,8 @@ import { sceneRevision, writeAtomic, type Book, type State } from './book.js';
 import { LIMITS, fill, loadPrompt } from './context.js';
 import { LlmError, type Llm } from './llm.js';
 import { ensureGenre, type PipelineEvent } from './pipeline.js';
-import { clip, quoteFound } from './text.js';
+import { currentWorld } from './world.js';
+import { clip, quoteFound, splitAtSentences } from './text.js';
 
 export interface GenreFinding {
   /** 违反：约定不允许、叙述里当成真实发生的事；存疑：很反常，或者叙述没说清是不是真的 */
@@ -34,7 +35,7 @@ export interface SceneGenreCheck {
   findings: GenreFinding[];
   /** 引用在正文里找不到、没有计入的条数 */
   dropped: number;
-  /** 正文超过单次检查的上限，只查了前面的部分 */
+  /** 旧报告只查了正文开头。下次扫描一定重查。 */
   truncated?: boolean;
   /** 连续几次都没拿到合法的结果，这一场没查成 */
   error?: string;
@@ -137,7 +138,7 @@ function threadRecords(state: State): StoredThread[] {
         // 来源完全一样的兄弟只能用原编号区分，放回时若换了号就让旧结果失效。
         hookSource: indistinguishable.has(source) ? fingerprint(source, indistinguishable.get(source)!, h.id) : source },
     })),
-    ...state.facts.map((f, i) => ({ status: 'open' as const, item: { kind: 'fact' as const, id: `F${i + 1}`, scene: f.scene, text: f.text } })),
+    ...state.facts.map((f, i) => ({ status: currentWorld(f) ? 'open' as const : 'removed' as const, item: { kind: 'fact' as const, id: `F${i + 1}`, scene: f.scene, text: f.text } })),
     ...(state.removed?.facts ?? []).map((f) => ({ status: 'removed' as const, item: { kind: 'fact' as const, id: '', scene: f.scene, text: f.text } })),
   ];
 }
@@ -248,7 +249,7 @@ async function checkGenreLocked(book: Book, llm: Llm, opts: GenreCheckOptions): 
   };
   for (const s of state.scenes) {
     const old = prevByIndex.get(s.index);
-    if (old && !old.error && old.hash === await hashOf(s.index)) result.scenes.push(old);
+    if (old && !old.error && !old.truncated && old.hash === await hashOf(s.index)) result.scenes.push(old);
   }
   result.scenes.sort((a, b) => a.index - b.index);
 
@@ -258,7 +259,7 @@ async function checkGenreLocked(book: Book, llm: Llm, opts: GenreCheckOptions): 
     const hash = await hashOf(s.index);
     const old = prevByIndex.get(s.index);
     let r: SceneGenreCheck;
-    if (old && !old.error && old.hash === hash) {
+    if (old && !old.error && !old.truncated && old.hash === hash) {
       r = old;                                     // 上面已经留在 result 里了
       reused++;
     } else {
@@ -326,24 +327,28 @@ const sameThread = (a: ThreadItem, b: ThreadItem): boolean =>
   a.kind === b.kind && a.scene === b.scene && a.text === b.text && a.hookSource === b.hookSource;
 
 async function checkScene(llm: Llm, tpl: string, genre: string, index: number, text: string, hash: string): Promise<SceneGenreCheck> {
-  const scene = clip(text, LIMITS.scene);
-  const base = { index, hash, findings: [] as GenreFinding[], dropped: 0, ...(scene.length < text.length ? { truncated: true } : {}) };
-  try {
-    const out = await llm.json({
-      step: 'genre-check', prompt: fill(tpl, { genre, scene }), temperature: 0.1, maxTokens: 1500,
-    }, SceneSchema);
-    // 引用必须真的在正文里；同一句只记一次
-    const seen = new Set<string>();
-    for (const x of out.items) {
-      if (!quoteFound(x.evidence, scene) || seen.has(x.evidence)) { base.dropped++; continue; }
-      seen.add(x.evidence);
-      base.findings.push({ kind: x.kind, evidence: clip(x.evidence, 60), reason: clip(x.reason, 60) });
+  const result: SceneGenreCheck = { index, hash, findings: [], dropped: 0 };
+  const parts = splitAtSentences(text, LIMITS.scene);
+  const errors: string[] = [];
+  const seen = new Set<string>();
+  for (const [i, scene] of parts.entries()) {
+    try {
+      const out = await llm.json({
+        step: 'genre-check', prompt: fill(tpl, { genre, scene }), temperature: 0.1, maxTokens: 1500,
+      }, SceneSchema);
+      // 每一段只认自己看到的引文，合并时整场去重。
+      for (const x of out.items) {
+        if (!quoteFound(x.evidence, scene) || seen.has(x.evidence)) { result.dropped++; continue; }
+        seen.add(x.evidence);
+        result.findings.push({ kind: x.kind, evidence: clip(x.evidence, 60), reason: clip(x.reason, 60) });
+      }
+    } catch (e) {
+      if (!(e instanceof LlmError)) throw e;
+      errors.push(parts.length > 1 ? '第 ' + (i + 1) + '/' + parts.length + ' 段：' + e.message : e.message);
     }
-    return base;
-  } catch (e) {
-    if (!(e instanceof LlmError)) throw e;
-    return { ...base, error: e.message };
   }
+  if (errors.length) result.error = errors.join('；');
+  return result;
 }
 
 function line(it: Omit<ThreadGenreCheck, 'reason'>, max = Infinity): string {
@@ -381,10 +386,13 @@ export function describeScene(r: SceneGenreCheck): string {
 export function summarize(r: GenreCheck, reused = 0): string {
   const bad = r.scenes.filter((s) => violations(s));
   const failed = r.scenes.filter((s) => s.error);
+  const clipped = r.scenes.filter((s) => s.truncated);
+  const incomplete = r.outdated || r.partial || failed.length || clipped.length;
   const hooks = r.threads.filter((t) => t.kind === 'hook').length;
   const facts = r.threads.filter((t) => t.kind === 'fact').length;
   return [
-    `题材检查：查过 ${r.scenes.length} 场，${bad.length ? `${bad.length} 场超出约定（第 ${bad.map((s) => s.index).join('、')} 场）` : '没有场次超出约定'}`,
+    `题材检查：查过 ${r.scenes.length} 场，${bad.length ? `${bad.length} 场超出约定（第 ${bad.map((s) => s.index).join('、')} 场）` : incomplete ? '已检查部分未见超出约定' : '没有场次超出约定'}`,
+    clipped.length ? clipped.length + ' 场只查了开头，需重新检查' : '',
     failed.length ? `${failed.length} 场没查成` : '',
     `未解决的悬念 ${hooks} 条、事实 ${facts} 条超出约定（共查了 ${r.threadsChecked} 条${r.threadErrors ? `，${r.threadErrors} 批没查成` : ''}）`,
     reused ? `${reused} 场没变，沿用了上次的结果` : '',
@@ -404,7 +412,7 @@ export function genreCheckText(r: GenreCheck, currentGenre: string): string {
   const out = [summarize(r)];
   if (genreChanged(r, currentGenre)) out.push('注意：查完以后题材约定改过，这份结果可能过时了，再查一次就好。');
   for (const s of r.scenes) {
-    if (!s.findings.length && !s.error && !(s.dropped > 0)) continue;
+    if (!s.findings.length && !s.error && !s.truncated && !(s.dropped > 0)) continue;
     out.push(`\n第 ${s.index} 场：${describeScene(s)}`);
     for (const f of s.findings) out.push(`  ${f.kind === '违反' ? '✗' : '?'} “${f.evidence}”——${f.reason}`);
   }

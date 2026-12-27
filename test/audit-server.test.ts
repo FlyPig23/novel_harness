@@ -39,7 +39,7 @@ const sceneBody = (title: string, i: number) => `${title}第 ${i} 场的第一�
  * 一本有 scenes 场的书。场次的版本只跟场号有关：两本这样的书就像“复制文件夹得到的另一本书”，
  * 场次版本完全相同，只有书的标识分得开。
  */
-async function makeBook(title: string, scenes = 2): Promise<Book> {
+async function makeBook(title: string, scenes = 2, generatedFirst = false): Promise<Book> {
   const dir = await mkdtemp(join(tmpdir(), 'nh-audit-server-'));
   cleanups.push(() => rm(dir, { recursive: true, force: true }));
   const book = await Book.create(dir, title, { sceneChars: 500, consistencyCheck: false, maxRetries: 0 });
@@ -47,7 +47,7 @@ async function makeBook(title: string, scenes = 2): Promise<Book> {
   for (let i = 1; i <= scenes; i++) {
     state = {
       ...state,
-      scenes: [...state.scenes, { index: i, source: 'imported', chars: 20, summary: `第 ${i} 场的摘要`, createdAt: `2026-11-2${i}T00:00:00Z`, revision: `rev-${i}` }],
+      scenes: [...state.scenes, { index: i, source: generatedFirst && i === 1 ? 'generated' : 'imported', chars: 20, summary: `第 ${i} 场的摘要`, createdAt: `2026-11-2${i}T00:00:00Z`, revision: `rev-${i}` }],
       facts: [...state.facts, { text: `第 ${i} 场记下的事实`, scene: i }],
     };
     await book.commit(sceneBody(title, i), state);
@@ -1018,5 +1018,30 @@ describe('打开某一场时，状态里有这一场、正文文件却不在（#
     reading.mockClear();
     expect((await fetch(`${url}api/scenes/9`)).status).toBe(404);
     expect(reading).not.toHaveBeenCalled();
+  });
+});
+
+describe('采纳绑定到打开时的正文版本和上一次采纳状态', () => {
+  it('拒绝旧页，撤回后保留较早场次的选择，取消采纳不能被旧快照复活', async () => {
+    const book = await makeBook('采纳', 7, true);
+    const { url, bookId } = await start(book);
+    const change = { index: 1, revision: 'rev-1', previous: null, accept: true };
+    const submit = (patch: object = {}) => post(url + 'api/accept', { ...change, ...patch }, { 'x-nh-book': bookId });
+    expect((await submit({ revision: 'wrong' })).status).toBe(409);
+    expect((await submit({ index: 2, revision: 'rev-2' })).status).toBe(400);
+    expect((await submit({ previous: false })).status).toBe(400);
+    const { acceptedAt } = await (await submit()).json();
+    expect(acceptedAt).toBeTruthy();
+    expect((await submit()).status).toBe(409);
+    expect((await (await fetch(url + 'api/book')).json()).acceptance).toMatchObject({ accepted: 1, retained: 1 });
+    await book.undo();
+    expect((await book.state()).scenes[0]!.acceptedAt).toBe(acceptedAt);
+    // 再写一场，快照里含“已采纳”。随后取消并撤回，不能从快照恢复旧选择。
+    const before = await book.state();
+    before.scenes.push({ ...before.scenes.at(-1)!, index: 7, revision: 'replacement' });
+    await book.commit('新的结尾。', before);
+    expect((await submit({ previous: acceptedAt, accept: false })).status).toBe(200);
+    await book.undo();
+    expect((await book.state()).scenes[0]!.acceptedAt).toBeUndefined();
   });
 });

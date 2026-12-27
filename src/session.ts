@@ -4,6 +4,10 @@
  */
 import { access } from 'node:fs/promises';
 import { relative } from 'node:path';
+import { acceptanceStats } from './acceptance.js';
+import { currentWorld, factLabel } from './world.js';
+import { selectFacts } from './selector.js';
+import { progressText } from './threads.js';
 import { sceneRevision, type Book, type SceneTarget, type State, type Undone } from './book.js';
 import { LIMITS, Sections, fill, loadPrompt } from './context.js';
 import { checkGenre, genreCheckText, readGenreCheck, summarize as summarizeGenreCheck, genreChanged } from './genre-check.js';
@@ -11,7 +15,7 @@ import type { Llm } from './llm.js';
 import { loreSection, parseLore } from './lore.js';
 import { ASSIST_NAME, REMOVED_BEFORE, blankStart, draftProblem, failedSceneOf, focusForPrompt, keepText, writeNextScene, type AssistMode, type PipelineEvent, type Rejected, type SceneReport } from './pipeline.js';
 import { authoredFor, authoredLines } from './relations.js';
-import { findRecords, putBackFact, putBackHook, removeFact, removeHook, type Found } from './removed.js';
+import { reanchorRemoved, findRecords, putBackFact, putBackHook, removeFact, removeHook, type Found } from './removed.js';
 import { Memory, namesIn } from './retrieve.js';
 import { clip, countChars, normalize, tailParagraphs } from './text.js';
 
@@ -170,6 +174,8 @@ export async function statusText(book: Book): Promise<string> {
   const s = await book.state();
   const total = s.scenes.reduce((n, x) => n + x.chars, 0);
   const out: string[] = [`《${cfg.title}》 模型 ${cfg.model} | ${s.scenes.length} 场，${total} 字`];
+  const stats = acceptanceStats(s.scenes);
+  if (stats.accepted) out.push('作者采纳 ' + stats.accepted + ' 场，其中五场后仍保留 ' + stats.retained + ' 场。');
   const genre = await book.controlDoc('genre');
   out.push(`题材约定：${genre || '（还没写，下一场之前会根据作者意图和开头自动写一句）'}`);
   const gc = await readGenreCheck(book, s);
@@ -192,9 +198,12 @@ export async function statusText(book: Book): Promise<string> {
   }
   const open = s.hooks.filter((h) => h.status === 'open');
   out.push(`\n未解决的悬念（${open.length}，已解决 ${s.hooks.length - open.length}）：`);
-  for (const h of open) out.push(`  ${h.id}（第 ${h.opened} 场）：${h.text}`);
-  out.push(`\n已确立的事实（最近 8 条，共 ${s.facts.length}）：`);
-  for (const f of s.facts.slice(-8)) out.push(`  第 ${f.scene} 场：${f.text}`);
+  for (const h of open) out.push('  ' + h.id + '（第 ' + h.opened + ' 场）：' + h.text + (progressText(h) ? '｜' + progressText(h) : ''));
+  const world = s.facts.filter(currentWorld);
+  out.push('\n已确立的事实（最近 8 条，共 ' + world.length + '）：');
+  for (const f of world.slice(-8)) out.push('  第 ' + f.scene + ' 场：' + f.text);
+  const perspectives = s.facts.filter((f) => !f.until && !currentWorld(f));
+  if (perspectives.length) out.push('\n人物认知与未确认的线索：', ...perspectives.slice(-8).map((f) => '  第 ' + f.scene + ' 场 ' + factLabel(f) + '：' + f.text));
   const gone = s.removed;
   if (gone) out.push(`\n删掉的：事实 ${gone.facts.length} 条，悬念 ${gone.hooks.length} 条（写作和检查不再用；/putback 可以看、可以放回去，网页的“事实”“悬念”里也可以）`);
   out.push('\n最近 5 场：');
@@ -292,22 +301,26 @@ function onlyOne(found: Found[], query: string, nothing: string, done: string): 
  * 没有要改的就原样返回。
  */
 function settleRemoved(state: State, n: number, text: string | undefined, blocked: Rejected[] = []): State {
-  const removed = state.removed;
-  if (!removed) return state;
+  if (!state.removed) return state;
+  const before = state;
+  const removed = structuredClone(state.removed);
+  state = { ...state, removed };
+  const scene = state.scenes.find((s) => s.index === n);
+  if (scene && text !== undefined) reanchorRemoved(state, { text, index: n, offset: 0, revision: sceneRevision(scene) });
   const body = text === undefined ? undefined : normalize(text);
   const live = (scene: number, evidence?: string) => body === undefined ? scene < n : scene !== n || body.includes(normalize(evidence ?? ''));
   /** 这次被挡住的事实：去掉标点的文字（和 applyExtract 比的是同一个样子）→ 它在新正文里的依据 */
   const held = new Map<string, string | undefined>();
-  if (body !== undefined) for (const r of blocked) if (r.kind === '事实' && r.reason === REMOVED_BEFORE) held.set(normalize(clip(r.text.trim(), 60)), r.evidence);
+  if (body !== undefined) for (const r of blocked) if (r.kind === '事实' && r.reason === REMOVED_BEFORE) held.set(normalize(clip(r.text.trim(), 100)), r.evidence);
   const facts = removed.facts.flatMap((f) => {
     if (live(f.scene, f.evidence)) return [f];
     const key = normalize(f.text);
     if (f.scene !== n || !held.has(key)) return [];
     const evidence = held.get(key);
-    return [evidence ? { ...f, evidence } : f];
+    return [evidence ? { ...f, evidence, kind: 'uncertain' as const, origin: undefined } : f];
   });
   const hooks = removed.hooks.filter((h) => live(h.opened, h.evidence));
-  if (facts.length === removed.facts.length && facts.every((f, i) => f === removed.facts[i]) && hooks.length === removed.hooks.length) return state;
+  if (JSON.stringify({ facts, hooks }) === JSON.stringify(before.removed)) return before;
   // 没删着的东西时不留空的 removed（和 removed.ts 一样）
   const { removed: _old, ...rest } = state;
   return facts.length || hooks.length ? { ...rest, removed: { facts, hooks } } : rest;
@@ -362,6 +375,7 @@ export async function askBook(book: Book, llm: Llm, question: string, onDelta?: 
   // 已经在【最近的原文】里的段落不重复找；事实带上第几场，回答时才说得出场次
   const mem = await Memory.load(book, state, { passages: true, skipText: usedRecent, factScenes: true });
   const query = mem.query([{ text: question, weight: 1 }]);
+  const selectedFacts = await selectFacts(book, await book.config(), mem, clip(question, LIMITS.question), llm);
   const focus = focusForPrompt(await book.controlDoc('focus'), state);
   const s = new Sections()
     .text('intent', await book.controlDoc('intent'), LIMITS.intent)
@@ -369,8 +383,9 @@ export async function askBook(book: Book, llm: Llm, question: string, onDelta?: 
     .picked('characters', mem.characters, { max: LIMITS.characters, query, pinned: namesIn(state, question), newestShare: 0.3 })
     .picked('relations', mem.relations, { max: LIMITS.relations, query, pinned: mem.relationPins(namesIn(state, question)) })
     .picked('hooks', mem.hooks, { max: LIMITS.hooks, query, newestShare: 0.3 })
-    .picked('facts', mem.facts, { max: LIMITS.facts, query, newestShare: 0.2 })
+    .picked('facts', mem.facts, { max: LIMITS.facts, query, pinned: selectedFacts, newestShare: 0.2 })
     .picked('summaries', mem.summaries, { max: LIMITS.summaries, query, newestShare: 0.4, display: 'oldest' })
+    .story(mem, query)
     .passages(mem, query, clip(question, LIMITS.question))
     .text('question', question, LIMITS.question);
   s.add('recent', recent, usedRecent);

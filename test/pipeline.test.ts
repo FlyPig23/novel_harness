@@ -86,9 +86,10 @@ describe('applyExtract：只记录正文里真的有的东西', () => {
     expect(next.characters.map((c) => c.name)).toEqual(['林晚', '周叙']);
     expect(next.characters[0]!.lastScene).toBe(2);
     expect(next.hooks.map((h) => h.text)).toEqual(['照片是谁寄来的', '日记第一页那行字是谁写的']);
-    expect(next.hooks[0]!.status).toBe('resolved');
+    expect(next.hooks[0]!.status).toBe('open');
+    expect(rejected.find((r) => r.text === 'H1')?.reason).toContain('没有答案');
     expect(next.facts.map((f) => f.text)).toEqual(['约定的日期是十月十七日', '林晓失踪那年十五岁']);
-    expect(rejected.map((r) => r.text)).toEqual(['王大锤', '周叙其实是林晓的亲生父亲', 'H42', '林晓失踪那年十七岁']);
+    expect(rejected.map((r) => r.text)).toEqual(['王大锤', '周叙其实是林晓的亲生父亲', 'H1', 'H42', '林晓失踪那年十七岁']);
   });
 
   it('这一场刚埋下的悬念不能在同一次提取里被标成已解决', () => {
@@ -553,7 +554,8 @@ describe('人物关系', () => {
   const withRelation: Extract = {
     ...extract,
     relations: [
-      { a: '周叙', b: '林晚', relation: '是林晚的老同事', evidence: '周叙在电话里说，明天他会过来' },
+      { a: '周叙', b: '林晚', relation: '是林晚的老同事', evidence: '周叙是林晚的老同事' },
+      { a: '周叙', b: '林晚', relation: '邻居', evidence: '周叙在电话里说，明天他会过来' },
       { a: '王大锤', b: '林晚', relation: '邻居', evidence: '周叙在电话里说，明天他会过来' },
     ],
   };
@@ -561,13 +563,15 @@ describe('人物关系', () => {
   it('规划、写作、检查和提取都附上出场人物的关系；提取记下核对过的新关系', async () => {
     const book = await seededBook();
     await book.setControlDoc('relations', '- 林晓是林晚的妹妹，十二年前失踪');
-    const { llm, faux } = fakeLlm([JSON.stringify(plan), clean, noIssues, JSON.stringify(withRelation)]);
+    const { llm, faux } = fakeLlm([JSON.stringify(plan), clean + '\n周叙是林晚的老同事。', noIssues, JSON.stringify(withRelation)]);
     const report = await writeNextScene(book, llm, { sceneChars: 500 });
     expect(faux.getPendingResponseCount()).toBe(0);
     for (const c of llm.calls) expect(c.prompt, c.step).toContain('林晓是林晚的妹妹，十二年前失踪');
     expect(llm.calls[1]!.prompt).toMatch(/【人物关系】\n- 林晓是林晚的妹妹/);
     const s = await book.state();
-    expect(s.relations).toEqual([{ a: '周叙', b: '林晚', relation: '老同事', since: 2, evidence: '周叙在电话里说，明天他会过来' }]);
+    expect(s.relations).toEqual([{ a: '周叙', b: '林晚', relation: '老同事', since: 2, evidence: '周叙是林晚的老同事',
+      origin: expect.objectContaining({ scene: 2, revision: report.revision }) }]);
+    expect(report.rejected.some((r) => r.kind === '人物关系' && r.text === '周叙是林晚的邻居')).toBe(true);
     expect(report.rejected.some((r) => r.kind === '人物关系' && r.text === '王大锤是林晚的邻居')).toBe(true);
 
     // 之后的场次：记下的关系也能放进来，作者写的排在前面

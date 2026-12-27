@@ -1,0 +1,125 @@
+import { mkdir, readFile, readdir, symlink, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { Book, emptyState, sceneRevision, type State } from '../src/book.js';
+import { LIMITS } from '../src/context.js';
+import { Llm } from '../src/llm.js';
+import { editParagraph } from '../src/manuscript.js';
+import { extractSceneState, type Extract } from '../src/pipeline.js';
+import { Memory } from '../src/retrieve.js';
+import { factCatalog, selectFacts } from '../src/selector.js';
+import { cleanup, fake, tempDir } from './helpers/audit-s.js';
+
+afterEach(cleanup);
+const raw = '林晚已经听清了船库口令。';
+const evidence = { kind: 'knows', holder: '林晚', text: '林晚知道船库口令', evidence: raw } as const;
+const ex: Extract = { summary: raw, facts: [evidence], newHooks: [], characters: [], resolvedHooks: [], relations: [] };
+const ok = { checks: [{ key: 'F0', verdict: 'confirmed', evidence: raw, answer: '听清', missing: '' }] };
+const seed = () => tempDir().then((d) => Book.create(d, '船库'));
+const stable = (id: string, ...responses: object[]) => Object.assign(fake(...responses), { cacheIdentity: () => id });
+const replay = (book: Book, llm: Llm, before = emptyState(), text = raw) =>
+  extractSceneState(book, llm, before, text, 1, 'imported', { authored: [] }, undefined, [], 'new', true);
+
+describe('改稿只复用输入未改变的提取和核对，不跳过入库', () => {
+  it('复用后重新定位、更新修订号，作者删过的记录不能复活', async () => {
+    const book = await seed();
+    await extractSceneState(book, stable('same', ex, ok), emptyState(), raw, 1, 'imported', { authored: [] });
+    const llm = stable('same');
+    const next = (await replay(book, llm, emptyState(), '  ' + raw)).next;
+    expect(next.facts[0]!.origin).toMatchObject({ revision: 'new', start: 2 });
+    const before = { ...emptyState(), removed: { facts: next.facts, hooks: [] } };
+    expect((await replay(book, llm, before)).next.facts).toEqual([]);
+    expect(llm.calls).toHaveLength(0);
+  });
+
+  it('改动模型、提示词、正文、前情，或缓存内容损坏时按需要重算', async () => {
+    const book = await seed();
+    await replay(book, stable('old', ex, ok));
+    const fresh = stable('new', ex, ok);
+    await replay(book, fresh);
+    expect(fresh.calls).toHaveLength(2);
+    await mkdir(join(book.dir, 'prompts'), { recursive: true });
+    await writeFile(join(book.dir, 'prompts/verify-story.md'), '另一个提示词 {{scene}} {{candidates}}');
+    const verify = stable('new', ok);
+    await replay(book, verify);
+    expect(verify.calls.map((c) => c.step)).toEqual(['verify-story']);
+    const file = join(book.dir, '.nh-cache/1.0.extract.json');
+    const content = JSON.parse(await readFile(file, 'utf8'));
+    content.value.facts = [];
+    await writeFile(file, JSON.stringify(content));
+    const recover = stable('new', ex);
+    await replay(book, recover);
+    expect(recover.calls.map((c) => c.step)).toEqual(['extract']);
+    const previous: State = { ...emptyState(), facts: [{ text: '旧口令已废止', scene: 1 }] };
+    const changed = stable('new', ex, ex, ok);
+    await replay(book, changed, previous);
+    await replay(book, changed, previous, raw + '她指了指门。');
+    expect(changed.calls.map((c) => c.step)).toEqual(['extract', 'extract', 'verify-story']);
+  });
+
+  it('可关闭，同名模型不同服务不能混用，缓存目录不能指向书外', async () => {
+    const book = await seed();
+    const cfg = await book.config();
+    expect(Llm.fromConfig({ ...cfg, extractionCache: false }).cacheIdentity()).toBeUndefined();
+    expect(Llm.fromConfig({ ...cfg, baseUrl: 'http://127.0.0.1:15411/v1' }).cacheIdentity()).not.toBe(Llm.fromConfig(cfg).cacheIdentity());
+    const other = await tempDir();
+    await symlink(other, join(book.dir, '.nh-cache'));
+    await replay(book, stable('same', ex, ok));
+    expect(await readdir(other)).toEqual([]);
+  });
+
+  it('修改开篇副词只需重算第一场，撤回快照仍然可用', async () => {
+    const book = await seed();
+    const first = '她慢慢推开木门。';
+    const answer = { ...ex, facts: [], summary: '进屋。' };
+    let state = emptyState();
+    for (let i = 1; i <= 8; i++) {
+      const text = i === 1 ? first : '来信编号' + i + '。';
+      state = (await extractSceneState(book, stable('model', answer), state, text, i, 'imported', { authored: [] })).next;
+      await book.commit(text, state);
+    }
+    const llm = stable('model', answer);
+    const replacement = '她缓缓推开木门。';
+    await editParagraph(book, async () => llm, { index: 1, revision: sceneRevision(state.scenes[0]!) },
+      { start: 0, end: first.length, original: first, replacement });
+    expect(llm.calls).toHaveLength(1);
+    await book.undo();
+    expect((await book.state()).scenes).toHaveLength(7);
+    expect((await book.sceneText(1)).trim()).toBe(replacement);
+  });
+});
+
+describe('辅助检索只补选已有的有效事实', () => {
+  it('默认关闭，忽略未提供、重复、失效和虚构的编号，不向检索模型提供私下认知', async () => {
+    const book = await seed();
+    const cfg = await book.config();
+    const state = emptyState();
+    state.facts = [
+      { text: '林晚不知道旧口令', scene: 3, kind: 'unaware', holder: '林晚' },
+      { text: '周叙的警号是4027', scene: 5, kind: 'world' },
+      { text: '原地址是春巷', scene: 2, until: { scene: 4, start: 1, end: 10, revision: 'r', evidence: '搬去西街' } },
+    ];
+    const mem = await Memory.load(book, state);
+    const llm = fake({ ids: ['F1', 'F0', 'F1'] }, { ids: ['F2', 'F100'] });
+    const question = '周叙亮出当年的证件';
+    expect(await selectFacts(book, cfg, mem, question, llm)).toEqual([]);
+    expect(llm.calls).toHaveLength(0);
+    const enabled = { ...cfg, retrievalModel: cfg.model };
+    expect(await selectFacts(book, enabled, mem, question, llm)).toEqual(['F1']);
+    expect(await selectFacts(book, enabled, mem, question, llm)).toEqual([]);
+    expect(llm.calls[0]!.prompt).not.toContain('旧口令');
+    expect(llm.calls[0]!.prompt).not.toContain('春巷');
+    expect(await selectFacts(book, enabled, mem, question, fake('坏了'))).toEqual([]);
+  });
+
+  it('目录长度与全书规模无关，ID 仍指向原来的记录', async () => {
+    const book = await seed();
+    const state = emptyState();
+    state.facts = Array.from({ length: 1200 }, (_, i) => ({ scene: i + 1, text: '周叙的档案' + i + '记录了' + '冒险'.repeat(30) }));
+    const mem = await Memory.load(book, state);
+    const catalog = factCatalog(mem, '周叙的档案');
+    expect(catalog.size).toBeGreaterThan(0);
+    expect([...catalog.values()].join('\n').length).toBeLessThanOrEqual(LIMITS.catalog);
+    for (const [key, line] of catalog) expect(line).toContain(state.facts[Number(key.slice(1))]!.text);
+  });
+});

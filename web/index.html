@@ -116,7 +116,15 @@ aside { display: flex; flex-direction: column; min-height: 0; background: var(--
 .item .sub { color: var(--muted); font-size: 12px; }
 .item .text { color: var(--secondary); font-size: 13px; }
 .item .clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.item.resolved .text { text-decoration: line-through; color: var(--muted); }
+.item.resolved .text { color: var(--secondary); }
+.mem-line { display: flex; align-items: baseline; flex-wrap: wrap; gap: 5px 8px; margin: 6px 0; overflow-wrap: anywhere; }
+.mem-link { display: block; padding: 2px 0; max-width: 100%; border: 0; text-align: left; font-size: 13px; line-height: 1.6; color: var(--accent); background: transparent; white-space: normal; overflow-wrap: anywhere; }
+.mem-link:hover { text-decoration: underline; }
+.trail { border-left: 2px solid var(--line-strong); padding-left: 12px; margin: 10px 0; font-size: 13px; color: var(--secondary); }
+#readerStory details { margin-bottom: 16px; color: var(--secondary); font-size: 14px; }
+#readerStory summary { cursor: pointer; }
+#readerActions { display: flex; gap: 5px; flex-wrap: wrap; }
+#reader .head { z-index: 2; }
 .item .row .grow { flex: 1; }
 .pane-hint { color: var(--muted); font-size: 12px; margin: 0 12px 8px; }
 .record-note { display: flex; align-items: baseline; gap: 8px; margin: 0 0 8px; padding: 8px 12px; border-radius: 10px; background: var(--sunken); font-size: 13px; color: var(--secondary); }
@@ -254,7 +262,7 @@ dialog .summary { color: var(--secondary); font-size: 13px; background: var(--su
     <output id="readerMatches" aria-live="polite"></output>
   </div>
   <div class="body">
-    <div class="summary" id="readerSummary"></div><div id="readerText"></div>
+    <div class="summary" id="readerSummary"></div><div id="readerStory"></div><div id="readerText"></div>
   </div>
   <div class="reader-delete">
     <button type="button" id="readerRemove">只删本场</button><button type="button" id="readerTruncate">从本场删到书末</button>
@@ -379,6 +387,8 @@ function renderTabs() {
 function sceneTags(s) {
   // 照作者的原稿润色、扩写出来的场次单独标出来
   const tags = [el('span', { class: 'tag' }, s.source === 'imported' ? '导入' : s.assist ? (s.assist.mode === 'expand' ? '扩写' : '润色') : '写作')];
+  if (s.acceptedAt) tags.push(el('span', { class: 'tag good' }, '已采纳'));
+  if (s.changes?.length) tags.push(el('span', { class: 'tag' }, '因果 ' + s.changes.length));
   if (s.metrics) {
     if (s.metrics.attempts > 1) tags.push(el('span', { class: 'tag' }, `写了 ${s.metrics.attempts} 版`));
     if (s.metrics.issues) tags.push(el('span', { class: 'tag warn' }, `可能矛盾 ${s.metrics.issues} 处`));
@@ -449,6 +459,48 @@ function keepFocus(pane, draw) {
   pane.scrollTop = held.paneTop;
 }
 
+function evidenceLink(origin, quote, prefix = '原文') {
+  if (!quote) return null;
+  if (!origin?.revision) return el('div', { class: 'sub' }, prefix + '“' + quote + '”');
+  return el('button', { type: 'button', class: 'mem-link', title: '打开出处并定位到原文',
+    onclick: () => {
+      if (readerView && !closeReader()) return;
+      openScene(origin.scene, { request: searchSequence, revision: origin.revision, origin, quote });
+    },
+  }, prefix + ' · 第 ' + origin.scene + ' 场 “' + quote + '”');
+}
+
+function hookHistory(h) {
+  const answers = new Map();
+  for (const event of h.events ?? []) {
+    if (event.kind === 'answer') answers.set(event.part, event);
+    if (event.kind === 'retract') answers.delete(event.part);
+  }
+  const items = [];
+  if (h.questions?.length > 1) h.questions.forEach((q, i) => {
+    const a = answers.get(i + 1);
+    items.push(el('div', { class: 'mem-line' }, el('span', { class: a ? 'tag good' : 'tag warn' }, a ? '已答' : '待答'), q, a ? ' · ' + a.text : ''));
+  });
+  for (const e of h.events ?? []) {
+    const part = h.questions?.length > 1 ? '第 ' + e.part + ' 问 · ' : '';
+    const kind = { progress: '推进', answer: '回答', retract: '推翻' }[e.kind];
+    items.push(evidenceLink(e.origin, e.evidence, part + kind));
+  }
+  if (h.status === 'resolved' && !h.events?.length) items.push('旧记录未保存结案证据');
+  return items.length ? el('div', { class: 'trail' }, items) : null;
+}
+
+function focusHook(h, hold) {
+  const lines = (docDrafts.focus ?? book.focus ?? '').trim().split(/\r?\n/).filter(Boolean);
+  const target = h.id + ' ' + h.text;
+  const next = (hold ? '暂不揭晓 ' : '推进主线 ') + target;
+  const old = lines.findIndex((l) => ['推进主线 ' + target, '暂不揭晓 ' + target].includes(l));
+  if (old < 0) lines.push(next);
+  else lines[old] = next;
+  setDocDraft('focus', lines.join('\n'));
+  openDocs('focus');
+}
+
 function renderPane() { keepFocus($('pane'), drawPane); }
 
 function drawPane() {
@@ -458,7 +510,9 @@ function drawPane() {
   if (tab === 'scenes') {
     if (fullSearch.parentNode !== pane) pane.replaceChildren(fullSearch, sceneList);
     if (!st.scenes.length) return sceneList.replaceChildren(el('div', { class: 'empty' }, '还没有任何一场。输入方向就能写第一场。'));
-    sceneList.replaceChildren(...[...st.scenes].reverse().map((s) => el('div', { class: 'item clickable', tabindex: '0', onclick: () => openScene(s.index), onkeydown: (e) => { if (e.key === 'Enter') openScene(s.index); } },
+    const stats = book.acceptance;
+    const adoption = stats?.generated ? [el('div', { class: 'pane-hint' }, '作者采纳 ' + stats.accepted + ' 场 · 五场后仍保留 ' + stats.retained + ' 场')] : [];
+    sceneList.replaceChildren(...adoption, ...[...st.scenes].reverse().map((s) => el('div', { class: 'item clickable', tabindex: '0', onclick: () => openScene(s.index), onkeydown: (e) => { if (e.key === 'Enter') openScene(s.index); } },
       el('div', { class: 'row' }, el('span', { class: 'name' }, `第 ${s.index} 场`), el('span', { class: 'sub' }, `${num(s.chars)} 字`), ...sceneTags(s)),
       s.direction ? el('div', { class: 'sub clamp', title: s.direction }, `${s.assist ? '要求' : '方向'}：${s.direction}`) : null,
       el('div', { class: 'text clamp' }, s.summary))));
@@ -467,7 +521,9 @@ function drawPane() {
     pane.replaceChildren(...[...st.characters].sort((a, b) => b.lastScene - a.lastScene).map((c) => el('div', { class: 'item' },
       el('div', { class: 'row' }, el('span', { class: 'name' }, c.name), c.aliases?.length ? el('span', { class: 'sub' }, `也叫${c.aliases.join('、')}`) : null, el('span', { class: 'sub' }, `第 ${c.firstScene}–${c.lastScene} 场`)),
       c.traits ? el('div', { class: 'text' }, c.traits) : null,
-      c.status ? el('div', { class: 'text' }, `现状：${c.status}`) : null)));
+      c.traitsProof ? evidenceLink(c.traitsProof.origin, c.traitsProof.evidence, '人物依据') : null,
+      c.status ? el('div', { class: 'text' }, `现状：${c.status}`) : null,
+      c.statusProof ? evidenceLink(c.statusProof.origin, c.statusProof.evidence, '现状依据') : null)));
   } else if (tab === 'hooks') {
     const open = st.hooks.filter((h) => h.status === 'open').sort((a, b) => b.opened - a.opened);
     const done = st.hooks.filter((h) => h.status === 'resolved');
@@ -475,7 +531,10 @@ function drawPane() {
       el('div', { class: 'row' }, el('span', { class: 'name' }, h.id), el('span', { class: 'sub' }, h.status === 'open' ? `第 ${h.opened} 场埋下` : `第 ${h.opened} 场埋下，第 ${h.resolved} 场解决`),
         el('span', { class: 'grow' }), removeButton('hook', h)),
       el('div', { class: 'text' }, h.text),
-      h.evidence ? el('div', { class: 'sub' }, `原文：“${h.evidence}”`) : null);
+      evidenceLink(h.origin, h.evidence, '埋下'), hookHistory(h),
+      h.status !== 'open' ? null : el('div', { class: 'mem-line' },
+        el('button', { class: 'small ghost', onclick: () => focusHook(h, false) }, '加入主线'),
+        el('button', { class: 'small ghost', onclick: () => focusHook(h, true) }, '暂不揭晓')));
     pane.replaceChildren(...[
       recordNoteEl('hook'),
       st.hooks.length ? el('div', { class: 'pane-hint' }, '记错的、不想要的可以删掉：规划和写作不再用它。') : null,
@@ -486,11 +545,15 @@ function drawPane() {
   } else if (tab === 'facts') {
     pane.replaceChildren(...[
       recordNoteEl('fact'),
+      st.entityLinks?.length ? el('details', { class: 'item' },
+        el('summary', {}, '地点与物件别名 · ' + st.entityLinks.length),
+        ...st.entityLinks.map((e) => evidenceLink(e.origin, e.evidence, e.name + ' / ' + e.alias))) : null,
       st.facts.length ? el('div', { class: 'pane-hint' }, '记错的可以删掉：规划、写作和一致性检查不再把它当前文。正文里写错的地方不会跟着改。') : null,
-      ...(st.facts.length ? [...st.facts].reverse().map((f) => el('div', { class: 'item' },
-        el('div', { class: 'row' }, el('div', { class: 'text grow' }, f.text), removeButton('fact', f)),
-        el('div', { class: 'sub' }, `第 ${f.scene} 场${f.evidence ? `｜原文：“${f.evidence}”` : ''}`)))
-        : [el('div', { class: 'empty' }, '还没有确立的事实。')]),
+      ...(st.facts.length ? [...st.facts].reverse().map((f, i) => el('div', { class: 'item' },
+        el('div', { class: 'row' }, el('span', { class: 'sub grow' }, '第 ' + f.scene + ' 场 · ' + (book.factLabels?.[st.facts.length - 1 - i] ?? '旧记录')), removeButton('fact', f)),
+        el('div', { class: 'text' }, f.text), evidenceLink(f.origin, f.evidence),
+        f.until ? evidenceLink(f.until, f.until.evidence, '变更') : null))
+        : [el('div', { class: 'empty' }, '还没有事实或人物认知记录。')]),
       removedList('fact'),
     ].filter(Boolean));
   } else if (tab === 'relations') {
@@ -522,7 +585,7 @@ function recordRef(kind, it) {
   const scenes = book.state.scenes;
   const scene = scenes[index - 1]?.index === index ? scenes[index - 1] : scenes.find((s) => s.index === index);
   const revision = scene && sceneTarget(scene).revision;
-  return kind === 'fact' ? { scene: index, text: it.text, revision }
+  return kind === 'fact' ? { scene: index, text: it.text, revision, ...(it.kind ? { perspective: it.kind, holder: it.holder ?? null } : {}) }
     : { id: it.id, opened: index, text: it.text, evidence: it.evidence ?? null, revision };
 }
 const recordName = (kind, it) => (kind === 'fact' ? `事实：${it.text}` : `悬念 ${it.id}：${it.text}`);
@@ -568,7 +631,7 @@ function recordNoteEl(kind, where) {
   if (n.error) return el('div', { class: 'record-note bad', role: 'status' }, el('span', { class: 'said' }, n.error));
   if (n.text) return el('div', { class: 'record-note', role: 'status' }, el('span', { class: 'said' }, n.text));
   const it = n.item;
-  const still = (n.kind === 'fact' ? book.state.removed?.facts.some((f) => f.scene === it.scene && f.text === it.text)
+  const still = (n.kind === 'fact' ? book.state.removed?.facts.some((f) => f.scene === it.scene && f.text === it.text && f.kind === it.kind && f.holder === it.holder)
     : book.state.removed?.hooks.some((h) => h.id === it.id && h.opened === it.opened && h.text === it.text && h.evidence === it.evidence));
   if (!still || recordRef(n.kind, it).revision !== n.ref.revision) return null;
   return el('div', { class: 'record-note', role: 'status' },
@@ -695,7 +758,7 @@ function relationsPane() {
             : el('button', { type: 'button', class: 'small', onclick: () => addToRelations(line) }, '写定')),
       el('div', { class: 'text' }, r.relation),
       ...history.map((x) => el('div', { class: 'sub' }, `之前：${x.relation}（第 ${x.since}–${x.until - 1} 场）`)),
-      r.evidence ? el('div', { class: 'sub' }, `原文：“${r.evidence}”`) : null));
+      r.origin ? evidenceLink(r.origin, r.evidence) : r.evidence ? el('div', { class: 'sub' }, `原文：“${r.evidence}”`) : null));
   }
   return out;
 }
@@ -723,7 +786,9 @@ function genreCheckPanel() {
   if (!r) return box;
 
   const v = (s) => s.findings.filter((f) => f.kind === '违反').length;
-  const bad = r.scenes.filter((s) => v(s) || s.error);
+  const violations = r.scenes.filter((s) => v(s));
+  const incomplete = r.scenes.filter((s) => s.error || s.truncated);
+  const bad = r.scenes.filter((s) => v(s) || s.error || s.truncated);
   const doubtful = r.scenes.filter((s) => !v(s) && !s.error && s.findings.length);
   // 模型提了、但引用在正文里对不上（小模型常常转述而不是照抄）：没有计入，可也不能和“没有问题”的场次混在一起
   const uncounted = r.scenes.filter((s) => !s.error && !s.findings.length && s.dropped > 0);
@@ -735,7 +800,8 @@ function genreCheckPanel() {
   box.append(el('div', { class: 'gc-summary' }, `${when} 查过 ${r.scenes.length} 场`,
     r.partial ? el('span', { class: 'tag warn' }, checking ? '检查中' : '没查完') : null,
     // 没查完的时候不说“没有场次超出约定”：那只是查到的这一部分
-    r.scenes.length && (bad.length || !r.partial) ? el('span', { class: `tag ${bad.length ? 'bad' : 'good'}` }, bad.length ? `${bad.length} 场超出约定` : '没有场次超出约定') : null,
+    incomplete.length ? el('span', { class: 'tag warn' }, incomplete.length + ' 场没查全') : null,
+    r.scenes.length && (violations.length || (!r.partial && !incomplete.length && !r.outdated)) ? el('span', { class: `tag ${violations.length ? 'bad' : 'good'}` }, violations.length ? `${violations.length} 场超出约定` : '没有场次超出约定') : null,
     doubtful.length ? el('span', { class: 'tag warn' }, `${doubtful.length} 场存疑`) : null,
     uncounted.length ? el('span', { class: 'tag warn' }, `${uncounted.length} 场有没计入的`) : null,
     hooks.length ? el('span', { class: 'tag bad' }, `悬念 ${hooks.length} 条`) : null,
@@ -750,10 +816,11 @@ function genreCheckPanel() {
     el('div', { class: 'row' }, el('span', { class: 'name' }, `第 ${s.index} 场`),
       v(s) ? el('span', { class: 'tag bad' }, `超出 ${v(s)} 处`) : null,
       s.findings.length - v(s) ? el('span', { class: 'tag warn' }, `存疑 ${s.findings.length - v(s)} 处`) : null,
-      s.error ? el('span', { class: 'tag warn' }, '没查成') : null),
+      s.error ? el('span', { class: 'tag warn' }, '没查成') : null,
+      s.truncated ? el('span', { class: 'tag warn' }, '只查了开头，需重查') : null),
     ...s.findings.map((f) => el('div', { class: 'text' }, `${f.kind === '违反' ? '✗' : '?'} “${f.evidence}”——${f.reason}`)),
     s.dropped > 0 ? el('div', { class: 'sub' }, `（模型另提了 ${s.dropped} 条，引用在正文里找不到或者重复，没有计入）`) : null);
-  if (bad.length) box.append(el('div', { class: 'section-title' }, `超出约定的场次（${bad.length}）`), ...bad.map(sceneItem));
+  if (bad.length) box.append(el('div', { class: 'section-title' }, incomplete.length ? '超出约定或没查全的场次' : `超出约定的场次（${bad.length}）`), ...bad.map(sceneItem));
   if (doubtful.length) box.append(el('details', {}, el('summary', {}, `只有存疑的场次（${doubtful.length}）`), ...doubtful.map(sceneItem)));
   if (uncounted.length) box.append(el('details', {}, el('summary', {}, `模型提过、但没有计入的场次（${uncounted.length}）：可以打开自己看一眼`), ...uncounted.map(sceneItem)));
 
@@ -1009,19 +1076,86 @@ async function openScene(index, hit) {
   try {
     const s = await readScene(index);
     if (request !== readerRequest || tab !== fromTab || (hit && hit.request !== searchSequence)) return;
+    if (hit?.origin && !validEvidence(s, hit.origin, hit.quote)) {
+      addCard('原文已变化').append(el('div', { class: 'error' }, '请刷新资料后重新选择出处。'));
+      return;
+    }
     if (hit && sceneTarget(s.meta).revision !== hit.revision) return resetBookSearch('本场已更新，请重新搜索。');
     $('readerQuery').value = hit?.term ?? '';
     showReader(s);
     $('reader').showModal();
-    if (hit) {
+    if (hit?.origin) showEvidence(hit.origin);
+    else if (hit) {
       const first = readerView.hits.findIndex((h) => h.number === hit.paragraph);
       if (first >= 0 && readerView.paragraphs[hit.paragraph - 1]?.start === hit.start) showHit(first);
       else readerNote('该处原文已变化，请重新搜索。', true);
     } else $('reader').querySelector('.body').scrollTop = 0;
   } catch (e) {
     if (request !== readerRequest || tab !== fromTab || (hit && hit.request !== searchSequence)) return;
-    if (hit && e.status === 404) resetBookSearch('该场已删除，请重新搜索。');
+    if (hit && !hit.origin && e.status === 404) resetBookSearch('该场已删除，请重新搜索。');
     else addCard('未能打开本场').append(el('div', { class: 'error' }, e.message));
+  }
+}
+
+function validEvidence(scene, origin, quote) {
+  return typeof quote === 'string' && quote.length > 0 && scene.index === origin.scene &&
+    sceneTarget(scene.meta).revision === origin.revision && Number.isInteger(origin.start) && Number.isInteger(origin.end) &&
+    origin.start >= 0 && origin.end <= scene.rawText.length && scene.rawText.slice(origin.start, origin.end) === quote;
+}
+
+function showEvidence(origin) {
+  const view = readerView;
+  for (const p of view.paragraphs) {
+    const lo = Math.max(p.start, origin.start) - p.start;
+    const hi = Math.min(p.end, origin.end) - p.start;
+    if (lo >= hi) continue;
+    const mark = el('mark', {}, p.original.slice(lo, hi));
+    p.prose.replaceChildren(p.original.slice(0, lo), mark, p.original.slice(hi));
+    view.hits.push({ mark, number: p.number });
+  }
+  $('readerPrev').disabled = $('readerNext').disabled = view.hits.length < 2;
+  showHit(0);
+}
+
+function sceneStory(meta) {
+  const lines = [];
+  if (meta.turn) {
+    for (const [key, label] of [['choice', '选择'], ['cost', '代价'], ['result', '预期结果']]) {
+      if (!meta.turn[key]) continue;
+      const proof = meta.performed?.find((p) => p.field === key);
+      lines.push(el('div', { class: 'mem-line' }, el('span', { class: 'tag' }, label), meta.turn[key],
+        proof ? evidenceLink(proof.origin, proof.evidence, '成稿') : el('span', { class: 'tag warn' }, meta.performed ? '未找到证据' : '未核对')));
+    }
+  }
+  const events = (book?.state.hooks ?? []).flatMap((h) => (h.events ?? [])
+    .filter((e) => e.origin.scene === meta.index && e.origin.revision === sceneTarget(meta).revision)
+    .map((e) => ({ id: h.id, ...e })));
+  const missing = meta.plannedHooks?.filter((id) => !events.some((e) => e.id === id));
+  if (missing?.length) lines.push(el('div', { class: 'mem-line' }, '计划推进，尚未核实 · ' + missing.join('、')));
+  for (const change of meta.changes ?? []) {
+    lines.push(el('div', { class: 'trail' }, evidenceLink(change.causeAt, change.cause, '起因'), evidenceLink(change.effectAt, change.effect, '结果')));
+  }
+  for (const e of events) lines.push(evidenceLink(e.origin, e.evidence, e.id + ' · ' + { answer: '回答', retract: '推翻', progress: '推进' }[e.kind]));
+  return lines.length ? [el('details', {}, el('summary', {}, '本场计划与剧情变化'), lines)] : [];
+}
+
+async function toggleAcceptance(view) {
+  if (view !== readerView || view.pending || busy || view.edit) return;
+  view.pending = true;
+  updateReaderControls();
+  try {
+    const response = await post('/api/accept', { index: view.index, revision: view.revision, accept: !view.acceptedAt, previous: view.acceptedAt ?? null });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error ?? '未能确认采纳状态。');
+    view.acceptedAt = result.acceptedAt;
+    view.acceptButton.textContent = view.acceptedAt ? '取消采纳' : '采纳这场';
+    readerNote(view.acceptedAt ? '已采纳本场。' : '已取消采纳。');
+    await refresh();
+  } catch (e) {
+    readerNote(e.message, true);
+  } finally {
+    view.pending = false;
+    updateReaderControls();
   }
 }
 
@@ -1030,6 +1164,11 @@ function showReader(s) {
   readerView = view;
   $('readerTitle').textContent = `第 ${s.index} 场 · ${num(s.chars)} 字`;
   $('readerSummary').textContent = s.meta.summary;
+  $('readerStory').replaceChildren(...sceneStory(s.meta));
+  view.acceptedAt = s.meta.acceptedAt;
+  if (s.meta.source === 'generated') view.acceptButton = el('button', {
+    type: 'button', class: 'small', onclick: () => toggleAcceptance(view),
+  }, view.acceptedAt ? '取消采纳' : '采纳这场');
   // 正则索引和 slice 使用相同的 UTF-16 偏移。空行、段首缩进和 CRLF 仍在原文件中。
   for (const match of s.rawText.matchAll(/[^\r\n]+/g)) {
     if (!match[0].trim()) continue;
@@ -1051,7 +1190,7 @@ function showReader(s) {
         el('div', { class: 'draft' }, el('div', { class: 'prose diff' }, ...diffNodes(s.diff ?? []))));
     },
   }, `对照我写的${s.meta.assist?.mode === 'expand' ? '框架' : '原稿'}`) : null;
-  $('readerActions').replaceChildren(...[compare, view.last.index === s.index ? sceneActions(s.meta, true) : null].filter(Boolean));
+  $('readerActions').replaceChildren(...[view.acceptButton, compare, view.last.index === s.index ? sceneActions(s.meta, true) : null].filter(Boolean));
   $('readerRemove').hidden = view.last.index === s.index;
   $('readerTruncate').textContent = view.last.index === s.index ? '删除最后一场' : '从本场删到书末';
   readerNote('');
@@ -1108,6 +1247,7 @@ function updateReaderControls() {
   if (!view) return;
   const blocked = busy || view.pending;
   $('readerClose').disabled = view.pending;
+  if (view.acceptButton) view.acceptButton.disabled = blocked || !!view.edit;
   $('readerRemove').disabled = $('readerTruncate').disabled = blocked;
   for (const p of view.paragraphs) p.button.disabled = blocked;
   const edit = view.edit;

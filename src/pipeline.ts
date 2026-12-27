@@ -8,7 +8,7 @@ import { writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { z } from 'zod';
 import { addressCheck, buildFamily, callGuide, kinGuard, type AddressFinding, type AddressResult } from './address.js';
-import { type Book, type Config, type State, StateSchema, sceneRevision } from './book.js';
+import { type Book, type Config, type State, type Turn, StateSchema, sceneRevision, TurnSchema } from './book.js';
 import { CHECK_RULES, LIMITS, Sections, fill, loadPrompt } from './context.js';
 import { LlmError, type Llm } from './llm.js';
 import {
@@ -18,9 +18,17 @@ import {
 import { JudgeSchema, countIssues, type Check, type Issue } from './metrics.js';
 import { authoredLines, findCharacter, mergeCharacters, mergeRelations, type MergeNote } from './relations.js';
 import { matchRemovedHooks, removedAgain } from './removed.js';
+import { ClaimSchema, FactClaimSchema, checkFact, ground, locate, modality, relationProof, supportedDescription, supersede, type Source } from './world.js';
+import { ChangeClaimSchema, UpdateSchema, recordChanges, recordUpdates, repeatedHook, threadFocus } from './threads.js';
+import { directionViolations, mistakenEndingCheck, paragraphToRepair, questionLimit, stopAtEnding, TopicSchema, topicChecks } from './intent.js';
+import { changedBinding } from './bindings.js';
+import { selectFacts } from './selector.js';
+import { AliasClaimSchema, recordAliases } from './entities.js';
+import { extractJson, type ExtractionSlot } from './extraction-cache.js';
+import { reviewStory, type Admission } from './story-review.js';
 import { Memory, namesIn, type Query } from './retrieve.js';
 import {
-  clip, clipWhole, countChars, diffText, leakedNotes, normalize, numbersGrounded, numbersNotIn, quoteFound, repetition, singleSpaced, splitAtSentences, tailParagraphs, type RepetitionReport,
+  clip, clipWhole, countChars, diffText, leakedNotes, normalize, numbersGrounded, numbersNotIn, repetition, singleSpaced, splitAtSentences, tailParagraphs, type RepetitionReport,
 } from './text.js';
 
 export const PlanSchema = z.object({
@@ -31,21 +39,32 @@ export const PlanSchema = z.object({
   advanceHooks: z.array(z.string()),
   mustAvoid: z.array(z.string()),
   ending: z.string(),
+  turn: TurnSchema.optional(),
 });
 export type Plan = z.infer<typeof PlanSchema>;
+// 生成时明确要求返回这些字段。旧提示词和旧运行记录缺字段时仍可以读。
+const PlanResponse = PlanSchema.extend({ turn: TurnSchema.default({ choice: '', cost: '', result: '' }) });
 
 /** 每条悬念和事实都要带一句原文依据，由代码核对依据是否真的在原文里。 */
-const ClaimSchema = z.object({ text: z.string(), evidence: z.string() });
 export const ExtractSchema = z.object({
   summary: z.string(),
   characters: z.array(z.object({ name: z.string(), aliases: z.array(z.string()).default([]), status: z.string(), traits: z.string() })),
   newHooks: z.array(ClaimSchema),
-  resolvedHooks: z.array(z.string()),
-  facts: z.array(ClaimSchema),
+  /** 旧提示词可能只交回编号，保留在拒收记录中，不能直接结案。 */
+  resolvedHooks: z.array(z.string()).default([]),
+  hookUpdates: z.array(UpdateSchema).optional(),
+  entityLinks: z.array(AliasClaimSchema).optional(),
+  changes: z.array(ChangeClaimSchema).optional(),
+  facts: z.array(FactClaimSchema),
   /** a 是 b 的 relation。加入人物关系之前的提取结果没有这一项 */
   relations: z.array(z.object({ a: z.string(), b: z.string(), relation: z.string(), evidence: z.string() })).default([]),
 });
 export type Extract = z.infer<typeof ExtractSchema>;
+const ExtractResponse = ExtractSchema.extend({
+  hookUpdates: z.array(UpdateSchema).default([]),
+  changes: z.array(ChangeClaimSchema).default([]),
+  entityLinks: z.array(AliasClaimSchema).default([]),
+});
 
 /** evidence 只有“作者在这一场删掉过”没收的条目带：它在这份正文里引的依据（重写收拾删除记录时用，见 session.ts 的 settleRemoved） */
 export interface Rejected { kind: string; text: string; reason: string; evidence?: string }
@@ -114,29 +133,41 @@ export function applyExtract(
   /** 记人物关系时，作者在 relations.md 里写定的行；null 表示不记人物关系 */
   relations: { authored: string[] } | null = { authored: [] },
   removedHook = matchRemovedHooks(state.removed, index),
+  options: { revision?: string; offset?: number; review?: Admission } = {},
 ): { next: State; rejected: Rejected[]; merged: MergeNote[] } {
   const next: State = structuredClone(state);
   const rejected: Rejected[] = [];
   const merged: MergeNote[] = [];
-  const grounded = (kind: string, c: { text: string; evidence: string }): boolean => {
-    if (!numbersGrounded(c.text, sceneText)) {
-      rejected.push({ kind, text: c.text, reason: '数字或日期和正文对不上' });
-      return false;
-    }
-    if (!quoteFound(c.evidence, sceneText)) {
-      rejected.push({ kind, text: c.text, reason: `给的依据在正文里找不到：“${clip(c.evidence, 30)}”` });
-      return false;
-    }
-    return true;
-  };
+  const src: Source = { text: sceneText, index, revision: options.revision ?? randomUUID(), offset: options.offset ?? 0 };
+  const { review } = options;
+  if (review?.error) rejected.push({ kind: '证据核对', text: '第 ' + index + ' 场', reason: review.error });
+  const names = [...new Set([...state.characters, ...ex.characters].map((c) => c.name).filter(Boolean))];
+  const descriptions = ex.characters.map((c) => ({
+    name: c.name, status: supportedDescription(c.status, src, c.name, names), traits: supportedDescription(c.traits, src, c.name, names),
+  }));
+  const characters = ex.characters.map((c, i) => ({
+    ...c, status: descriptions[i]!.status?.value ?? '', traits: descriptions[i]!.traits?.value ?? '',
+  }));
 
   if (relations) {
-    mergeCharacters(next, ex.characters, sceneText, index, rejected, merged, relations.authored);
+    mergeCharacters(next, characters, sceneText, index, rejected, merged, relations.authored);
     // 亲属关系和已经记下的对不上的不收：记错一条，称呼检查就会给出错的改法，提示词里也自相矛盾
     const guard = ex.relations.length ? kinGuard(next, relations.authored) : undefined;
-    mergeRelations(next, ex.relations, sceneText, index, relations.authored, rejected, guard);
+    const supported = ex.relations.flatMap((r) => {
+      const proof = relationProof(next, src, r);
+      if (proof) return [{ ...r, ...proof }];
+      rejected.push({ kind: '人物关系', text: r.a + '是' + r.b + '的' + r.relation,
+        reason: '需要能直接证明两人关系的叙述原句' });
+      return [];
+    });
+    mergeRelations(next, supported, sceneText, index, relations.authored, rejected, guard);
+    for (const relation of next.relations) {
+      if (relation.since !== index || relation.origin) continue;
+      const raw = supported.find((r) => r.evidence === relation.evidence);
+      if (raw) relation.origin = raw.origin;
+    }
   } else {
-    for (const c of ex.characters) {
+    for (const c of characters) {
       const name = c.name.trim();
       if (!name || !sceneText.includes(name)) {
         rejected.push({ kind: '人物', text: name, reason: '正文里没有这个名字' });
@@ -152,45 +183,78 @@ export function applyExtract(
       }
     }
   }
+  for (const item of descriptions) {
+    const person = findCharacter(next.characters, item.name);
+    if (!person) continue;
+    for (const field of ['status', 'traits'] as const) {
+      const proof = item[field];
+      if (proof && person[field] === clip(proof.value.trim(), 60)) {
+        person[field === 'status' ? 'statusProof' : 'traitsProof'] = { origin: proof.origin, evidence: proof.evidence };
+      }
+    }
+  }
+  // 人物改用全名后，沿用已有认知。删除记录也要随同更新，避免别名绕开作者的选择。
+  for (const m of merged) for (const fact of [...next.facts, ...(next.removed?.facts ?? [])]) {
+    if (fact.holder === m.from) fact.holder = m.into;
+  }
+  recordAliases(next, ex.entityLinks ?? [], src, rejected);
   // 改稿以后重新提取这一场时，作者在这一场删掉过的那一条不再收（见 removed.ts）
-  const removedBefore = (kind: 'fact' | 'hook', c: { text: string; evidence: string }): boolean => {
-    const claim = { text: clip(c.text.trim(), 60), evidence: c.evidence };
+  const removedBefore = (kind: 'fact' | 'hook', c: { text: string; evidence: string; holder?: string; kind?: string }): boolean => {
+    const claim = { ...c, text: clip(c.text.trim(), 100) };
     const matches = kind === 'hook' ? removedHook(claim, sceneText) : removedAgain(state.removed, kind, index, claim, sceneText);
     if (!matches) return false;
-    rejected.push({ kind: kind === 'fact' ? '事实' : '新悬念', text: c.text, reason: REMOVED_BEFORE, evidence: clip(c.evidence.trim(), 60) });
+    rejected.push({ kind: kind === 'fact' ? '事实' : '新悬念', text: c.text, reason: REMOVED_BEFORE, evidence: clip(c.evidence.trim(), 280) });
     return true;
   };
-  for (const h of ex.newHooks) {
+  recordUpdates(next, src, (ex.hookUpdates ?? []).slice(0, 10), review?.hooks ?? new Set(), rejected, review?.visibleHooks);
+  const occurrences = new Map<string, number>();
+  for (const [i, h] of ex.newHooks.slice(0, 5).entries()) {
     const text = h.text.trim();
-    if (text && grounded('新悬念', h) && !removedBefore('hook', h)) {
-      next.hooks.push({
-        id: `H${next.nextHookId++}`, text: clip(text, 60), status: 'open', opened: index, evidence: clip(h.evidence.trim(), 60),
-      });
+    if (!text) continue;
+    const key = JSON.stringify([text, h.evidence]);
+    const n = occurrences.get(key) ?? 0;
+    occurrences.set(key, n + 1);
+    const proof = ground(src, h, '新悬念', rejected, n);
+    if (!proof || removedBefore('hook', h)) continue;
+    const same = repeatedHook(next, text, index) ?? next.hooks.find((h) => h.id === review?.duplicates.get(i));
+    if (same || text.length > 100) {
+      rejected.push({ kind: '新悬念', text, reason: same ? '已记录在 ' + same.id : '悬念太长，请拆开记录' });
+      continue;
     }
+    next.hooks.push({ id: 'H' + next.nextHookId++, text, status: 'open', opened: index, ...proof });
   }
-  // 只能解决这一场之前就开着的悬念：模型猜中下一个编号时，不能把这一场刚埋下的标成已解决
-  const openBefore = new Set(state.hooks.filter((h) => h.status === 'open' && h.opened < index).map((h) => h.id));
   for (const raw of ex.resolvedHooks) {
-    const hook = openBefore.has(raw.trim()) ? next.hooks.find((x) => x.id === raw.trim() && x.status === 'open') : undefined;
-    if (hook) {
-      hook.status = 'resolved';
-      hook.resolved = index;
-    } else {
-      rejected.push({ kind: '已解决的悬念', text: raw, reason: '没有这个未解决的悬念编号' });
+    const open = state.hooks.some((h) => h.id === raw.trim() && h.opened < index && h.status === 'open');
+    rejected.push({ kind: '已解决的悬念', text: raw, reason: open ? '只有编号，没有答案和原文依据' : '没有这个未解决的悬念编号' });
+  }
+  for (const [i, f] of ex.facts.slice(0, 5).entries()) {
+    if (removedBefore('fact', f)) continue;
+    const fact = checkFact(next, src, { ...f, evidence: review?.factQuotes.get(i) ?? f.evidence }, rejected, review?.facts.has(i));
+    if (!fact) continue;
+    if (review?.checkedFacts.has(i) && !review.facts.has(i)) {
+      rejected.push({ kind: '事实', text: f.text, evidence: f.evidence, reason: '独立核对未能确认这条结论' });
+      continue;
     }
+    if (f.replaces?.trim()) {
+      const old = review?.visibleFacts.has(f.replaces) ? next.facts[Number(f.replaces.slice(1))] : undefined;
+      if (!old || !review?.facts.has(i) || !supersede(old, fact, next)) {
+        rejected.push({ kind: '变更', text: f.text, reason: '无法确认被替代的旧记录，保留原状态' });
+        continue;
+      }
+    }
+    if (!next.facts.some((x) => x.scene === index && x.text === fact.text && x.holder === fact.holder && x.kind === fact.kind)) next.facts.push(fact);
   }
-  for (const f of ex.facts.slice(0, 5)) {
-    const text = f.text.trim();
-    if (text && grounded('事实', f) && !removedBefore('fact', f)) next.facts.push({ text: clip(text, 60), scene: index, evidence: clip(f.evidence.trim(), 60) });
-  }
+  const changes = recordChanges(src, ex.changes ?? [], rejected, review?.changes ?? new Set(), review?.prior);
   let summary = clip(ex.summary.trim(), 160);
-  if (!summary || !numbersGrounded(summary, sceneText)) {
-    if (summary) rejected.push({ kind: '摘要', text: summary, reason: '数字或日期和正文对不上，改用正文开头代替' });
+  const unsupported = rejected.some((r) => r.kind === '事实' && normalize(r.text).length >= 4 && normalize(summary).includes(normalize(r.text)));
+  if (!summary || !numbersGrounded(summary, sceneText) || unsupported) {
+    if (summary) rejected.push({ kind: '摘要', text: summary, reason: unsupported ? '含未核实的结论，改用原文' : '数字或日期和正文对不上，改用正文开头代替' });
     // 原样收下的稿子可能是 CRLF 换行：留着 \r 的话，终端里打印这一行会回到行首把前面盖掉
     summary = `（未通过核对）${clip(sceneText.replace(/\r\n?|\n/g, ' '), 100)}`;
   }
   next.scenes.push({
-    index, source, chars: countChars(sceneText), summary, createdAt: new Date().toISOString(), revision: randomUUID(),
+    index, source, chars: countChars(sceneText), summary, createdAt: new Date().toISOString(), revision: src.revision,
+    ...(changes.length ? { changes } : {}),
     ...(metrics ? { metrics } : {}),
   });
   return { next: StateSchema.parse(next), rejected, merged };
@@ -242,6 +306,7 @@ export function sanitizePlan(plan: Plan, state: State): { plan: Plan; rejected: 
       newCharacter: clip(plan.newCharacter, 20),
       advanceHooks,
       ending: fit(plan.ending, 150),
+      ...(plan.turn ? { turn: { choice: fit(plan.turn.choice, 70), cost: fit(plan.turn.cost, 70), result: fit(plan.turn.result, 70) } } : {}),
       mustAvoid: plan.mustAvoid.slice(0, 6).map((m) => fit(m, 60)),
     },
     rejected,
@@ -290,6 +355,7 @@ interface Focus {
   /** 人物关系按这些人挑（不给就用 chars） */
   relChars?: string[];
   hooks: string[];
+  facts?: string[];
   /** 另外放进来的最早几条未解决悬念（规划时用，让老伏笔有机会被回收） */
   oldestHooks?: number;
   /** 附上相关原文时，单独传作者写下的方向。空串仍按情节词检索。 */
@@ -305,7 +371,8 @@ function memorySections(s: Sections, mem: Memory, f: Focus): Sections {
     .picked('characters', mem.characters, { max: LIMITS.characters, query: f.query, pinned: f.chars, newestShare: 0.4 })
     .picked('relations', mem.relations, { max: LIMITS.relations, query: f.query, pinned: mem.relationPins(f.relChars ?? f.chars) })
     .picked('hooks', mem.hooks, { max: LIMITS.hooks, query: f.query, pinned: f.hooks, newestShare: 0.3, oldest: f.oldestHooks ?? 0 })
-    .picked('facts', mem.facts, { max: LIMITS.facts, query: f.query, newestShare: 0.35 })
+    .picked('facts', mem.facts, { max: LIMITS.facts, query: f.query, pinned: f.facts, newestShare: 0.35 })
+    .story(mem, f.query)
     .picked('summaries', mem.summaries, { max: LIMITS.summaries, query: f.query, newestShare: 0.6, display: 'oldest' });
 }
 
@@ -403,7 +470,10 @@ function loreInto(s: Sections, entries: LoreEntry[], sources: string[], replace 
   return r;
 }
 
-export interface CheckResult { counted: Issue[]; dropped: Check[]; sections: Sections; lore: LoreSection }
+const TurnCheck = JudgeSchema.extend({ performed: TurnSchema.default({ choice: '', cost: '', result: '' }) });
+const TopicCheck = TurnCheck.extend({ topics: TopicSchema });
+const turnText = (t: Turn) => '选择：' + t.choice + '\n代价：' + t.cost + '\n结果：' + t.result;
+export interface CheckResult { counted: Issue[]; dropped: Check[]; sections: Sections; lore: LoreSection; performed?: Turn }
 
 /**
  * 一致性检查：让模型对照前文资料（固定规则、作者意图、开头、人物、词条、事实、摘要）找矛盾。
@@ -411,7 +481,7 @@ export interface CheckResult { counted: Issue[]; dropped: Check[]; sections: Sec
  */
 export async function checkScene(
   book: Book, llm: Llm, state: State, scene: string, step = 'check', preferChars: string[] = [],
-  mem?: Memory, context = '',
+  mem?: Memory, context = '', direction = '', turn?: Turn,
 ) {
   const opening = await openingText(book, state);
   // 检查的提示词里没有【最近的原文】，所以最近几场的原文也要能找到：mem 要用不跳过最近原文的那一份
@@ -422,7 +492,7 @@ export async function checkScene(
   for (const [i, chunk] of chunks.entries()) {
     try {
       const label = i === 0 ? step : `${step}-part-${i + 1}`;
-      parts.push(await checkScenePart(book, llm, state, chunk, label, preferChars, mem, context, opening));
+      parts.push(await checkScenePart(book, llm, state, chunk, label, preferChars, mem, context, opening, direction, turn, scene));
     } catch (e) {
       if (!(e instanceof LlmError) || chunks.length === 1) throw e;
       errors.push(`第 ${i + 1}/${chunks.length} 段：${e.message}`);
@@ -437,7 +507,7 @@ export async function checkScene(
 }
 
 async function checkScenePart(
-  book: Book, llm: Llm, state: State, scene: string, step: string, preferChars: string[], mem: Memory, context: string, opening: string,
+  book: Book, llm: Llm, state: State, scene: string, step: string, preferChars: string[], mem: Memory, context: string, opening: string, direction: string, turn: Turn | undefined, fullScene: string,
 ): Promise<CheckResult> {
   // 查询以新写的这一场为主：要找的是和它说的事情有关的旧资料
   const query = mem.query([{ text: scene, weight: 1 }, { text: context, weight: 1 }]);
@@ -450,6 +520,7 @@ async function checkScenePart(
     .picked('characters', mem.characters, { max: LIMITS.characters, query, pinned: chars, newestShare: 0.4 })
     .picked('relations', mem.relations, { max: LIMITS.relations, query, pinned: mem.relationPins(chars) })
     .picked('facts', mem.facts, { max: LIMITS.facts, query, newestShare: 0.35 })
+    .story(mem, query)
     .picked('summaries', mem.summaries, { max: LIMITS.summaries, query, newestShare: 0.6, display: 'oldest' });
   // 上一场的结尾固定放进去：新的一场是接着它写的，谁在场、什么时候、东西在谁手里，最容易在交界的地方写岔
   const last = state.scenes.at(-1)?.index;
@@ -457,15 +528,22 @@ async function checkScenePart(
   s.passages(mem, query, '', tail);
   // 词条按新写的这一场提到的挑：正文违反了作者写定的写法，也算矛盾
   const lore = loreInto(s, parseLore(await book.controlDoc('lore')).entries, [scene, context]);
-  s.text('scene', scene, LIMITS.scene);
+  s.text('direction', direction, LIMITS.direction).text('turn', turn ? turnText(turn) : '', LIMITS.turn).text('scene', scene, LIMITS.scene);
+  const limit = questionLimit(direction);
+  s.text('scope', limit ? '作者限制了提问范围“' + limit + '”。另填 topics，逐条摘出受限制人物实际说出的问句 evidence。verdict 填范围内、越界或不确定。reason 说明问的是哪件事。新开话题算越界。作者指定的原句、其他人物的提问、心中所想不算越界。' : '', LIMITS.scope);
   // 裁判引用的“资料”只能来自真正发给它的这几段
-  const reference = ['rules', 'genre', 'intent', 'opening', 'characters', 'relations', 'lore', 'facts', 'summaries', 'passages'].map((k) => s.vars[k]).join('\n');
+  const reference = ['rules', 'genre', 'intent', 'direction', 'opening', 'characters', 'relations', 'lore', 'facts', 'entities', 'perspectives', 'outcomes', 'summaries', 'passages'].map((k) => s.vars[k]).join('\n');
   const out = await llm.json(
     // 模型有时把每条理由写得很长，1500 token 会被截断成不合法的 JSON
     { step, prompt: fill(await loadPrompt(book, 'check'), s.vars), temperature: 0.1, maxTokens: 3000 },
-    JudgeSchema,
+    limit ? TopicCheck : turn ? TurnCheck : JudgeSchema,
   );
-  return { ...countIssues(out.checks, scene, reference), sections: s, lore };
+  const topics = 'topics' in out ? topicChecks(direction, scene, TopicSchema.parse(out.topics)) : [];
+  // 计划从不作为判断矛盾的资料。成稿取证要和计划分开保存。
+  const mistakes = out.checks.filter((c) => mistakenEndingCheck(direction, fullScene, c));
+  const checked = countIssues([...out.checks.filter((c) => !mistakes.includes(c)), ...topics], scene, reference);
+  return { ...checked, dropped: [...checked.dropped, ...mistakes], sections: s, lore,
+    performed: 'performed' in out ? TurnSchema.parse(out.performed) : undefined };
 }
 
 /**
@@ -525,8 +603,9 @@ const GUIDE_LEAD = '称呼各叫各的，不要跟着别人改：';
 
 /** advanceHooks：规划说这一场要推进的悬念，固定放进去 */
 export async function extract(
-  book: Book, llm: Llm, state: State, sceneText: string, mem?: Memory, advanceHooks: string[] = [],
-): Promise<{ ex: Extract; sections: Sections }> {
+  book: Book, llm: Llm, state: State, sceneText: string, mem?: Memory, advanceHooks: string[] = [], slot?: ExtractionSlot,
+  pendingScenes?: ReadonlyMap<number, string | null>,
+): Promise<{ ex: Extract; sections: Sections; review: Admission }> {
   mem ??= await Memory.load(book, state);
   // 用这一场正文去找：正文里出现的人物必须在，被这一场回答了的老悬念也要能看到，才能标成已解决。
   // 规划要推进的悬念固定放进去：书长了、未解决的悬念多了以后，只靠检索常常找不回来，这一场回答了也标不成已解决
@@ -537,12 +616,16 @@ export async function extract(
     // 已知的关系也给它看：没变的就不用再写，变了的才写
     .picked('relations', mem.relations, { max: LIMITS.relations, query, pinned: mem.relationPins(names) })
     .picked('hooks', mem.hooks, { max: LIMITS.hooks, query, pinned: advanceHooks, newestShare: 0.3 })
+    .picked('closedHooks', mem.closedHooks, { max: LIMITS.closedHooks, query, pinned: advanceHooks, newestShare: 0.25 })
+    .picked('entities', mem.entities, { max: LIMITS.entities, query, newestShare: 0.2 })
+    .picked('priorChanges', mem.priorChanges, { max: LIMITS.priorChanges, query, newestShare: 0.35 })
+    .picked('previousFacts', mem.previousFacts, { max: LIMITS.previousFacts, query, newestShare: 0.15 })
     .text('scene', sceneText, LIMITS.scene);
-  const ex = await llm.json(
-    { step: 'extract', prompt: fill(await loadPrompt(book, 'extract'), s.vars), temperature: 0.2, maxTokens: 1500 },
-    ExtractSchema,
+  const ex = await extractJson(book, llm, slot,
+    { step: 'extract', prompt: fill(await loadPrompt(book, 'extract'), s.vars), temperature: 0.2, maxTokens: 2600 },
+    ExtractResponse,
   );
-  return { ex, sections: s };
+  return { ex, sections: s, review: await reviewStory(book, llm, state, ex, sceneText, s, slot, pendingScenes) };
 }
 
 export const relationOptions = async (book: Book, cfg: Config) =>
@@ -552,6 +635,7 @@ export const relationOptions = async (book: Book, cfg: Config) =>
 export async function extractSceneState(
   book: Book, llm: Llm, before: State, text: string, index: number, source: 'generated' | 'imported',
   relations: Awaited<ReturnType<typeof relationOptions>>, mem?: Memory, advanceHooks: string[] = [],
+  revision: string = randomUUID(), replay = false, pendingScenes?: ReadonlyMap<number, string | null>,
 ) {
   const parts: { ex: Extract; sections: Sections }[] = [];
   const summaries: string[] = [];
@@ -559,10 +643,14 @@ export async function extractSceneState(
   const merged: MergeNote[] = [];
   const chunks = splitAtSentences(text.trim(), LIMITS.scene);
   const removedHook = matchRemovedHooks(before.removed, index);
+  const changes: NonNullable<State['scenes'][number]['changes']> = [];
+  let offset = text.length - text.trimStart().length;
   let next = before;
   for (const [i, chunk] of chunks.entries()) {
-    const part = await extract(book, llm, next, chunk, i === 0 ? mem : undefined, advanceHooks);
-    const applied = applyExtract(next, part.ex, chunk, index, source, undefined, relations, removedHook);
+    const part = await extract(book, llm, next, chunk, i === 0 ? mem : undefined, advanceHooks, { index, part: i, replay }, pendingScenes);
+    const applied = applyExtract(next, part.ex, chunk, index, source, undefined, relations, removedHook, { offset, revision, review: part.review });
+    offset += chunk.length;
+    changes.push(...(applied.next.scenes.at(-1)!.changes ?? []));
     next = applied.next;
     parts.push(part);
     rejected.push(...applied.rejected);
@@ -572,6 +660,7 @@ export async function extractSceneState(
   }
   const scene = next.scenes.at(-1)!;
   scene.chars = countChars(text);
+  if (changes.length) scene.changes = changes;
   if (parts.length > 1) {
     const share = Math.max(1, Math.floor(160 / parts.length) - 1);
     scene.summary = clip(summaries.map((s) => clipWhole(s, share)).join(' '), 160);
@@ -677,10 +766,10 @@ const PAST_END_MAX = 100;
 // 仅去掉行首编号。“3.14米”和“3、4个人”开头的数仍是正文。
 const OUTLINE_NUMBER = /^[ \t\u3000]*(?:[（(][\d０-９一二三四五六七八九十百]+[)）]|[\d０-９]+[.．](?![\d０-９])|[\d０-９一二三四五六七八九十百]+(?:、(?![\d０-９])|[)）])|[①-⑳])/gm;
 
-/** 作者在框架里用引号写好的话（6 个字以上的） */
+/** 作者在框架里用引号写好的话，包括带否定的短句 */
 function quotedLines(draft: string): string[] {
   const quotes = /“([^”\r\n]+)”|「([^」\r\n]+)」|『([^』\r\n]+)』|"([^"\r\n]+)"|(?<![a-z0-9])'([^'\r\n]+)'(?![a-z0-9])/gi;
-  return [...draft.matchAll(quotes)].map((m) => (m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5])!).filter((q) => normalize(q).length >= 6);
+  return [...draft.matchAll(quotes)].map((m) => (m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5])!).filter((q) => normalize(q).length >= 6 || /没有|并未|不曾|从未|不是|没去|不许|不能|不去|不知/.test(q));
 }
 
 /** 仅当证据和它在这一版所在的分句都是作者原话，才把矛盾留给作者处理。 */
@@ -722,6 +811,8 @@ export function assistProblems(mode: AssistMode, draft: string, text: string, st
     if (changed.length) problems.push(`有原稿里没有的数字或日期：${changed.slice(0, 4).join('、')}`);
     const dropped = numbersNotIn(draft, text, { countQuantities: true });
     if (dropped.length) problems.push(`少了原稿里的数字或日期：${dropped.slice(0, 4).join('、')}`);
+    const swapped = !changed.length && !dropped.length && changedBinding(draft, text, inDraft);
+    if (swapped) problems.push('数字和原稿对应不上：' + clip(swapped, 48));
     if (missing.length) problems.push(`少了原稿里的人物：${missing.join('、')}`);
     const extra = inText.filter((n) => !inDraft.includes(n));
     if (extra.length) problems.push(`多了原稿里没有的人物：${extra.join('、')}`);
@@ -731,8 +822,9 @@ export function assistProblems(mode: AssistMode, draft: string, text: string, st
     const dropped = numbersNotIn(outline, text, { countQuantities: true });
     if (dropped.length) problems.push(`框架里的数字或日期没写进去：${dropped.slice(0, 4).join('、')}`);
     if (missing.length) problems.push(`框架里的人物没写进去：${missing.join('、')}`);
-    // 真模型扩写时把作者写好的一句问话换成了别的话：引号里的话要照用（改个别字不算）
-    const unused = quotedLines(draft).filter((q) => !quoteFound(q, text));
+    // 真模型扩写时把作者写好的一句问话换成了别的话：只容许排版空白不同，否定词不能模糊匹配
+    const rendered = text.replace(/\s/gu, '');
+    const unused = quotedLines(draft).filter((q) => !rendered.includes(q.replace(/\s/gu, '')));
     if (unused.length) problems.push(`框架里写好的话没用上：${unused.slice(0, 3).map((q) => `“${clip(q, 30)}”`).join('、')}`);
     // 写好的话没用上时，框架的结尾认不准，不再报多写
     const past = unused.length ? '' : writtenPastEnd(draft, text);
@@ -848,17 +940,25 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
   const allowedPairs = requestedLorePairs(lore.entries, `${usedDirection.replace(/\s*\n\s*/g, '，')}\n${focusDoc}${outline ? `\n${outline}` : ''}`, assist?.draft);
   if (allowedPairs.length) emit({ type: 'step', text: `${assist ? '原稿、要求' : '方向'}或当前重点里把${conflictSummary(allowedPairs)}写在了一起：这一场不查这几处词条冲突` });
   const offLore = (text: string) => loreConflicts(lore.entries, text).filter((c) => !allowedPairs.some((a) => a.name === c.name && a.term === c.term));
+  const threads = threadFocus(state, focusDoc, usedDirection);
+  const selectedFacts = await selectFacts(book, cfg, mem, usedDirection || (assist ? assist.draft : focusDoc), llm, (text) => emit({ type: 'step', text }));
+  if (selectedFacts.length) emit({ type: 'step', text: '按作者要求补选了 ' + selectedFacts.length + ' 条已有记录。' });
   const planSections = await baseSections(book, state, cfg, recent, mem, {
     query: mem.query([{ text: direction, weight: 3 }, { text: focusDoc, weight: 1 }, { text: recentTail, weight: 1 }]),
     chars: namesIn(state, direction, focusDoc, recentTail),
-    hooks: [],
-    oldestHooks: 3,
+    hooks: [...threads.priority, ...threads.older].map((h) => h.id),
+    oldestHooks: 2,
+    facts: selectedFacts,
     // 规划也要看得到较早的原文：人物的来历、物件的细节常常只在原文里（没被记成事实），
     // 规划看不到就自己编一个，写作再照着规划写错（评测里“许平是爷爷教语文时的学生”9 本书都写错了）
     passageDirection: usedDirection,
   });
   // 方向、当前重点、最近原文的结尾里提到的词条优先，其次是规划提示词里别的地方提到的：
   // 规划常常自己把前文、事实里的专业词拿来安排情节，只按方向找的话多数词条它看不到
+  planSections.list('threadsToAdvance', [
+    ...threads.priority.map((h) => (threads.held.has(h.id) ? '暂不揭晓 ' : '作者提到 ') + h.id + '：' + h.text),
+    ...threads.older.filter((h) => !threads.held.has(h.id)).map((h) => '可考虑推进 ' + h.id + '：' + h.text),
+  ], LIMITS.threadsToAdvance);
   const planSources = [direction, focusDoc, recentTail, Object.values(planSections.vars).join('\n')];
   const planLore = loreInto(planSections, lore.entries, planSources);
   const planTemplate = await loadPrompt(book, 'plan');
@@ -877,11 +977,11 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
       temperature: 0.7,
       maxTokens: 1200,
     },
-    PlanSchema,
+    PlanResponse,
   ));
   let rawPlan = await callPlan('plan', '');
   let { plan, rejected: planRejected } = sanitizePlan(rawPlan, state);
-  const planBody = (p: Plan) => [p.goal, ...p.beats, p.ending].join('\n');
+  const planBody = (p: Plan) => [p.goal, ...p.beats, ...Object.values(p.turn ?? {}), p.ending].join('\n');
   // 规划和词条冲突：带着那条词条重新规划一次。写作是照着规划写的，规划错了再靠重写改回来要贵得多。
   // mustAvoid 不查：那里写的本来就是不能出现的内容
   const firstPlanConflicts = offLore(planBody(plan));
@@ -915,7 +1015,7 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
   // 2. 写作，代码查重，不合格就带着问题重写，最后选最好的一版
   // 写作：按规划去找，计划里的人物和要推进的悬念必须在
   // 辅助创作：按作者的原稿去找前文资料
-  const planText = assist ? assist.draft : [plan.goal, ...plan.beats, plan.ending].join('\n');
+  const planText = assist ? assist.draft : planBody(plan);
   const hookTexts = state.hooks.filter((h) => plan.advanceHooks.includes(h.id)).map((h) => h.text).join('\n');
   const writeSections = await baseSections(book, state, cfg, recent, mem, {
     query: mem.query([
@@ -926,6 +1026,7 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
     // 计划里提到的人（“她想起死去的父亲”）也算：不在场的人常常被提起
     relChars: [...new Set([...plan.characters, ...namesIn(state, planText)])],
     hooks: plan.advanceHooks,
+    facts: selectedFacts,
     passageDirection: usedDirection,
   });
   // 词条：计划里提到的优先，其次是方向和最近原文的结尾，最后是写作提示词里别的地方提到的
@@ -937,7 +1038,7 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
   }
   const found = writeSections.recovered();
   if (Object.keys(found).length) {
-    const NAMES: Record<string, string> = { characters: '人物', hooks: '悬念', facts: '事实', summaries: '摘要', passages: '原文' };
+    const NAMES: Record<string, string> = { perspectives: '人物认知', outcomes: '剧情变化', characters: '人物', hooks: '悬念', facts: '事实', summaries: '摘要', passages: '原文' };
     emit({ type: 'step', text: `从前文找回：${Object.entries(found).map(([k, n]) => `${NAMES[k] ?? k} ${n} 条`).join('、')}` });
   }
   const writeStep = assist?.mode ?? 'write';
@@ -949,11 +1050,14 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
   /** 作者原稿里就有的句子：查出来和前文对不上，也不让模型改，只告诉作者 */
   const fromAuthor = assist ? authorEvidence(assist.draft) : () => false;
   const planVars = {
+    direction: usedDirection || '（按计划写）',
+    turn: plan.turn ? turnText(plan.turn) : '（按情节需要）',
     goal: plan.goal,
     beats: plan.beats.map((b, i) => `${i + 1}. ${b}`).join('\n'),
     planCharacters: clip([...plan.characters, plan.newCharacter.trim()].filter(Boolean).join('、') || '（按情节需要）', 160),
     ending: plan.ending,
-    mustAvoid: plan.mustAvoid.map((m) => `- ${m}`).join('\n') || '（无）',
+    held: state.hooks.filter((h) => threads.held.has(h.id)).slice(0, 4).map((h) => '\n暂不揭晓：' + clip(h.text, 84)).join(''),
+    mustAvoid: plan.mustAvoid.map((m) => '- ' + m).join('\n') || '（无）',
     sceneChars: String(target),
   };
   // 称呼检查：家谱按写这一场之前的人物关系建，每一版都用同一份
@@ -962,7 +1066,9 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
   const addressRuns: (AddressResult & { attempt: number })[] = [];
   /** 这一场前几版查出的叫错，重写提示里的“各人该怎么叫”按它们写 */
   const addrFindings: AddressFinding[] = [];
-  const attempts: (AttemptInfo & { text: string; score: number; checked: boolean; unusable: string })[] = [];
+  const expectedTurn = plan.turn && Object.values(plan.turn).some(Boolean) ? plan.turn : undefined;
+  const turnRecords = new Map<number, Turn[]>();
+  const attempts: (AttemptInfo & { text: string; score: number; checked: boolean; unusable: string; blocked: string[] })[] = [];
   const checks: { attempt: number; counted: Issue[]; dropped: Check[]; error?: string }[] = [];
   let checkTrace: Sections['trace'] | undefined;
   /** 每次一致性检查给它看了哪些词条 */
@@ -990,7 +1096,14 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
       emit({ type: 'step', text: '检查和前文有没有矛盾' });
       try {
         checkMem ??= await Memory.load(book, state, { passages: true, skipText: openingClip });
-        const chk = await checkScene(book, llm, state, text, `check-${attempt}`, plan.characters, checkMem, planText);
+        const chk = await checkScene(book, llm, state, text, `check-${attempt}`, plan.characters, checkMem, planText, usedDirection, expectedTurn);
+        const performed = chk.parts.flatMap((p) => p.performed ? [p.performed] : []);
+        if (expectedTurn && performed.length && !chk.errors.length) {
+          turnRecords.set(attempt, performed);
+          for (const k of ['choice', 'cost', 'result'] as const) {
+            if (expectedTurn[k] && !performed.some((t) => t[k].trim() && text.includes(t[k]))) penalty += 0.15;
+          }
+        }
         checkTrace = chk.parts.flatMap((p) => p.sections.trace);
         for (const { lore } of chk.parts) checkLore.push({ attempt, used: lore.used, cut: lore.cut });
         const error = chk.errors.join('；');
@@ -1022,6 +1135,12 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
     return { issues, problems, penalty };
   };
   let retryNote = '';
+  let repair: ReturnType<typeof paragraphToRepair>;
+  const cast = state.characters.flatMap((c) => [c.name, ...(c.aliases ?? [])]);
+  const authorConflicts = (issues: Issue[] | undefined, text: string) => (issues ?? []).filter((i) =>
+    !fromAuthor(i, text) && i.type === '矛盾' && i.fact.trim().length >= 4 &&
+    usedDirection.includes(i.fact.trim()) && text.includes(i.evidence.trim())
+  );
   /** 前几版查出的矛盾（不含称呼） */
   const earlierIssues: Issue[] = [];
   // 查重和照抄：除了最近的 8000 字，写作提示词里给模型看过的开头片段和较早场次的原文也算，
@@ -1053,15 +1172,41 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
     const doing = assist ? ASSIST_NAME[assist.mode] : '写作';
     emit({ type: 'step', text: attempt === 1 ? doing : assist ? `重新${doing}（第 ${attempt} 版）` : `重写（第 ${attempt} 版）` });
     emit({ type: 'draft', attempt });
-    const rec = await llm.call({
+    const generate = () => llm.call({
       step: `${writeStep}-${attempt}`,
       prompt: fill(writeTemplate, { ...writeSections.vars, ...planVars, ...assistVars, retryNote }),
       maxTokens: Math.ceil((target / CHARS_PER_TOKEN) * 2) + 300,
       onDelta: (d) => emit({ type: 'delta', text: d }),
     });
+    let rec: Awaited<ReturnType<typeof generate>> | undefined;
+    if (repair) {
+      emit({ type: 'step', text: '上一版只有一个段落需要改，保留其他段落。' });
+      const { prefix, line, suffix, problem } = repair;
+      const prompt = fill(await loadPrompt(book, 'repair'), {
+        line, problem: clip(problem, LIMITS.problem), before: tailParagraphs(prefix, LIMITS.before), after: clip(suffix, LIMITS.after), direction: usedDirection,
+      });
+      try {
+        const alt = await llm.call({ step: 'repair-' + attempt, prompt, maxTokens: Math.max(200, line.length * 2), temperature: 0.3 });
+        const replacement = alt.output.trim();
+        if (alt.stopReason !== 'length' && replacement && !/[\n\r]/.test(replacement)
+          && replacement.length <= Math.max(160, line.length * 2) && !prefix.includes(replacement) && !suffix.includes(replacement)) {
+          rec = { ...alt, output: prefix + replacement + suffix };
+          emit({ type: 'delta', text: rec.output });
+        }
+      } catch (e) {
+        if (!(e instanceof LlmError)) throw e;
+      }
+      repair = undefined;
+      if (!rec) emit({ type: 'step', text: '没有拿到可单独替换的一段，按原要求重新写。' });
+    }
+    rec ??= await generate();
     let text = singleSpaced(rec.output);
     const problems: string[] = [];
-    if (rec.stopReason === 'length') {
+    const stopped = assist ? text : stopAtEnding(usedDirection, text);
+    if (stopped !== text) {
+      emit({ type: 'step', text: '已在作者指定的末句停笔，省去模型在这句话后面续写的部分。' });
+      text = stopped;
+    } else if (rec.stopReason === 'length') {
       const end = Math.max(text.lastIndexOf('。'), text.lastIndexOf('！'), text.lastIndexOf('？'), text.lastIndexOf('”'));
       if (end > 0) text = text.slice(0, end + 1);
       problems.push('写到长度上限被截断');
@@ -1079,6 +1224,10 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
     if (assist?.mode !== 'polish' && chars < target * 0.5) problems.push(`只有 ${chars} 字`);
     const kept = assist ? keptShare(assist.mode, text, assist.draft) : undefined;
     if (assist) problems.push(...assistProblems(assist.mode, assist.draft, text, state, kept));
+    const constraints = directionViolations(usedDirection, text, cast);
+    const blocked = problems.filter((p) => /^(框架里写好的话没用上|数字和原稿对应不上)/.test(p));
+    blocked.push(...constraints.map((v) => v.reason));
+    problems.push(...constraints.map((v) => v.reason));
     const leaks = modelLeaks(text);
     if (leaks.length) problems.push(`正文里出现了写作资料的说法：${leaks.slice(0, 3).map((l) => `“${clip(l.snippet.trim(), 30)}”`).join('、')}`);
     // 词条：触发词和“不能同段出现”的词写在了同一段；或者把词条的原话整句搬进了正文
@@ -1110,7 +1259,12 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
       problems.push(...d.problems);
       score += d.penalty;
     }
-    attempts.push({ attempt, chars, selfRepeat: rep.selfRepeat, overlapPrev: rep.overlapPrev, copyChars: rep.longestCopy.length, problems, ...(issues ? { issues } : {}), ...(conflicts.length ? { loreConflicts: conflicts } : {}), ...(kept !== undefined ? { kept } : {}), text, score, checked, unusable });
+    const violations = authorConflicts(issues, text).map((i) => ({ reason: i.claim, at: text.indexOf(i.evidence.trim()) }));
+    blocked.push(...violations.map((v) => v.reason));
+    if (!assist && (problems.length === constraints.length || (issues?.length && violations.length === issues.length))) {
+      repair = paragraphToRepair(text, [...constraints, ...violations]);
+    }
+    attempts.push({ blocked, attempt, chars, selfRepeat: rep.selfRepeat, overlapPrev: rep.overlapPrev, copyChars: rep.longestCopy.length, problems, ...(issues ? { issues } : {}), ...(conflicts.length ? { loreConflicts: conflicts } : {}), ...(kept !== undefined ? { kept } : {}), text, score, checked, unusable });
     if (problems.length === 0) break;
     const guide = addrInfo && addrFindings.length ? callGuide(addrInfo, addrFindings, namesIn(state, text)) : '';
     for (const c of conflicts) if (!loreSeen.some((x) => x.name === c.name && x.term === c.term)) loreSeen.push(c);
@@ -1123,7 +1277,11 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
     for (const i of issues ?? []) if (i.type !== '称呼' && !earlierIssues.some((e) => e.fact === i.fact && e.evidence === i.evidence)) earlierIssues.push(i);
   }
   // 分数一样时取前面的版本
-  const lowest = () => attempts.reduce((a, b) => (b.score < a.score ? b : a));
+  const lowest = () => {
+    const eligible = attempts.filter((a) => !a.unusable && !a.blocked.length);
+    const usable = attempts.filter((a) => !a.unusable);
+    return (eligible.length ? eligible : usable.length ? usable : attempts).reduce((a, b) => b.score < a.score ? b : a);
+  };
   let best = lowest();
   // 每一版都不能用：不保存，书不变。空的一场、整场复读存下来，比这一次没写成更糟
   if (best.unusable) {
@@ -1131,7 +1289,7 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
       + (assist ? `你的${assist.mode === 'polish' ? '原稿' : '框架'}没有动，可以再试一次，或者原样收下` : '可以换个方向，或者把篇幅调小再试'));
   }
   // 没过代码检查的版本没查称呼和矛盾，分数可能反而比查过的低：要保存它，先补查，再重新比
-  while (!best.checked && (addrInfo || cfg.consistencyCheck)) {
+  while (!best.blocked.length && !best.checked && (addrInfo || cfg.consistencyCheck)) {
     emit({ type: 'step', text: `第 ${best.attempt} 版没过代码检查，没查称呼和矛盾，但分数最低：保存前补查` });
     const d = await deepCheck(best.attempt, best.text);
     best.checked = true;
@@ -1139,7 +1297,12 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
     best.problems.push(...d.problems);
     best.score += d.penalty;
     if (d.issues) best.issues = d.issues;
+    best.blocked.push(...authorConflicts(d.issues, best.text).map((i) => i.claim));
     best = lowest();
+  }
+  if (best.blocked.length) {
+    const problem = new Error('未满足作者的明确要求，未存入正文。' + best.blocked.join('。'));
+    throw await withFailedScene(book, index, best.text, llm.calls.slice(firstCall), problem);
   }
   if (best.loreConflicts?.length) emit({ type: 'step', text: `注意：每一版都有不合词条的地方，保存的这一版里${conflictSummary(best.loreConflicts)}还写在同一段，需要自己改` });
   const bestLeaks = modelLeaks(best.text);
@@ -1165,14 +1328,43 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
     throw await withFailedScene(book, index, best.text, llm.calls.slice(firstCall), e);
   }
   const { next, parts, rejected: exRejected, merged } = extracted;
+  const revealed = next.hooks.find((h) => threads.held.has(h.id) && h.events?.some((e) => e.kind === 'answer' && e.origin.scene === index));
+  if (revealed) {
+    throw await withFailedScene(book, index, best.text, llm.calls.slice(firstCall), new Error('作者要求暂不揭晓的悬念被提前回答，未存入正文。' + revealed.text));
+  }
   next.scenes.at(-1)!.metrics = {
     selfRepeat: best.selfRepeat, overlapPrev: best.overlapPrev, copyChars: best.copyChars, attempts: attempts.length,
+    generationMs: Math.round(performance.now() - t0),
     ...(best.issues ? { issues: best.issues.length } : {}),
   };
   exRejected.forEach((item) => { rejected.push(item); emit({ type: 'rejected', item }); });
   for (const m of merged) emit({ type: 'step', text: `“${m.from}”和“${m.into}”是同一个人，合成一条：${m.into}` });
   // 存下的和规划看到的一样（不超过上限、不带“……”）：重写时沿用它，不会再提示太长
   if (usedDirection) next.scenes.at(-1)!.direction = usedDirection;
+  if (expectedTurn) {
+    const meta = next.scenes.at(-1)!;
+    meta.turn = expectedTurn;
+    const records = turnRecords.get(best.attempt);
+    if (records) {
+      const src = { index, revision: sceneRevision(meta), text: best.text, offset: 0 };
+      meta.performed = [];
+      const missing: string[] = [];
+      for (const field of ['choice', 'cost', 'result'] as const) {
+        if (!expectedTurn[field]) continue;
+        const proof = records.map((r) => locate(src, r[field])).find((p) => p
+          && !['dream', 'uncertain'].includes(modality(src, p.origin, p.evidence))
+          && !/打算|将会|计划|正准备|也许|假如|如果/.test(p.evidence));
+        if (proof) meta.performed.push({ field, ...proof });
+        else missing.push({ choice: '选择', cost: '代价', result: '结果' }[field]);
+      }
+      if (missing.length) emit({ type: 'step', text: '计划里的' + missing.join('、') + '未找到成稿证据，可在本场阅读器中核对。' });
+    }
+  }
+  if (plan.advanceHooks.length) {
+    next.scenes.at(-1)!.plannedHooks = plan.advanceHooks;
+    const missed = plan.advanceHooks.filter((id) => !next.hooks.find((h) => h.id === id)?.events?.some((e) => e.origin.scene === index));
+    if (missed.length) emit({ type: 'step', text: '计划中有悬念没找到推进证据，仍待跟进：' + missed.join('、') });
+  }
 
   // 4. 保存正文和状态，并留下这次运行的完整记录
   // 辅助创作：作者的原稿先存一份，场次里记下文件名，重写时还照它来
@@ -1188,7 +1380,7 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
     revision: sceneRevision(next.scenes.at(-1)!),
     chars: best.chars,
     plan,
-    attempts: attempts.map(({ text: _t, score: _s, checked: _c, unusable: _u, ...a }) => a),
+    attempts: attempts.map(({ text: _t, score: _s, checked: _c, unusable: _u, blocked: _b, ...a }) => a),
     chosenAttempt: best.attempt,
     ...(best.issues ? { issues: best.issues } : {}),
     drafts: attempts.map((a) => a.text),
@@ -1211,6 +1403,7 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
       'extract.json': parts.length === 1 ? parts[0]!.ex : {
         summary: next.scenes.at(-1)!.summary, characters: parts.flatMap((p) => p.ex.characters),
         newHooks: parts.flatMap((p) => p.ex.newHooks), resolvedHooks: parts.flatMap((p) => p.ex.resolvedHooks),
+        hookUpdates: parts.flatMap((p) => p.ex.hookUpdates ?? []), changes: parts.flatMap((p) => p.ex.changes ?? []),
         facts: parts.flatMap((p) => p.ex.facts), relations: parts.flatMap((p) => p.ex.relations),
       },
       ...(cfg.consistencyCheck ? { 'check.json': checks } : {}),
@@ -1435,8 +1628,7 @@ async function importTextLocked(book: Book, llm: Llm, text: string, onEvent: (e:
     const index = (state.scenes.at(-1)?.index ?? 0) + 1;
     onEvent({ type: 'step', text: `导入第 ${k + 1}/${chunks.length} 块（${countChars(chunk)} 字）` });
     try {
-      const { ex } = await extract(book, llm, state, keep ? chunk.trim() : chunk);
-      const { next, rejected: r, merged } = applyExtract(state, ex, chunk, index, 'imported', undefined, await relationOptions(book, cfg));
+      const { next, rejected: r, merged } = await extractSceneState(book, llm, state, keep ? chunk : chunk.trim(), index, 'imported', await relationOptions(book, cfg));
       r.forEach((item) => { rejected.push(item); onEvent({ type: 'rejected', item }); });
       for (const m of merged) onEvent({ type: 'step', text: `“${m.from}”和“${m.into}”是同一个人，合成一条：${m.into}` });
       if (keepGroup) {

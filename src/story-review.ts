@@ -1,0 +1,172 @@
+import { z } from 'zod';
+import type { Book, State, Origin } from './book.js';
+import { fill, loadPrompt, type Sections } from './context.js';
+import { extractJson, type ExtractionSlot } from './extraction-cache.js';
+import { LlmError, type Llm } from './llm.js';
+import type { Extract } from './pipeline.js';
+import { currentWorld } from './world.js';
+import { activeAnswers, hookQuestions, similarQuestion } from './threads.js';
+import { clip, normalize } from './text.js';
+
+export const ReviewSchema = z.object({
+  duplicates: z.array(z.object({ proposal: z.string(), existing: z.string() })).default([]),
+  checks: z.array(z.object({
+    key: z.string(),
+    verdict: z.enum(['confirmed', 'partial', 'uncertain', 'false']),
+    answer: z.string(),
+    missing: z.string(),
+    evidence: z.string(),
+  })),
+});
+
+export interface Admission {
+  hooks: Set<number>;
+  facts: Set<number>;
+  checkedFacts: Set<number>;
+  factQuotes: Map<number, string>;
+  duplicates: Map<number, string>;
+  changes: Set<number>;
+  prior: Map<number, { origin: Origin; evidence: string }>;
+  visibleHooks: Set<string>;
+  visibleFacts: Set<string>;
+  error?: string;
+}
+
+/** 核对只看问题和成稿，不给模型看规划目标和第一轮对答案的猜测。 */
+export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extract, scene: string, s: Sections,
+  slot?: ExtractionSlot, pendingScenes?: ReadonlyMap<number, string | null>) {
+  const shown = (name: string) => s.trace.find((t) => t.name === name)?.picks?.map((p) => p.key) ?? [];
+  const admission: Admission = {
+    hooks: new Set(), facts: new Set(), factQuotes: new Map(), duplicates: new Map(), checkedFacts: new Set(), changes: new Set(),
+    prior: new Map(), visibleHooks: new Set([...shown('hooks'), ...shown('closedHooks')]),
+    visibleFacts: new Set(shown('previousFacts')),
+  };
+  const rows: string[] = [];
+  for (const [i, u] of (ex.hookUpdates ?? []).slice(0, 10).entries()) {
+    if (!admission.visibleHooks.has(u.id)) continue;
+    const h = state.hooks.find((h) => h.id === u.id);
+    if (!h || !scene.includes(u.evidence.trim()) || !u.evidence.includes(u.text.trim())) continue;
+    const q = hookQuestions(h)[u.part - 1];
+    if (!q) continue;
+    const old = activeAnswers(h).get(u.part)?.text;
+    const action = u.kind === 'retract'
+      ? '是否明确推翻原答案' + (old ? '“' + old + '”' : '（旧书，只记录了已解）')
+      : u.kind === 'progress' ? '是否新增了线索“' + clip(u.text, 50) + '”，具体推进了' : '是否明确回答';
+    const refers = u.part > 1 ? '（前一问仅供理解指代：' + clip(hookQuestions(h)[0]!, 60) + '）' : '';
+    rows.push('H' + i + ' ' + action + '“' + clip(q, 80) + '”？' + refers);
+  }
+  for (const [i, f] of ex.facts.slice(0, 5).entries()) {
+    // 原句本身没有推断，保留本地检查。跨句改写、人物认知和状态替代要另查。
+    if (!f.kind && !f.replaces) continue;
+    if (!f.replaces && f.kind === 'world' && f.evidence.includes(f.text) && !/[“”问说梦谎猜]/.test(f.evidence)) continue;
+    admission.checkedFacts.add(i);
+    const old = admission.visibleFacts.has(f.replaces ?? '') ? state.facts[Number(f.replaces!.slice(1))] : undefined;
+    rows.push('F' + i + ' ' + f.kind + ' ' + clip(f.holder ?? '', 20) + '：' + clip(f.text, 100)
+      + (old ? '，并且明确取代“' + clip(old.text, 100) + '”' : ''));
+  }
+  for (const [i, c] of (ex.changes ?? []).slice(0, 3).entries()) {
+    const prior = await previousProof(book, state, c.cause, shown('priorChanges'), admission.visibleFacts, pendingScenes);
+    if (!prior && /^(?:F\d+|C\d+-\d+)$/.test(c.cause)) continue;
+    if (prior) admission.prior.set(i, prior);
+    const cause = prior ? '第' + prior.origin.scene + '场已证实的前因“' + clip(prior.evidence, 140) + '”' : clip(c.cause, 100);
+    rows.push('C' + i + ' 本场是否明确写出这个因果关系？' + cause + ' → ' + clip(c.effect, 100));
+  }
+  if (!rows.length) return admission;
+  const proposals = ex.newHooks.slice(0, 5).map((h, i) => 'N' + i + ' ' + clip(h.text, 100));
+  const dedupe = proposals.length && admission.visibleHooks.size
+    ? [...proposals, s.vars.hooks, s.vars.closedHooks].join('\n') : '';
+  try {
+    const review = await extractJson(book, llm, slot, {
+      step: 'verify-story', temperature: 0, maxTokens: 2600,
+      prompt: fill(await loadPrompt(book, 'verify-story'), { scene, candidates: rows.join('\n'), dedupe }),
+    }, ReviewSchema, 1);
+    for (const pair of review.duplicates ?? []) {
+      if (!/^N[0-4]$/.test(pair.proposal) || !admission.visibleHooks.has(pair.existing)) continue;
+      const n = Number(pair.proposal.slice(1));
+      const h = state.hooks.find((h) => h.id === pair.existing);
+      if (h && ex.newHooks[n] && similarQuestion(ex.newHooks[n]!.text, h.text) && !admission.duplicates.has(n)) {
+        admission.duplicates.set(n, h.id);
+      }
+    }
+    const counts = new Map<string, number>();
+    for (const c of review.checks) counts.set(c.key, 1 + (counts.get(c.key) ?? 0));
+    for (const c of review.checks) {
+      if (counts.get(c.key) !== 1 || c.verdict !== 'confirmed' || c.missing.trim() || !c.evidence.trim()
+        || !scene.includes(c.evidence.trim()) || !rows.some((row) => row.startsWith(c.key + ' '))) continue;
+      const i = Number(c.key.slice(1));
+      const evidence = normalize(c.evidence);
+      const answer = normalize(c.answer);
+      if (!evidence || (!answer && !c.key.startsWith('F'))) continue;
+      const overlaps = (quote: string) => {
+        const orig = normalize(quote);
+        return orig.length >= 4 && evidence.length >= 4 && (orig.includes(evidence) || evidence.includes(orig));
+      };
+      if (c.key.startsWith('H')) {
+        const u = ex.hookUpdates![i]!;
+        // 两次独立读稿须得到同一个答案。核对“谁做的”时不能拿动机或相邻段落作证。
+        const first = normalize(u.text);
+        // 复核引文可能用“他”，但第一段引文必须同时含有这个名字和复核过的那句动作。
+        const grounded = evidence.includes(answer) || (normalize(u.evidence).includes(answer) && /[他她它]/.test(evidence));
+        if (first && grounded && overlaps(u.evidence) &&
+          (first.includes(answer) || answer.includes(first) || (u.kind === 'progress' && evidence.includes(first)))) {
+          admission.hooks.add(i);
+        }
+      } else if (c.key.startsWith('F')) {
+        const f = ex.facts[i]!;
+        // F 的 answer 可以复述候选。实际入库只采用经过 checkFact 验证的连续原句。
+        if (!answer && (!f.kind || f.kind === 'world' || f.replaces)) continue;
+        if (!evidence.includes(answer) && !normalize(f.text).includes(answer)
+          && !(/^[他她它]/.test(evidence) && answer.endsWith(evidence.slice(1)))) continue;
+        const fragments = f.evidence.split(/…+|\.{3,}/).map(normalize).filter(Boolean);
+        if (!overlaps(f.evidence) && !(fragments.length > 1 && fragments.every((t) => evidence.includes(t)))) {
+          // 引文后的叙述可能才标出说话人，或点明此前是梦。两处必须紧邻且能定位到同一个原文区间。
+          if (f.kind !== 'dream' && f.kind !== 'claim') continue;
+          const start = scene.indexOf(f.evidence);
+          const next = scene.indexOf(c.evidence);
+          if (start < 0 || next < start + f.evidence.length || next > start + f.evidence.length + 35
+            || scene.lastIndexOf(f.evidence) !== start || scene.lastIndexOf(c.evidence) !== next) continue;
+          const joined = scene.slice(start, next + c.evidence.length);
+          if (joined.length > 280 || (f.holder && !joined.includes(f.holder))) continue;
+          if (f.kind === 'dream' ? !/梦里|梦境|一场梦/.test(c.evidence) : !/说|传闻|听闻|的话|谎/.test(c.evidence)) continue;
+          admission.factQuotes.set(i, joined);
+        }
+        admission.facts.add(i);
+        // 第二次核对可能给出了含人物姓名的完整原句。只接受确实在原文中的连续引文。
+        if (!admission.factQuotes.has(i) && c.evidence.length <= 280 && (!scene.includes(f.evidence) ||
+          (f.holder && c.evidence.includes(f.holder) && !f.evidence.includes(f.holder)))) {
+          admission.factQuotes.set(i, c.evidence.trim());
+        }
+      } else if (c.key.startsWith('C')) {
+        const change = ex.changes![i]!;
+        if (overlaps(change.effect)) admission.changes.add(i);
+      }
+    }
+  } catch (err) {
+    if (!(err instanceof LlmError)) throw err;
+    admission.error = err.message;
+  }
+  return admission;
+}
+
+/** 跨场只接受本次确实提供过、仍在当前书稿中的证据编号。 */
+async function previousProof(book: Book, state: State, key: string, shown: string[], facts: Set<string>, pendingScenes?: ReadonlyMap<number, string | null>) {
+  const match = /^C(\d+)-(\d+)$/.exec(key);
+  let proof;
+  if (match && shown.includes(key)) {
+    const from = state.scenes.find((s) => s.index === Number(match[1]))?.changes?.[Number(match[2])];
+    if (from) proof = { origin: from.effectAt, evidence: from.effect };
+  } else if (/^F\d+$/.test(key) && facts.has(key)) {
+    const f = state.facts[Number(key.slice(1))];
+    if (f?.origin && f.evidence && currentWorld(f)) proof = { origin: f.origin, evidence: f.evidence };
+  }
+  if (!proof) return;
+  const old = state.scenes.find((s) => s.index === proof.origin.scene);
+  if (!old || (old.revision ?? old.createdAt) !== proof.origin.revision) return;
+  // 编辑、移除章节时新稿还未发布，优先使用同一事务中将要保存的正文。
+  const raw = pendingScenes?.has(old.index) ? pendingScenes.get(old.index)
+    : await book.sceneText(old.index).catch((e: NodeJS.ErrnoException) => {
+      if (e.code !== 'ENOENT') throw e;
+      return undefined;
+    });
+  if (raw?.slice(proof.origin.start, proof.origin.end) === proof.evidence) return proof;
+}

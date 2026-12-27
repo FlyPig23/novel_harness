@@ -7,7 +7,10 @@
  */
 import type { Book, Character, Hook, State } from './book.js';
 import { authoredLines, formsOf, relationItems, relationPins, type RelationItem } from './relations.js';
-import { splitAtSentences } from './text.js';
+import { aliasGroups, withAliases } from './entities.js';
+import { currentWorld, factLabel } from './world.js';
+import { progressText } from './threads.js';
+import { clip, splitAtSentences } from './text.js';
 
 // ---------- 打分 ----------
 
@@ -195,7 +198,7 @@ export function pick(index: Index, o: PickOptions): { lines: string[]; picks: Pi
   if (o.query?.size) {
     const scores = index.score(o.query);
     // 门槛按全部条目里的最高分算：最相关的已经作为最新内容放进来时，剩下沾边的也不能因此过线
-    const top = Math.max(0, ...scores.map((x) => x.score));
+    const top = scores.reduce((n, x) => Math.max(n, x.score), 0);
     const min = top * (o.minRelative ?? 0.25);
     const ranked = items.map((c, i) => ({ c, ...scores[i]! })).filter((x) => x.score > 0 && !chosen.has(x.c.key));
     ranked.sort((a, b) => b.score - a.score);
@@ -266,6 +269,13 @@ export class Memory {
     readonly characters: Index,
     readonly hooks: Index,
     readonly facts: Index,
+    readonly perspectives: Index,
+    readonly outcomes: Index,
+    readonly priorChanges: Index,
+    readonly closedHooks: Index,
+    readonly previousFacts: Index,
+    readonly entities: Index,
+    private readonly aliases: string[][],
     readonly summaries: Index,
     readonly passages: Index,
     /** 人物关系：作者写定的，加上提取记下的；关掉人物关系时是空的 */
@@ -286,7 +296,7 @@ export class Memory {
 
   /** 这一次调用的查询（关掉检索时为空）。 */
   query(parts: { text: string; weight: number }[]): Query {
-    return this.retrieval ? buildQuery(parts, this.keep) : new Map();
+    return this.retrieval ? buildQuery(withAliases(parts, this.aliases), this.keep) : new Map();
   }
 
   /**
@@ -306,7 +316,7 @@ export class Memory {
    */
   passageHints(authorText: string, selectedFacts: readonly Pick[]): Pick[] | undefined {
     const q = this.query([{ text: authorText, weight: 1 }]);
-    if (!q.size || !this.passages.items.length) return undefined;
+    if (!this.retrieval || !this.passages.items.length || (!q.size && !selectedFacts.some((f) => f.why === 'pinned'))) return undefined;
     const hints: Pick[] = [];
     const rare = new Map([...q].filter(([g]) => !this.plotTerms.has(g)));
     if (rare.size) {
@@ -329,12 +339,41 @@ export class Memory {
       .sort((a, b) => b.score - a.score);
     for (const hit of ranked.slice(0, 2)) {
       if (hit.score < ranked[0]!.score * 0.35) break;
-      const fact = this.state.facts[hit.i]!;
+      const fact = this.state.facts[Number(this.facts.items[hit.i]!.key.slice(1))]!;
       const evidence = fact.evidence?.trim();
       if (!evidence) continue;
       const prefix = 'P' + fact.scene + '-';
       const matches = this.passages.items.filter((c) => c.key.startsWith(prefix) && c.text.includes(evidence));
       if (matches.length === 1) hints.push({ key: matches[0]!.key, why: 'evidence', terms: hit.terms });
+    }
+    // 人物认知和存疑的旧记录也能定位原文，但绝不因此晋升为客观事实。
+    const viewpoint = this.perspectives.score(q).map((hit, i) => ({ ...hit, item: this.perspectives.items[i]! }))
+      .filter((hit) => hit.terms.length >= 2).sort((a, b) => b.score - a.score)[0];
+    if (viewpoint) {
+      const fact = this.state.facts[viewpoint.item.order]!;
+      const quote = fact.evidence?.trim();
+      if (quote) {
+        const matches = this.passages.items.filter((c) => c.key.startsWith('P' + fact.scene + '-') && c.text.includes(quote));
+        if (matches.length === 1 && !hints.some((h) => h.key === matches[0]!.key)) {
+          hints.push({ key: matches[0]!.key, why: 'evidence', terms: viewpoint.terms });
+        }
+      }
+    }
+    // 补选的事实可能和作者使用的词完全不重叠。只从该条的原场次取原文。
+    for (const p of selectedFacts.filter((p) => p.why === 'pinned').slice(0, 3)) {
+      const item = this.facts.items.find((f) => f.key === p.key);
+      if (!item) continue;
+      const fact = this.state.facts[item.order]!;
+      const chunks = this.passages.items.filter((c) => c.key.startsWith('P' + fact.scene + '-'));
+      const exact = chunks.filter((c) => fact.evidence && c.text.includes(fact.evidence));
+      let passage = exact.length === 1 ? exact[0] : undefined;
+      // 旧书没有引文，按事实内容在同一场内找最接近的一段。只有名字相同不够。
+      if (!passage && !fact.evidence) {
+        const scores = new Index(chunks, this.keep).score(this.query([{ text: item.text, weight: 1 }]));
+        passage = chunks.map((chunk, i) => ({ chunk, ...scores[i]! })).filter((x) => x.terms.length >= 2)
+          .sort((a, b) => b.score - a.score)[0]?.chunk;
+      }
+      if (passage && !hints.some((h) => h.key === passage!.key)) hints.push({ key: passage.key, why: 'evidence' });
     }
     return hints;
   }
@@ -343,13 +382,57 @@ export class Memory {
     const characters = state.characters.map((c) => ({
       key: c.name, line: characterLine(c), text: [c.name, ...(c.aliases ?? []), c.traits, c.status].join(' '), order: c.lastScene * 10_000 + c.firstScene,
     }));
-    const hooks = state.hooks.filter((h) => h.status === 'open').map((h) => ({
-      key: h.id, line: hookLine(h), text: [h.text, h.evidence ?? ''].join(' '), order: h.opened * 10_000 + Number(h.id.slice(1)),
-    }));
-    const facts = state.facts.map((f, i) => ({
-      key: `F${i}`, line: o.factScenes ? `- ${f.text}（第 ${f.scene} 场）` : `- ${f.text}`, text: [f.text, f.evidence ?? ''].join(' '), order: i,
-    }));
-    const summaries = state.scenes.map((s) => ({ key: `S${s.index}`, line: `第 ${s.index} 场：${s.summary}`, text: s.summary, order: s.index }));
+    const threads = state.hooks.map((h) => {
+      const note = progressText(h);
+      const status = note ? '｜' + note : (h.status === 'resolved' ? '｜旧记录，答案待核实' : '');
+      return { key: h.id, line: hookLine(h) + status, text: [h.text, h.evidence ?? '', note].join(' '), order: h.opened * 10_000 + Number(h.id.slice(1)) };
+    });
+    const hooks = threads.filter((_, i) => state.hooks[i]!.status === 'open');
+    const verifiedIds = new Set(state.hooks.filter((h) => h.events?.length).map((h) => h.id));
+    const closedHooks = threads.flatMap((h, i) => state.hooks[i]!.status === 'resolved'
+      ? [{ ...h, order: state.hooks[i]!.resolved ?? 0 }] : []);
+    const facts: Candidate[] = [];
+    const perspectives: Candidate[] = [];
+    const previous: Candidate[] = [];
+    for (const [i, f] of state.facts.entries()) {
+      const key = 'F' + i;
+      const text = [f.holder, f.text, f.evidence].filter(Boolean).join(' ');
+      const label = '（第 ' + f.scene + ' 场）';
+      const item = { key, text, order: i };
+      if (currentWorld(f)) facts.push({ ...item, line: '- ' + f.text + (o.factScenes ? label : '') });
+      else if (!f.until || o.factScenes) perspectives.push({ ...item, line: '- ' + factLabel(f) + '：' + f.text + label });
+      if (!f.until) previous.push({ ...item, line: key + ' ' + factLabel(f) + '：' + f.text });
+    }
+    // 被推翻的答案和过期状态可能还出现在旧摘要、旧因果里，不能再次当成无条件有效的资料。
+    const expired = new Map<number, number>();
+    const invalid: { scene: number; start: number; end: number }[] = [];
+    for (const f of state.facts) if (f.until) expired.set(f.scene, f.until.scene);
+    for (const h of state.hooks) {
+      const active = new Map<number, NonNullable<typeof h.events>[number]>();
+      for (const e of h.events ?? []) {
+        if (e.kind === 'answer') active.set(e.part, e);
+        if (e.kind !== 'retract') continue;
+        const old = active.get(e.part);
+        if (old) {
+          expired.set(old.origin.scene, e.origin.scene);
+          invalid.push(old.origin);
+        }
+        active.delete(e.part);
+      }
+    }
+    const outcomes: Candidate[] = [
+      ...state.scenes.flatMap((s) => (s.changes ?? []).flatMap((c, i) =>
+        invalid.some((o) => [c.causeAt, c.effectAt].some((a) => o.scene === a.scene && o.end > a.start && o.start < a.end)) ? [] : [{
+        key: 'C' + s.index + '-' + i, order: s.index, text: c.cause + ' ' + c.effect,
+        line: '第' + s.index + '场：' + clip(c.cause, 65) + ' → ' + clip(c.effect, 80),
+      }])),
+      ...closedHooks.filter((h) => verifiedIds.has(h.key)).map((h) => ({ ...h, line: '第' + h.order + '场已解：' + h.line })),
+    ];
+    const summaries = state.scenes.map((s) => {
+      const later = expired.get(s.index);
+      const warning = later ? '（部分结论已在第' + later + '场改变，以新证据为准）' : '';
+      return { key: 'S' + s.index, line: '第 ' + s.index + ' 场' + warning + '：' + s.summary, text: s.summary, order: s.index };
+    });
     const passages: Candidate[] = [];
     if (o.passages) {
       // 切块会整理段间空白。保留标点和数字，以免把意思不同的两段也当成重复。
@@ -365,13 +448,20 @@ export class Memory {
         });
       }
     }
-    const keep = nameBigrams(state.characters.flatMap((c) => [c.name, ...(c.aliases ?? [])]));
-    const plotTerms = new Set([...characters, ...hooks, ...facts, ...summaries].flatMap((c) => bigrams(c.text, keep)));
+    const aliases = aliasGroups(state);
+    const entities = (state.entityLinks ?? []).map((e, i) => ({
+      key: e.id + '/' + i, line: (e.type === 'place' ? '地点 ' : '物件 ') + e.name + '，也称 ' + e.alias,
+      text: e.name + ' ' + e.alias, order: e.origin.scene,
+    }));
+    const keep = nameBigrams([...state.characters.flatMap((c) => [c.name, ...(c.aliases ?? [])]), ...aliases.flat()]);
+    const plotTerms = new Set([...characters, ...hooks, ...facts, ...entities, ...summaries].flatMap((c) => bigrams(c.text, keep)));
     const cfg = await book.config();
     const relations = cfg.relations ? relationItems(state, authoredLines(await book.controlDoc('relations'))) : [];
     const index = (items: Candidate[]) => new Index(items, keep);
+    const changes = outcomes.filter((c) => c.key.startsWith('C')).map((c) => ({ ...c, line: c.key + ' ' + c.line }));
     return new Memory(
-      state, index(characters), index(hooks), index(facts), index(summaries), index(passages),
+      state, index(characters), index(hooks), index(facts), index(perspectives), index(outcomes), index(changes),
+      index(closedHooks), index(previous), index(entities), aliases, index(summaries), index(passages),
       index(relations), relations, plotTerms, cfg.retrieval, keep,
     );
   }

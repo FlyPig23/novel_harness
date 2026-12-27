@@ -2028,7 +2028,9 @@ describe('和别的组配合的三处小改动（#63、#65、#64、#62 的页面
     expect(lines['第 5 场']).not.toContain('没有计入');
     // 概况那一行也看得出来，不会和“没有问题”混在一起
     const summary = textOf(findAll(panel, (n) => n.attrs.class === 'gc-summary')[0]);
-    expect(summary).toContain('2 场超出约定');
+    expect(summary).toContain('1 场超出约定');
+    expect(summary).toContain('1 场没查全');
+    expect(summary).not.toContain('2 场超出约定');
     expect(summary).toContain('1 场有没计入的');
     expect(textOf(panel)).toContain('模型提过、但没有计入的场次（1）');
   });
@@ -2064,5 +2066,41 @@ describe('和别的组配合的三处小改动（#63、#65、#64、#62 的页面
     // 忙的是别的事（比如正在写下一场）：上次确实没查完，照旧说明
     const other = genrePanel(half, { busy: true, busyLabel: '写下一场' });
     expect(textOf(other)).toContain('上次检查没有查完，下面是已经查到的部分；再查一次会接着查');
+  });
+});
+
+describe('剧情记录的出处和当前重点', () => {
+  it('原文、场号、版本、区间缺一不可，同一段有重复文字也只标记指定的那一次', () => {
+    const quote = '钟声响了。';
+    const rawText = '🧷 ' + quote + quote + '\r\n';
+    const origin = { scene: 3, revision: 'r3', start: rawText.lastIndexOf(quote), end: rawText.length - 2 };
+    const scene = { index: 3, meta: { index: 3, revision: 'r3' }, rawText };
+    const { $ } = fakeDom();
+    const prose = fakeNode();
+    const view = { hits: [], paragraphs: [{ number: 1, start: 0, end: rawText.length - 2, original: rawText.trimEnd(), prose }] };
+    const ctx = load(['validEvidence', 'sceneTarget', 'showEvidence'], { el, $, readerView: view, showHit: () => {} });
+    expect(ctx.validEvidence(scene, origin, quote)).toBe(true);
+    for (const patch of [{ scene: 2 }, { revision: 'r2' }, { end: origin.end + 1 }, { start: -1 }]) {
+      expect(ctx.validEvidence(scene, { ...origin, ...patch }, quote)).toBe(false);
+    }
+    expect(ctx.validEvidence(scene, origin, '钟声停了。')).toBe(false);
+    ctx.showEvidence(origin);
+    expect(prose.children[0]).toBe('🧷 ' + quote);
+    expect(textOf(prose.children[1])).toBe(quote);
+    expect(view.hits).toHaveLength(1);
+  });
+
+  it('暂不揭晓和推进主线可以互换，保留作者没保存的其他内容', () => {
+    const docDrafts = { focus: '草稿里原来的话' };
+    const ctx = load(['focusHook'], {
+      docDrafts, book: { focus: '已保存' }, openDocs() {},
+      setDocDraft(_which: string, text: string) { docDrafts.focus = text; },
+    });
+    const h = { id: 'H5', text: '投信人是谁？' };
+    ctx.focusHook(h, true);
+    ctx.focusHook(h, true);
+    expect(docDrafts.focus).toBe('草稿里原来的话\n暂不揭晓 H5 投信人是谁？');
+    ctx.focusHook(h, false);
+    expect(docDrafts.focus).toBe('草稿里原来的话\n推进主线 H5 投信人是谁？');
   });
 });

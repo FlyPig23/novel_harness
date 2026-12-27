@@ -2,3 +2,4 @@ node_modules/
 scratch/
 *.tmp
 .nh-write.lock
+.nh-cache/

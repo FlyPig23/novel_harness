@@ -67,9 +67,17 @@ function absorb(next: State, target: Character, other: Character): void {
   target.firstScene = Math.min(target.firstScene, other.firstScene);
   if (other.lastScene > target.lastScene) {
     target.lastScene = other.lastScene;
-    if (other.status) target.status = other.status;
+    if (other.status) {
+      target.status = other.status;
+      if (other.statusProof) target.statusProof = other.statusProof;
+      else delete target.statusProof;
+    }
   }
-  if (other.traits && !target.traits.includes(other.traits)) target.traits = clip(target.traits ? `${target.traits}；${other.traits}` : other.traits, 80);
+  if (other.traits && !target.traits.includes(other.traits)) {
+    if (!target.traits && other.traitsProof) target.traitsProof = other.traitsProof;
+    else delete target.traitsProof;
+    target.traits = clip(target.traits ? target.traits + '；' + other.traits : other.traits, 80);
+  }
   next.characters.splice(next.characters.indexOf(other), 1);
   for (const r of next.relations) {
     if (r.a === other.name) r.a = target.name;
@@ -196,6 +204,7 @@ export function mergeCharacters(
         if (r.a === target.name) r.a = name;
         if (r.b === target.name) r.b = name;
       }
+      target.id ??= 'person:' + target.name;
       target.name = name;
     }
     for (const other of same) {

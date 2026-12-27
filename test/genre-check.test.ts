@@ -223,17 +223,22 @@ describe('题材检查', () => {
     await expect(checkGenre(empty, fake([]))).rejects.toThrow('还没有任何一场');
   });
 
-  it('单次输入有上限：很长的一场只查前面的部分，很多事实分批查', async () => {
+  it('单次输入有上限：很长的一场逐段查到底，很多事实分批查', async () => {
     const book = await threeScenes();
     const state = await book.state();
-    const long = '林晚在雨里走了很久，一直走到码头。'.repeat(500);              // 约 8,500 字
+    const end = '她用意念抬起整座大楼，悬停在云层上方。';
+    const long = '林晚在雨里走了很久，一直走到码头。'.repeat(500) + end;              // 约 8,500 字
     const facts = Array.from({ length: 300 }, (_, i) => ({ text: `第${i}条已经确立的事实，和别的事实都不一样`, scene: 4 }));
     facts[0]!.text = '她的影子穿过了雨幕。'.repeat(150);
     await book.commit(long, { ...state, scenes: [...state.scenes, meta(4)], facts: [...state.facts, ...facts] });
     const threadAnswer = json({ items: [{ id: 'F3', reason: '影子违背了物理常识' }] });
-    const llm = fake([...Array(4).fill(none), ...Array(15).fill(threadAnswer)]);
+    const llm = fake([...Array(4).fill(none), json({ items: [{ kind: '违反', evidence: end, reason: '超自然能力' }] }), ...Array(15).fill(threadAnswer)]);
     const r = await checkGenre(book, llm);
-    expect(r.scenes[3]!.truncated).toBe(true);
+    expect(r.scenes[3]!.truncated).toBeUndefined();
+    expect(llm.calls[4]!.prompt).toContain(end);
+    expect(r.scenes[3]!.findings).toMatchObject([{ kind: '违反', evidence: end }]);
+    const truncated = { ...r, scenes: [{ ...r.scenes[3]!, findings: [], truncated: true }] };
+    expect(summarize(truncated)).not.toContain('没有场次超出约定');
     expect(r.threadsChecked).toBe(2 + 2 + 300);                          // 两条未解决的悬念、原有的两条事实
     expect((await readGenreCheck(book))?.threads).toEqual([{ kind: 'fact', id: 'F3', text: facts[0]!.text, scene: 4, reason: '影子违背了物理常识' }]);
     const threadCalls = llm.calls.filter((c) => c.step === 'genre-threads');

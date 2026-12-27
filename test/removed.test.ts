@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createModels, fauxAssistantMessage, fauxProvider } from '@earendil-works/pi-ai';
 import { afterEach, describe, expect, it } from 'vitest';
-import { Book, sceneRevision, type SceneMeta, type State } from '../src/book.js';
+import { Book, StateSchema, sceneRevision, type SceneMeta, type State } from '../src/book.js';
 import { checkGenre, readGenreCheck } from '../src/genre-check.js';
 import { Llm } from '../src/llm.js';
 import { editParagraph, removeScene, truncateScenes } from '../src/manuscript.js';
@@ -67,7 +67,12 @@ async function teaBook(upTo = 3): Promise<Book> {
 async function addScene(book: Book, text: string, e: Extract, source: 'imported' | 'generated' = 'generated'): Promise<State> {
   const state = await book.state();
   const { next } = applyExtract(state, e, text, state.scenes.length + 1, source, { attempts: 1, overlapPrev: 0, selfRepeat: 0 });
-  await book.commit(text, next);
+  // 旧书只有 status 和 resolved。删除/放回仍须保留它们，但新提取不能凭编号结案。
+  for (const id of e.resolvedHooks) {
+    const hook = next.hooks.find((h) => h.id === id);
+    if (hook) Object.assign(hook, { status: 'resolved', resolved: state.scenes.length + 1 });
+  }
+  await book.commit(text, StateSchema.parse(next));
   return next;
 }
 
@@ -83,7 +88,7 @@ describe('删掉和放回：只改状态里的事实和悬念', () => {
 
     const gone = removeFact(base, F2B);
     expect(texts(gone)).toEqual([F1.text, F2A.text, F3.text]);
-    expect(gone.removed).toEqual({ facts: [{ ...F2B, evidence: S2B }], hooks: [] });
+    expect(gone.removed).toEqual({ facts: [expect.objectContaining({ ...F2B, evidence: S2B, kind: 'world', origin: expect.objectContaining({ scene: 2 }) })], hooks: [] });
     expect(putBackFact(gone, F2B)).toEqual(base);
 
     // 放回去按场次排，不排到最后
@@ -250,7 +255,7 @@ describe('删掉以后接着用这本书', () => {
     }
     expect(llm.calls[0]!.prompt).toContain(F2A.text);
     const state = await book.state();
-    expect(state.removed).toEqual({ facts: [{ ...F2B, evidence: S2B }], hooks: [expect.objectContaining({ id: 'H3', text: H3.text })] });
+    expect(state.removed).toEqual({ facts: [expect.objectContaining({ ...F2B, evidence: S2B, kind: 'world', origin: expect.objectContaining({ scene: 2 }) })], hooks: [expect.objectContaining({ id: 'H3', text: H3.text })] });
     expect(await statusText(book)).toContain('删掉的：事实 1 条，悬念 1 条');
   });
 
@@ -266,7 +271,7 @@ describe('删掉以后接着用这本书', () => {
     expect(ids(state)).toEqual(['H1']);
     expect(state.removed).toEqual({
       facts: [expect.objectContaining(F1)],
-      hooks: [{ id: 'H2', text: H2.text, status: 'open', opened: 2, evidence: S2B }],
+      hooks: [{ id: 'H2', text: H2.text, status: 'open', opened: 2, evidence: S2B, origin: expect.objectContaining({ scene: 2 }) }],
     });
     // 放回去：还是 H2，未解决
     const put = await book.updateState((s) => putBackHook(putBackFact(s, F1), H2).state);
@@ -498,7 +503,7 @@ describe('对话里的 /find、/remove、/putback（终端和网页的对话框�
     let state = await book.state();
     expect(texts(state)).toEqual([F1.text, F2A.text, F3.text]);
     expect(ids(state)).toEqual(['H1', 'H2']);
-    expect(state.removed).toEqual({ facts: [{ ...F2B, evidence: S2B }], hooks: [expect.objectContaining(H3)] });
+    expect(state.removed).toEqual({ facts: [expect.objectContaining({ ...F2B, evidence: S2B, kind: 'world', origin: expect.objectContaining({ scene: 2 }) })], hooks: [expect.objectContaining(H3)] });
 
     // 再删一次：说它已经删掉了，不报“没找到”
     const again = await say(book, '/remove 一笔欠款');
@@ -614,7 +619,7 @@ describe('网页接口 /api/removed', () => {
       const info = await (await fetch(`${url}api/book`)).json();
       expect(info.state.facts.map((f: { text: string }) => f.text)).toEqual([F1.text, F2A.text, F3.text]);
       expect(info.state.hooks.map((h: { id: string }) => h.id)).toEqual(['H1', 'H2']);
-      expect(info.state.removed.facts).toEqual([{ ...F2B, evidence: S2B }]);
+      expect(info.state.removed.facts).toEqual([expect.objectContaining({ ...F2B, evidence: S2B, kind: 'world', origin: expect.objectContaining({ scene: 2 }) })]);
       expect(info.state.removed.hooks).toMatchObject([H3]);
 
       // 再删一次：已经不在了

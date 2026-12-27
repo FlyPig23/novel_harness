@@ -1,0 +1,154 @@
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { Book, emptyState } from '../src/book.js';
+import { changedBinding, quantityConflict } from '../src/bindings.js';
+import { directionViolations, paragraphToRepair, questionLimit, stopAtEnding, topicChecks } from '../src/intent.js';
+import { assistProblems, failedSceneOf, writeNextScene } from '../src/pipeline.js';
+import { cleanup, fake, tempDir } from './helpers/audit-s.js';
+
+afterEach(cleanup);
+const cast = ['林晚', '周叙'];
+const ending = '最后一句逐字写“你把照片倒过来。”，到这里停笔。';
+const fixture = () => readFile('test/fixtures/clean.txt', 'utf8').then((s) => s.trim());
+const plan = { goal: '开门', beats: ['开门', '合上日记'], characters: [], newCharacter: '', advanceHooks: [], mustAvoid: [], ending: '雨停了。' };
+const ex = { summary: '雨停了。', characters: [], facts: [], newHooks: [], resolvedHooks: [] };
+const seed = async (maxRetries: number) => {
+  const book = await Book.create(await tempDir(), '雨夜', { maxRetries, sceneChars: 500 });
+  await book.setControlDoc('genre', '写实。');
+  return book;
+};
+
+describe('作者原话贯穿写作与验收', () => {
+  it.each([
+    [ending, '电话那头只说：“倒过来。”', false],
+    [ending, '“你把照片倒过来。”电话断了。', false],
+    [ending, '“我想让你把照片倒过来。”', false],
+    [ending, '对方催她：“你把照片倒过来。”', true],
+    ['不要以“雨停了。”结尾', '天空发白。', true],
+    ['最后一句必须是“钟响了七下。”', '钟响了六下。', false],
+    ['号码必须是 6042。', '她记下了号码 160423。', false],
+    ['号码必须是 6042。', '分机 ６０４２。', true],
+    ['必须保留“海水已经退了。”', '海水退了。', false],
+    ['整场留在电话中。', '紧接着是两声短促的忙音。', false],
+    ['电话还通着。', '她没有挂断电话，只听着电话忙音般平稳的电流声。', true],
+    ['不要挂断电话。', '周叙挂断了电话。', false],
+    ['墙上不要挂画。', '周叙挂断了电话。', true],
+    ['林晚决定瞒住照片的事。', '林晚指尖掠过屏幕。“有东西。”她顿了顿，“一张照片。”', false],
+    ['林晚决定瞒住照片的事。', '林晚把照片压好。“没什么。”\n周叙追问：“是照片吗？”', true],
+    ['林晚决定瞒住照片的事。', '林晚心想：“这照片不能让他看。”', true],
+  ] as const)('%s / %s', (direction, scene, ok) => {
+    expect(directionViolations(direction, scene, cast).length === 0).toBe(ok);
+  });
+
+  it('局部修订重查全文，其他段落一字不动', async () => {
+    const before = await fixture();
+    const book = await seed(1);
+    const final = '“你把照片倒过来。”';
+    const llm = fake(plan, before, final, { checks: [] }, ex);
+    const report = await writeNextScene(book, llm, { direction: ending });
+    const after = await book.sceneText(1);
+    expect(report.chosenAttempt).toBe(2);
+    expect(after.trim()).toBe(before.slice(0, before.lastIndexOf('\n') + 1) + final);
+    for (const step of ['plan', 'write-1', 'repair-2', 'check-2']) {
+      expect(llm.calls.find((c) => c.step === step)?.prompt).toContain(ending);
+    }
+    expect(llm.calls.find((c) => c.step === 'check-2')?.prompt).toContain(after.trim());
+    expect(paragraphToRepair(before, [{ reason: 'a', at: 0 }, { reason: 'b', at: before.length - 1 }])).toBeUndefined();
+  });
+
+  it('所有稿都违反指定末句，正文和记忆保持原样，未通过的稿件单独留底', async () => {
+    const before = await fixture();
+    const book = await seed(0);
+    const llm = fake(plan, before);
+    const error = await writeNextScene(book, llm, { direction: ending }).catch((e: unknown) => e);
+    expect(String(error)).toContain('未满足作者');
+    expect((await readFile(join(book.dir, failedSceneOf(error)!), 'utf8')).trim()).toBe(before);
+    expect(await book.state()).toEqual(emptyState());
+  });
+});
+
+describe('数字的归属和引号内的否定', () => {
+  const source = '林晚拿了两把钥匙，周叙拿了三把钥匙。';
+  it('挪动句子不改变归属，互换数值就拦下', () => {
+    const changed = '林晚拿了三把钥匙，周叙拿了两把钥匙。';
+    expect(changedBinding(source, '周叙拿了三把钥匙。林晚拿了两把钥匙。')).toBeUndefined();
+    expect(changedBinding(source, '林晚领走了三把钥匙，周叙领走了两把钥匙。', cast)).toBeTruthy();
+    expect(quantityConflict('林晚拿了三把钥匙', source)).toBe(true);
+    expect(assistProblems('polish', source, changed, emptyState()).join()).toContain('数字和原稿对应不上');
+    expect(changedBinding('时间是12:23。', '时间是23:12。')).toBeTruthy();
+    expect(quantityConflict('温度是15℃', '温度是-15℃')).toBe(true);
+    expect(changedBinding('温度是-15℃', '温度是+15℃')).toBeTruthy();
+  });
+  it('框架中的原话不能把否定改成肯定', () => {
+    const problem = assistProblems('expand', '他说：“我昨天没有去过北岸灯塔。”', '他压低声音，指着门后那把雨伞说：“我昨天确实去过北岸灯塔。”', emptyState());
+    expect(problem.join()).toContain('写好的话没用上');
+  });
+});
+
+describe('对照场次计划验收', () => {
+  it('末句完整时按指定位置停笔，裁判说后面还有文字也要回到原稿核实', async () => {
+    const book = await seed(0);
+    const final = (await fixture()) + '\n“你把照片倒过来。”';
+    const raw = final + '\n林晚握着手机，低头照做了。';
+    const check = { fact: '最后一句逐字写“你把照片倒过来。”', reason: '正文中该句后还有叙述性文字，未在此处停笔。',
+      evidence: '你把照片倒过来。', verdict: '矛盾' };
+    const llm = fake(plan, raw, { checks: [check] }, ex);
+    const report = await writeNextScene(book, llm, { direction: ending });
+    expect((await book.sceneText(1)).trim()).toEqual(final);
+    expect(report.issues).toEqual([]);
+    expect(llm.calls.find((c) => c.step === 'write-1')!.output).toBe(raw);
+    expect(llm.calls.find((c) => c.step === 'check-1')!.prompt).not.toContain('低头照做');
+    const early = '“你把照片倒过来。”\n' + await fixture();
+    expect(stopAtEnding(ending, early)).toBe(early);
+    const repeated = '“你把照片倒过来。”\n' + raw;
+    expect(stopAtEnding(ending, repeated)).toBe(repeated);
+    expect(stopAtEnding('不要以“你把照片倒过来。”结尾', raw)).toBe(raw);
+  });
+
+  it('本场选择、代价和结果只记录能在最终版本找到的原句', async () => {
+    const book = await seed(0);
+    const text = await fixture();
+    const choice = '林晚放下手机，走到窗边';
+    const turn = { choice: '林晚去窗边', cost: '她失去了原件', result: '楼下的人走了' };
+    const llm = fake({ ...plan, turn }, text, { checks: [], performed: { choice, cost: turn.cost, result: '' } }, ex);
+    const report = await writeNextScene(book, llm, { direction: '推进调查' });
+    const state = await book.state();
+    expect(state.scenes[0]!.turn).toEqual(turn);
+    expect(state.scenes[0]!.performed).toEqual([{ field: 'choice', evidence: choice,
+      origin: { scene: 1, revision: report.revision, start: 0, end: choice.length } }]);
+    expect(state.facts).toHaveLength(0);
+    expect(llm.calls.find((c) => c.step === 'check-1')?.prompt).toContain(turn.cost);
+  });
+
+  it('校对提出越界问句时，只收逐字引文并排除作者指定的话', async () => {
+    const direction = '林晚只问值班记录。最后一句逐字写“那你替谁签了字？”';
+    const evidence = '谁封了楼下的路？';
+    const reason = '把话题引到了封路命令';
+    const topics = [evidence, '那你替谁签了字？', '谁丢了那把钥匙？'].map((s) => ({ evidence: s, reason, verdict: '越界' as const }));
+    const line = '林晚问：“' + evidence + '”\n“那你替谁签了字？”';
+    expect(questionLimit('她不只问值班记录。')).toBeUndefined();
+    expect(topicChecks(direction, line, topics).map((x) => x.evidence)).toEqual([evidence]);
+    const book = await seed(0);
+    const llm = fake(plan, (await fixture()) + '\n' + line, { checks: [], topics });
+    await expect(writeNextScene(book, llm, { direction })).rejects.toThrow(reason);
+    expect(await book.state()).toEqual(emptyState());
+  });
+
+  it('暂不揭晓的主线可以推进，但不能直接把答案写进正文', async () => {
+    const book = await seed(0);
+    const old = emptyState();
+    old.nextHookId = 2;
+    old.hooks.push({ id: 'H1', text: '那年谁失踪了？', opened: 1, status: 'open' });
+    old.scenes.push({ index: 1, source: 'imported', summary: '街角有人走失', chars: 7, createdAt: 'r1' });
+    await book.commit('街角有人走失。', old);
+    await book.setControlDoc('focus', '暂不揭晓 H1');
+    const evidence = '那年林晓十五岁，失踪时身上穿的正是那件蓝色校服。';
+    const update = { id: 'H1', part: 1, kind: 'answer', text: '林晓', evidence };
+    const llm = fake(plan, await fixture(), { checks: [] }, { ...ex, hookUpdates: [update] },
+      { checks: [{ key: 'H0', verdict: 'confirmed', answer: '林晓', evidence, missing: '' }] });
+    await expect(writeNextScene(book, llm)).rejects.toThrow('暂不揭晓');
+    expect(llm.calls.find((c) => c.step === 'write-1')!.prompt).toContain('暂不揭晓：那年谁失踪了？');
+    expect(await book.state()).toEqual(old);
+  });
+});

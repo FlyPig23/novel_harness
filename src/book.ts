@@ -4,18 +4,43 @@ import { lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, access, writeFile
 import { basename, join, relative } from 'node:path';
 import { z } from 'zod';
 import { manuscriptJournal, parseProblem, publishManuscript, recoverManuscript, resolvesInside, writeAtomic } from './manuscript-storage.js';
+import { syncAcceptance } from './acceptance.js';
+import { AliasClaimSchema } from './entities.js';
+import { FactKindSchema } from './world.js';
 import { rebase, reopenRemoved } from './removed.js';
 export { writeAtomic } from './manuscript-storage.js';
 
+/** UTF-16 半开区间，与网页段落编辑、搜索共用同一份未整理空白的正文。 */
+export const OriginSchema = z.object({
+  scene: z.number().int().positive(),
+  revision: z.string(),
+  start: z.number().int().nonnegative(),
+  end: z.number().int().positive(),
+});
+export type Origin = z.infer<typeof OriginSchema>;
+const ProofSchema = z.object({ origin: OriginSchema, evidence: z.string() });
 export const CharacterSchema = z.object({
+  /** 初次出现时的名字作为身份键。后来改用全名仍沿用原键。 */
+  id: z.string().optional(),
   name: z.string().min(1),
   /** 正文里对这个人的其他叫法（“二叔”“老许”）；加入称呼之前写的书没有这一项 */
   aliases: z.array(z.string()).optional(),
   traits: z.string(),
   status: z.string(),
+  statusProof: ProofSchema.optional(),
+  traitsProof: ProofSchema.optional(),
   firstScene: z.number().int(),
   lastScene: z.number().int(),
 });
+export const HookEventSchema = z.object({
+  kind: z.enum(['progress', 'answer', 'retract']),
+  /** 从 1 开始。复合问题的每一问有独立的答案，可以单独推翻。 */
+  part: z.number().int().positive(),
+  text: z.string(),
+  evidence: z.string(),
+  origin: OriginSchema,
+});
+export type HookEvent = z.infer<typeof HookEventSchema>;
 export const HookSchema = z.object({
   id: z.string(),
   text: z.string(),
@@ -24,8 +49,28 @@ export const HookSchema = z.object({
   resolved: z.number().int().optional(),
   /** 原文里能找到的依据 */
   evidence: z.string().optional(),
+  origin: OriginSchema.optional(),
+  questions: z.array(z.string()).optional(),
+  events: z.array(HookEventSchema).optional(),
 });
-export const FactSchema = z.object({ text: z.string(), scene: z.number().int(), evidence: z.string().optional() });
+export const FactSchema = z.object({
+  text: z.string(), scene: z.number().int(), evidence: z.string().optional(),
+  /** 旧书的条目没有分类。人物说法和知情范围不当作客观事实。 */
+  kind: FactKindSchema.optional(),
+  holder: z.string().optional(),
+  origin: OriginSchema.optional(),
+  /** 替代事实所在的原文。旧条目仍可用于查历史。 */
+  until: OriginSchema.extend({ evidence: z.string() }).optional(),
+});
+export const TurnSchema = z.object({ choice: z.string(), cost: z.string(), result: z.string() });
+export type Turn = z.infer<typeof TurnSchema>;
+export const TurnProofSchema = z.object({
+  field: z.enum(['choice', 'cost', 'result']), evidence: z.string(), origin: OriginSchema,
+});
+export const ChangeSchema = z.object({
+  cause: z.string(), effect: z.string(), causeAt: OriginSchema, effectAt: OriginSchema,
+});
+export type Change = z.infer<typeof ChangeSchema>;
 /**
  * 人物关系：a 是 b 的 relation（比如 a=周叙，b=林晚，relation=前男友）。
  * 一对人物的关系变了，不改旧的那条，而是给它记上 until，再加一条新的：之前是什么关系也要知道。
@@ -40,6 +85,7 @@ export const RelationSchema = z.object({
   until: z.number().int().optional(),
   /** 原文里能找到的依据 */
   evidence: z.string().optional(),
+  origin: OriginSchema.optional(),
 });
 export const SceneMetaSchema = z.object({
   index: z.number().int().min(1),
@@ -51,6 +97,13 @@ export const SceneMetaSchema = z.object({
   revision: z.string().optional(),
   /** 写这一场时用户给的方向；重写时沿用。辅助创作的场次里是作者对这一次润色、扩写的要求 */
   direction: z.string().optional(),
+  /** 计划与成稿分开存。只有 changes 和悬念的 events 表示正文里的进展。 */
+  turn: TurnSchema.optional(),
+  performed: z.array(TurnProofSchema).optional(),
+  changes: z.array(ChangeSchema).optional(),
+  plannedHooks: z.array(z.string()).optional(),
+  /** 作者可主动确认采纳。换稿或改动正文后重新确认。 */
+  acceptedAt: z.string().optional(),
   /**
    * 辅助创作：这一场是照作者自己写的稿子润色（polish）或者照作者的框架扩写（expand）出来的。
    * draft 是原稿在 drafts/ 里的文件名；重写这一场时还是照这份原稿来。
@@ -64,6 +117,7 @@ export const SceneMetaSchema = z.object({
     /** 和前文连续相同的最长一段有多少字（不算标点）；加入这项检查之前写的场次没有 */
     copyChars: z.number().int().optional(),
     attempts: z.number().int(),
+    generationMs: z.number().int().nonnegative().optional(),
     /** 最终保存的这一版里，一致性检查仍然认为矛盾的条数；没有检查过就没有这一项 */
     issues: z.number().int().optional(),
   }).optional(),
@@ -72,6 +126,7 @@ export const StateSchema = z.object({
   version: z.literal(1),
   scenes: z.array(SceneMetaSchema),
   characters: z.array(CharacterSchema),
+  entityLinks: z.array(AliasClaimSchema.extend({ id: z.string(), origin: OriginSchema })).optional(),
   hooks: z.array(HookSchema),
   facts: z.array(FactSchema),
   /** 加入人物关系之前写的书没有这一项 */
@@ -118,6 +173,10 @@ export const ConfigSchema = z.object({
   consistencyCheck: z.boolean(),
   /** 按这一场要写的内容去找相关的旧资料和旧原文；关掉就只按新旧挑（用来对比检索的效果） */
   retrieval: z.boolean(),
+  /** 可选：在同一个服务上用这个模型补选事实编号。留空不发额外请求。 */
+  retrievalModel: z.string().optional(),
+  /** 改稿重放时允许复用输入完全一致的提取与证据复核。 */
+  extractionCache: z.boolean().optional(),
   /** 记下人物关系，写作和检查时附上出场人物之间的关系；关掉就不记也不附（用来对比效果） */
   relations: z.boolean(),
   /**
@@ -520,6 +579,7 @@ export class Book {
     //（rebase 在留着记录时不改这一项，那是给改稿用的：改稿时解决它的那一场还在）
     const removed = opts.rewriting ? reopenRemoved(state.removed, last.index) : state.removed;
     const prev = rebase(was, removed, last.index, !!opts.rewriting);
+    prev.scenes.forEach((scene, i) => syncAcceptance(scene, state.scenes[i]));
     if (prev.scenes.length !== state.scenes.length - 1 || prev.scenes.at(-1)?.index !== state.scenes.at(-2)?.index) {
       throw new Error(`第 ${last.index} 场的撤回记录和当前状态对不上，没有改动任何文件`);
     }

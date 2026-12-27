@@ -267,10 +267,12 @@ describe('长篇：前面埋下的细节，写到第 200 场还能找回来', ()
     const state = await book.state();
     state.hooks.push({ id: `H${state.nextHookId++}`, text: '灯塔守夜人老周去了哪里', status: 'open', opened: 4 });
     await book.commit((await book.sceneText(200)).trim(), state);
-    const scene = clean.replace('她转身回到客厅。', '她转身回到客厅。她终于知道灯塔守夜人老周去了哪里。');
+    const scene = clean.replace('她转身回到客厅。', '她转身回到客厅。她终于知道灯塔守夜人老周去了哪里。核对完船票，老周确实去了厦门。');
     const plan = json({ goal: '林晚回想往事', beats: ['翻看照片'], characters: ['林晚'], newCharacter: '', advanceHooks: [], mustAvoid: [], ending: '她关了灯' });
-    const extract = json({ summary: '林晚想起老周的去向。', characters: [], newHooks: [], resolvedHooks: [`H${state.nextHookId - 1}`], facts: [] });
-    const llm = fake([plan, scene, json({ checks: [] }), extract]);
+    const extract = json({ summary: '林晚想起老周的去向。', characters: [], newHooks: [], resolvedHooks: [], facts: [],
+      hookUpdates: [{ id: 'H' + (state.nextHookId - 1), kind: 'answer', part: 1, text: '厦门', evidence: '老周确实去了厦门' }] });
+    const review = json({ checks: [{ key: 'H0', verdict: 'confirmed', answer: '厦门', missing: '', evidence: '老周确实去了厦门' }] });
+    const llm = fake([plan, scene, json({ checks: [] }), extract, review]);
     await writeNextScene(book, llm, { sceneChars: 500 });
     expect(llm.calls.find((c) => c.step === 'extract')!.prompt).toContain('灯塔守夜人老周去了哪里');
     expect((await book.state()).hooks.find((h) => h.text === '灯塔守夜人老周去了哪里')!.status).toBe('resolved');

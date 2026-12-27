@@ -106,6 +106,9 @@ describe('改稿、删场重建：原来在这一场解决的悬念固定放进�
     let planted = 0;
     let writing = { prose: '', advance: [] as string[] };
     const llm = scripted((prompt) => {
+      if (prompt.includes('【待核对的项目】')) {
+        return { checks: [{ key: 'H0', verdict: 'confirmed', answer: '地契', missing: '', evidence: '只有一沓用油纸包好的地契' }] };
+      }
       if (prompt.includes('【这段正文】')) {
         const scene = section(prompt, '这段正文');
         const line = section(prompt, '还没解决的悬念').split('\n').find((l) => texts.some((t) => l.endsWith(`：${t}`)));
@@ -116,7 +119,8 @@ describe('改稿、删场重建：原来在这一场解决的悬念固定放进�
         return {
           summary: scene.split('\n')[0]!.slice(0, 40), characters: [], facts: [], relations: [],
           newHooks: [...key, ...OTHERS.filter(([, e]) => scene.includes(e)).map(([text, evidence]) => ({ text, evidence }))],
-          resolvedHooks: reveal && id ? [id] : [],
+          resolvedHooks: [],
+          hookUpdates: reveal && id ? [{ id, part: 1, kind: 'answer', text: '地契', evidence: '只有一沓用油纸包好的地契' }] : [],
         };
       }
       if (prompt.includes('advanceHooks')) {
@@ -225,7 +229,10 @@ describe('删掉的“已解决”悬念：改前面的稿子、删前面的场�
     ];
     for (const [text, e] of scenes) {
       const state = await book.state();
-      await book.commit(text, applyExtract(state, e, text, state.scenes.length + 1, 'generated', { attempts: 1, overlapPrev: 0, selfRepeat: 0 }).next);
+      // 这里验证没有答案记录的旧书。直接建旧版快照，不再让只有编号的提取结果结案。
+      const { next } = applyExtract(state, e, text, state.scenes.length + 1, 'generated', { attempts: 1, overlapPrev: 0, selfRepeat: 0 });
+      if (text === S3) Object.assign(next.hooks[0]!, { status: 'resolved', resolved: 3 });
+      await book.commit(text, next);
     }
     const written = await book.state();
     const hook = written.hooks[0]!;

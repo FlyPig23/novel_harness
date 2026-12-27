@@ -178,6 +178,10 @@ export class Llm {
     this.fetch = transport.fetch;
   }
 
+  private extractionIdentity?: string;
+  /** 不同服务的同名模型也要分开。自定义调用方没有明确标识时不复用。 */
+  cacheIdentity(): string | undefined { return this.extractionIdentity; }
+
   /** 按书的配置连到 OpenAI 兼容服务（默认是本机 Ollama）。 */
   static fromConfig(cfg: Config & { firstTokenTimeoutSec?: number; idleTimeoutSec?: number }): Llm {
     const url = checkEndpoint(cfg);
@@ -210,7 +214,7 @@ export class Llm {
       models: [model],
       api: openAICompletionsApi(),
     }));
-    return new Llm(models, models.getModel('novel', cfg.model)!, cfg.disableThinking, {
+    const llm = new Llm(models, models.getModel('novel', cfg.model)!, cfg.disableThinking, {
       firstTokenTimeoutMs: (cfg.firstTokenTimeoutSec ?? DEFAULT_FIRST_TOKEN_TIMEOUT_SEC) * 1000,
       idleTimeoutMs: (cfg.idleTimeoutSec ?? DEFAULT_IDLE_TIMEOUT_SEC) * 1000,
       // http://（本机或局域网的模型服务）换成自己不设超时的 fetch：Node 内置的 fetch 等响应头、等下一段数据都最多 300 秒，
@@ -218,6 +222,10 @@ export class Llm {
       // 所以不换，只让它别跟随重定向；代价是那条路上实际能等的时间是“配置的上限”和 300 秒里较小的那个。
       fetch: url.protocol === 'http:' ? patientFetch : builtinFetchNoRedirect,
     });
+    if (cfg.extractionCache !== false) {
+      llm.extractionIdentity = JSON.stringify([cfg.model, cfg.baseUrl, cfg.apiKeyEnv, cfg.disableThinking]);
+    }
+    return llm;
   }
 
   async call(o: CallOptions): Promise<CallRecord> {

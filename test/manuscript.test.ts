@@ -52,7 +52,9 @@ it('逐字替换指定段落，按新正文重建状态、后续版本和撤回�
   expect(await book.sceneText(2)).toBe(raw.replace(oldLine, newLine));
   expect(await book.sceneText(3)).toBe(after + '\n');
   expect(edited.facts.map((f) => f.text)).toEqual([before.facts[0]!.text, newLine.trim(), after]);
-  expect(edited.hooks[0]).toMatchObject({ text: clue.text, opened: 2, resolved: 3, status: 'resolved' });
+  // 第三场只写她坐船离开，没有回答是谁留下照片。模型猜中编号不能结案。
+  expect(edited.hooks[0]).toMatchObject({ text: clue.text, opened: 2, status: 'open' });
+  expect(edited.hooks[0]).not.toHaveProperty('resolved');
   expect(llm.calls[1]!.prompt).toContain(clue.text);
   expect(progress.mock.calls).toEqual([[2, 3], [3, 3]]);
   expect(edited.scenes[0]).toEqual(before.scenes[0]);

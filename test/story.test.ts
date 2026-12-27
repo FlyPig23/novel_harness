@@ -1,0 +1,438 @@
+import { writeFile } from 'node:fs/promises';
+import { afterEach, describe, expect, it } from 'vitest';
+import { Book, emptyState, sceneRevision, type Hook, type State } from '../src/book.js';
+import { applyExtract, extractSceneState, focusProgress, keepText, type Extract } from '../src/pipeline.js';
+import { Memory } from '../src/retrieve.js';
+import { activeAnswers, hookQuestions, threadFocus } from '../src/threads.js';
+import { currentWorld, locate } from '../src/world.js';
+import { putBackFact, putBackHook, reanchorRemoved, removeFact, removeHook } from '../src/removed.js';
+import { editParagraph, removeScene } from '../src/manuscript.js';
+import { cleanup, fake, tempDir } from './helpers/audit-s.js';
+
+afterEach(cleanup);
+const extract = (p: Partial<Extract> = {}): Extract => ({
+  characters: [], relations: [], newHooks: [], resolvedHooks: [], facts: [], summary: '门口起了风。', ...p,
+});
+const approve = (answer: string, evidence: string, key = 'H0') =>
+  ({ key, verdict: 'confirmed', answer, evidence, missing: '' });
+const open: Hook = { id: 'H1', text: '昨晚谁把匿名信投进信箱，又为什么这么做？', opened: 1, status: 'open' };
+const origin = (text: string) => ({ text, offset: 0, revision: 'r1', index: 1 });
+const seed = async () => {
+  const book = await Book.create(await tempDir(), '匿名信');
+  await book.setControlDoc('genre', '写实。');
+  const s = emptyState();
+  s.scenes.push({ index: 1, chars: 10, source: 'imported', summary: '信箱有封匿名信', createdAt: '旧书' });
+  s.nextHookId = 2;
+  s.hooks.push({ ...open });
+  await book.commit('昨晚信箱里有一封匿名信。', s);
+  return book;
+};
+
+async function save(book: Book, text: string, raw: Extract, checks: ReturnType<typeof approve>[]) {
+  const llm = fake(raw, { checks });
+  const prev = await book.state();
+  const result = await extractSceneState(book, llm, prev, text, prev.scenes.length + 1, 'imported', { authored: [] });
+  await book.commit(text, result.next);
+  return { ...result, llm };
+}
+
+describe('记忆的原文、人物视角和有效期', () => {
+  it('不拿同一场别人的数字、相反的否定、含糊的引文和无关文字入库', () => {
+    const text = '爷爷的电话是在两个月前。林晚带走了两把伞，老金带走了三把。周叙昨晚根本没有离开过码头。';
+    const facts = [
+      { text: '爷爷去世前一个月打了电话', evidence: '是在两个月前。' },
+      { text: '林晚带走了三把伞', evidence: '林晚带走了两把伞' },
+      { text: '林晚拿到钥匙', evidence: '老金带走了三把' },
+      { text: '周叙昨晚离开了码头', evidence: '周叙昨晚根本没有离开过码头' },
+      { text: '周叙离开码头', evidence: '离开过码头' },
+    ];
+    const { next, rejected } = applyExtract(emptyState(), extract({
+      facts, summary: '周叙昨晚离开了码头。',
+      characters: [{ name: '林晚', aliases: [], traits: '退休法医', status: '住进医院' }],
+    }), text, 1, 'imported');
+    expect(next.facts).toEqual([]);
+    expect(next.characters[0]).toMatchObject({ name: '林晚', traits: '', status: '' });
+    expect(rejected.filter((x) => x.kind === '事实')).toHaveLength(5);
+    expect(next.scenes[0]!.summary).toContain('未通过核对');
+  });
+
+  it('以原稿的 UTF-16 区间定位，不能模糊匹配、拼接或漏掉负号', () => {
+    const s = origin('🧷  写着：-15℃。\r\n  字迹已经褪色。');
+    const p = locate(s, '写着：-15℃。字迹已经褪色。')!;
+    expect(p.origin.start).toBe(4);
+    expect(s.text.slice(p.origin.start, p.origin.end)).toBe(p.evidence);
+    expect(locate(s, '写着：15℃。字迹已经褪色。')).toBeUndefined();
+    expect(locate(s, '写着……字迹已经褪色。')).toBeUndefined();
+    expect(locate(origin('小河结冰了。小河结冰了。'), '小河结冰了')).toBeUndefined();
+  });
+
+  it.each([
+    ['“昨晚是周叙亲手投的信。”他撒了谎。', 'claim'],
+    ['昨晚是周叙亲手投的信。她醒来才发现这是一场梦。', 'dream'],
+    ['林晚猜测昨晚是周叙亲手投的信。', 'belief'],
+  ])('谎言、梦和猜测不能变成事实 %s', async (scene, kind) => {
+    const book = await seed();
+    const text = '昨晚是周叙亲手投的信';
+    const { next } = applyExtract(await book.state(), extract({ facts: [{ text, evidence: text }] }), scene, 2, 'imported');
+    expect(next.facts[0]!.kind).toBe(kind);
+    const mem = await Memory.load(book, next);
+    expect(mem.facts.items).toEqual([]);
+    expect(mem.perspectives.items[0]!.line).toContain(text);
+  });
+
+  it('同场不等于听清，后来听清后只替代对应的知情状态，撤回恢复旧状态', async () => {
+    const book = await seed();
+    const clue = '林晚没有听见门内的口令';
+    const knows = '林晚终于听清了门内的口令';
+    const old = await save(book, clue, extract({ facts: [
+      { kind: 'unaware', holder: '林晚', text: '林晚不知道口令', evidence: clue },
+      { kind: 'knows', holder: '林晚', text: '林晚知道口令', evidence: clue },
+    ] }), [approve('没有听见', clue, 'F0'), approve('听见', clue, 'F1')]);
+    expect(old.next.facts).toHaveLength(1);
+    const result = await save(book, knows, extract({ facts: [
+      { kind: 'knows', holder: '林晚', text: '林晚知道口令', evidence: knows, replaces: 'F0' },
+    ] }), [approve('终于听清', knows, 'F0')]);
+    expect(result.next.facts[0]!.until).toMatchObject({ scene: 3, evidence: knows });
+    expect(result.next.facts.map(currentWorld)).toEqual([false, false]);
+    const mem = await Memory.load(book, result.next);
+    expect(mem.perspectives.items.map((i) => i.line)).toEqual([expect.stringContaining('林晚知道口令')]);
+    await book.undo();
+    expect((await book.state()).facts).toEqual(old.next.facts);
+  });
+
+  it('物件转移需要明确的更正，不能拿说法或看不见的编号撤销旧事实', async () => {
+    const book = await seed();
+    const prev = '钥匙在林晚手里';
+    const now = '钥匙转交到了周叙手里';
+    await save(book, prev, extract({ facts: [{ text: prev, evidence: prev }] }), []);
+    for (const replaces of ['F99', 'F0']) {
+      const f = { kind: 'world' as const, text: now, evidence: now, replaces };
+      const { next } = await save(book, now, extract({ facts: [f] }), [approve('转交', now, 'F0')]);
+      expect(next.facts.filter(currentWorld).map((f) => f.text)).toEqual([replaces === 'F99' ? prev : now]);
+    }
+    const mem = await Memory.load(book, await book.state());
+    expect(mem.facts.items.map((c) => c.key)).toEqual(['F1']);
+  });
+});
+
+describe('伏笔从推进到结案再被推翻', () => {
+  const who = '监控证实，昨晚投信的人是老金。';
+  const why = '他投信是为了逼林晚搬走。';
+  const retract = '鉴定证实那段录像是伪造的，投信人的身份仍不清楚。';
+  const answer = (part: number, text: string, evidence: string, kind: 'progress' | 'answer' | 'retract' = 'answer') =>
+    extract({ hookUpdates: [{ id: 'H1', kind, part, text, evidence }] });
+
+  it('分两场回答复合悬念，撤销一问保留另一问；撤回、删除、放回都能恢复证据', async () => {
+    const book = await seed();
+    expect(hookQuestions(open)).toHaveLength(2);
+    const identity = await save(book, who, answer(1, '老金', who), [approve('老金', who)]);
+    expect(identity.next.hooks[0]!.status).toBe('open');
+    expect(focusProgress(open.text, identity.next)[0]!.done).toBeUndefined();
+    const motive = await save(book, why, answer(2, '逼林晚搬走', why), [approve('逼林晚搬走', why)]);
+    expect(motive.next.hooks[0]).toMatchObject({ status: 'resolved', resolved: 3 });
+    const reversal = await save(book, retract, answer(1, '录像是伪造的', retract, 'retract'), [approve('伪造的', retract)]);
+    const hook = reversal.next.hooks[0]!;
+    expect(reversal.llm.calls[0]!.prompt).toContain('老金');
+    expect(hook.status).toBe('open');
+    expect(hook.resolved).toBeUndefined();
+    expect([...activeAnswers(hook).keys()]).toEqual([2]);
+    expect(hook.events?.map((e) => e.origin.scene)).toEqual([2, 3, 4]);
+    await book.updateState((s) => removeHook(s, hook));
+    await book.undo();
+    const after = await book.updateState((s) => putBackHook(s, hook).state);
+    expect(after.hooks).toEqual(motive.next.hooks);
+    await book.undo();
+    expect((await book.state()).hooks).toEqual(identity.next.hooks);
+  });
+
+  it('不能仅凭编号、一个无关回答、否定的答复或不完整核对结案', async () => {
+    const book = await seed();
+    const a = answer(1, '老金', who);
+    const no = { ...approve('老金', who), verdict: 'partial', missing: '只有笔迹' };
+    for (const checks of [[], [no], [approve('老张', who)], [approve('老金', who), no]]) {
+      const { next } = await save(book, who, a, checks);
+      expect(activeAnswers(next.hooks[0]!).size).toBe(0);
+    }
+    const bad = applyExtract(await book.state(), extract({ resolvedHooks: ['H1'] }), why, 8, 'imported');
+    expect(bad.next.hooks[0]!.status).toBe('open');
+    expect(bad.rejected[0]!.reason).toContain('只有编号');
+  });
+
+  it('进展不能结案；作者指定的线索先出现，久未推进的其他线索轮换', async () => {
+    const book = await seed();
+    const proof = '录像只拍到了戴手套的左手。';
+    const { next } = await save(book, proof, answer(1, '戴手套的左手', proof, 'progress'), [approve('戴手套的左手', proof)]);
+    expect(next.hooks[0]!.events?.[0]!.kind).toBe('progress');
+    expect(next.hooks[0]!.status).toBe('open');
+    const s: State = { ...next, hooks: Array.from({ length: 15 }, (_, i) => ({ ...open, id: 'H' + (i + 1), text: '线索' + i })) };
+    s.scenes.at(-1)!.index = 50;
+    const focused = threadFocus(s, '推进 H5', '');
+    expect(focused.priority.map((x) => x.id)).toEqual(['H5']);
+    expect(focused.older).toHaveLength(2);
+  });
+
+  it('成稿因果只保留经过核对的两处原文，改动、删场后重新定位', async () => {
+    const book = await seed();
+    const cause = '林晚把唯一的信封交给了警方';
+    const effect = '因此她手里没有了原件';
+    const text = '🧷  ' + cause + '。\r\n' + effect + '。';
+    const change = extract({ changes: [{ cause, effect }], facts: [{ text: cause, evidence: cause }] });
+    await keepText(book, fake(change, { checks: [approve('原件', effect, 'C0')] }), text);
+    const s = await book.state();
+    expect(s.scenes[1]!.changes?.[0]!.effectAt.start).toBe(text.indexOf(effect));
+    const first = text.split('\r')[0]!;
+    const replacement = '窗外起风了。' + first;
+    const make = async () => fake(change, { checks: [approve('原件', effect, 'C0')] });
+    const target = { index: 2, revision: sceneRevision(s.scenes[1]!) };
+    await editParagraph(book, make, target, { start: 0, end: first.length, original: first, replacement });
+    const edited = await book.state();
+    const anchor = edited.facts[0]!.origin!;
+    expect(anchor.revision).toBe(sceneRevision(edited.scenes[1]!));
+    expect((await book.sceneText(2)).slice(anchor.start, anchor.end)).toBe(cause);
+    await removeScene(book, make, { index: 1, revision: '旧书' }, { index: 2, revision: anchor.revision });
+    const moved = await book.state();
+    expect(moved.scenes[0]!.changes![0]!.effectAt).toMatchObject({ scene: 1, revision: moved.scenes[0]!.revision });
+  });
+});
+
+describe('证据的关联范围', () => {
+  it('同一段原文支撑的旧事实和推论随答案失效，其他场景的旧事保留', async () => {
+    const book = await seed();
+    const a = '完整录像拍到了投信人老金。';
+    const b = '所以警方传唤了老金。';
+    const c = '老金昨晚在国外，不可能亲手投信。';
+    const former = await save(book, a + b, extract({
+      hookUpdates: [{ part: 1, id: 'H1', kind: 'answer', text: '老金', evidence: a }],
+      facts: [{ text: a, evidence: a }, { text: b, evidence: b }], changes: [{ cause: a, effect: b }],
+    }), [approve('老金', a), approve('传唤', b, 'C0')]);
+    expect(former.next.facts).toHaveLength(2);
+    const changed = await save(book, c, extract({
+      hookUpdates: [{ part: 1, id: 'H1', kind: 'retract', text: '不可能亲手投信', evidence: c }],
+    }), [approve('不可能亲手投信', c)]);
+    const now = await Memory.load(book, changed.next);
+    expect(now.facts.items.map((i) => i.key)).toEqual(['F1']);
+    expect(now.outcomes.items).toHaveLength(0);
+    expect(now.summaries.items.at(-2)!.line).toContain('第3场改变');
+    expect(changed.next.facts[0]!.until?.scene).toBe(3);
+    await book.undo();
+    expect((await book.state()).facts).toEqual(former.next.facts);
+  });
+
+  it('跨场因果的两端各指向自己的修订，不能伪造前因或把另一个场次的编号拿来用', async () => {
+    const book = await seed();
+    const a = '林晚把原件交给了警方';
+    const b = '于是她失去了唯一的证据';
+    const c = '因为拿不出原件，法院驳回了申请';
+    const d = '楼下的夜班车已经开走';
+    const prior = await save(book, a + '。' + b + '。', extract({ changes: [{ cause: a, effect: b }] }),
+      [approve('唯一的证据', b, 'C0')]);
+    const result = await save(book, c + '。' + d + '。', extract({
+      changes: [{ cause: 'C2-0', effect: c }, { cause: 'C8-4', effect: d }, { cause: c, effect: d }],
+    }), [approve('驳回', c, 'C0'), approve('夜班车', d, 'C1'), approve('驳回', c, 'C2')]);
+    expect(result.llm.calls[0]!.prompt).toContain('C2-0');
+    const links = result.next.scenes.at(-1)!.changes!;
+    expect(links).toHaveLength(1);
+    expect(links[0]!.causeAt).toEqual(prior.next.scenes.at(-1)!.changes![0]!.effectAt);
+    expect(links[0]!.effectAt.scene).toBe(3);
+    expect(result.rejected.filter((r) => r.kind === '因果')).toHaveLength(2);
+  });
+
+  it('两问分开核对，上一句点名、下一句代词作主语时保留完整证据', async () => {
+    const book = await seed();
+    const a = '老金的脸清晰可辨。';
+    const b = '他亲手把那封匿名信投进了林晚的信箱。';
+    const proof = a + b;
+    const row = await save(book, proof, extract({
+      hookUpdates: [{ id: 'H1', kind: 'answer', part: 1, text: '老金', evidence: proof }],
+    }), [approve('老金', b)]);
+    expect(row.next.hooks[0]!.events?.[0]!.evidence).toBe(proof);
+    expect(row.next.hooks[0]!.status).toBe('open');
+    expect(row.llm.calls.at(-1)!.prompt).not.toContain('又为什么这么做');
+  });
+
+  it('号称推进但只有提问，核对没有通过时不更新进度', async () => {
+    const book = await seed();
+    const a = '匿名信到底是谁投的？';
+    const { next } = await save(book, a, extract({
+      hookUpdates: [{ id: 'H1', kind: 'progress', part: 1, text: '匿名信', evidence: a }],
+    }), []);
+    expect(next.hooks[0]!.events).toBeUndefined();
+  });
+
+  it('新旧资料兼容，数字与引文明显冲突的旧记录不继续进入现实，带引号的物品标记仍可检索', async () => {
+    const book = await seed();
+    const state = await book.state();
+    state.facts.push({ scene: 1, text: '送货时间是上个月十七号', evidence: '时间是上个月十五号' },
+      { scene: 1, text: '钥匙刻有字母“X”', evidence: '钥匙柄上刻有字母“X”。' });
+    const mem = await Memory.load(book, state);
+    expect(mem.facts.items.map((i) => i.key)).toEqual(['F1']);
+    expect(mem.perspectives.items[0]!.line).toContain('未证实');
+    expect(state.facts[0]!.kind).toBeUndefined();
+  });
+
+  it('港口和救援船、停产原因和复产日期分开追踪', () => {
+    for (const text of ['失联的逃生舱最终由哪艘船救回，送到哪个港口？', '窑厂停产的真正原因是什么，哪一天恢复了生产？']) {
+      expect(hookQuestions({ ...open, text })).toHaveLength(2);
+    }
+  });
+});
+
+describe('别名和没有说全的证据', () => {
+  const people = ['林晚', '周叙'].map((name) => ({ name, traits: '', status: '', aliases: [] }));
+  it('明确的地名故事可以从新名字找回旧名字，再改名仍沿用原身份', async () => {
+    const book = await seed();
+    const a = '北堤也叫旧码头。';
+    const b = '旧码头改名为青石湾。';
+    const link = (name: string, alias: string, evidence: string) => ({ type: 'place' as const, name, alias, evidence });
+    const raw = extract({
+      entityLinks: [link('北堤', '旧码头', a), link('旧码头', '青石湾', b)],
+      facts: [{ text: '北堤藏着一箱信', evidence: '北堤藏着一箱信' }],
+    });
+    const { next } = await save(book, '北堤藏着一箱信。' + a + b, raw, []);
+    expect(next.entityLinks?.map((x) => x.id)).toEqual(['place:北堤', 'place:北堤']);
+    const mem = await Memory.load(book, next);
+    expect(mem.query([{ text: '青石湾', weight: 1 }]).has('北堤')).toBe(true);
+    const falseClaim = extract({ entityLinks: [link('北堤', '南街', '北堤在南街的对面')] });
+    const bad = await save(book, '北堤在南街的对面。', falseClaim, []);
+    expect(bad.next.entityLinks).toEqual(next.entityLinks);
+    await book.undo();
+    await book.undo();
+    expect((await book.state()).entityLinks).toBeUndefined();
+  });
+
+  it('代词只有一个明确的前句主体才补引文，两个人在一起不猜', async () => {
+    const raw = '她听清了口令。';
+    const claim = extract({ characters: people, facts: [{ text: '林晚知道口令', kind: 'knows', holder: '林晚', evidence: raw }] });
+    for (const [before, count] of [['林晚推开门。', 1], ['林晚和周叙推开门。', 0]] as const) {
+      const result = await save(await seed(), before + raw, claim, [approve('听清', raw, 'F0')]);
+      expect(result.next.facts.length).toBe(count);
+      if (count) expect(result.next.facts[0]!.evidence).toBe(before + raw);
+    }
+  });
+
+  it('不拿同一人名把两件事串成一次更正', async () => {
+    const book = await seed();
+    const a = '林晚手里有信封';
+    const b = '林晚丢了钥匙';
+    await save(book, a, extract({ characters: people, facts: [{ text: a, evidence: a }] }), []);
+    const { next, rejected } = await save(book, b, extract({ facts: [{ kind: 'world', text: b, evidence: b, replaces: 'F0' }] }),
+      [approve('丢了钥匙', b, 'F0')]);
+    expect(next.facts[0]!.until).toBeUndefined();
+    expect(rejected.some((r) => r.kind === '变更')).toBe(true);
+  });
+
+  it('两个人在同一句里各做了一件事，不能交换动作，不能拿否定的人名交差', async () => {
+    const book = await seed();
+    const scene = '林晚收起信封，周叙打开雨伞。';
+    const proof = '亲手投信的人并不是老金。';
+    const { next } = await save(book, scene + proof, extract({
+      characters: people, facts: [{ text: '林晚打开雨伞', evidence: scene }],
+      hookUpdates: [{ id: 'H1', part: 1, kind: 'answer', text: '老金', evidence: proof }],
+    }), [approve('老金', proof)]);
+    expect(next.facts).toHaveLength(0);
+    expect(next.hooks[0]!.events).toBeUndefined();
+  });
+});
+
+describe('人物和原文变化后的证据', () => {
+  it('两人在一起也分别记录听见、没听见的人，复核同意也不能交换', async () => {
+    const evidence = '林晚没听清口令，周叙听清了口令。';
+    const facts = (['林晚', '周叙'] as const).flatMap((holder) => [
+      { kind: 'knows' as const, holder, text: holder + '知道口令', evidence },
+      { kind: 'unaware' as const, holder, text: holder + '不知道口令', evidence },
+    ]);
+    const characters = ['林晚', '周叙'].map((name) => ({ name, traits: '', status: '', aliases: [] }));
+    const { next } = await save(await seed(), evidence, extract({ characters, facts }),
+      facts.map((f, i) => approve(f.holder, evidence, 'F' + i)));
+    expect(next.facts.map((f) => f.text)).toEqual(['林晚不知道口令', '周叙知道口令']);
+  });
+
+  it('旧页面不标分类时同名记录不能误删，新页面能精确选旧记录', () => {
+    const state = emptyState();
+    const legacy = { scene: 1, text: '楼顶有一把锁' };
+    state.facts.push(legacy, { ...legacy, kind: 'world' });
+    expect(() => removeFact(state, legacy)).toThrow('同名');
+    const ref = { ...legacy, perspective: null, holder: null };
+    const removed = removeFact(state, ref);
+    expect(removed.facts.map((f) => f.kind)).toEqual(['world']);
+    expect(putBackFact(removed, ref).facts[1]).toEqual(legacy);
+  });
+
+  it('恢复删除记录时检查原句上下文，旧证据变成梦境就不能用它结案', () => {
+    const state = emptyState();
+    const evidence = '昨晚投信的人是老金';
+    const proof = locate(origin(evidence), evidence)!;
+    state.removed = {
+      facts: [{ text: evidence, kind: 'world', scene: 1, ...proof }],
+      hooks: [{ ...open, text: '谁投的信？', status: 'resolved', resolved: 1, events: [{ part: 1, kind: 'answer', text: '老金', ...proof }] }],
+    };
+    reanchorRemoved(state, { ...origin(evidence + '。她醒来才发现这是一场梦。'), revision: 'r2' });
+    expect(state.removed.facts[0]!.kind).toBe('uncertain');
+    expect(state.removed.hooks[0]!.status).toBe('open');
+  });
+
+  it('同一修订的磁盘原文已被手改也不能伪造前因；重建中则查即将发布的新稿', async () => {
+    const book = await seed();
+    const a = '林晚交出了唯一的原件';
+    const b = '因此法院拒绝受理';
+    const before = await save(book, a, extract({ facts: [{ text: a, evidence: a }] }), []);
+    await writeFile(book.scenePath(2), '林晚仍保留着原件。\n');
+    const link = extract({ changes: [{ cause: 'F0', effect: b }] });
+    const review = { checks: [approve('拒绝', b, 'C0')] };
+    const wrong = await extractSceneState(book, fake(link, review), before.next, b, 3, 'imported', null);
+    expect(wrong.next.scenes.at(-1)!.changes).toBeUndefined();
+    const right = await extractSceneState(book, fake(link, review), before.next, b, 3, 'imported', null,
+      undefined, [], 'r3', true, new Map([[2, a]]));
+    expect(right.next.scenes.at(-1)!.changes?.[0]!.cause).toBe(a);
+  });
+
+  it('复核误把反问当作推翻或推进，不改已有答案', async () => {
+    const book = await seed();
+    const statement = '这封信确实是老金亲手投进信箱的。';
+    const prior = await save(book, statement, extract({ hookUpdates: [
+      { id: 'H1', part: 1, kind: 'answer', text: '老金', evidence: statement },
+    ] }), [approve('老金', statement)]);
+    const evidence = '老金真的没有投信吗？';
+    const now = await save(book, evidence, extract({ hookUpdates: [
+      { id: 'H1', part: 1, kind: 'retract', text: '没有投信', evidence },
+      { id: 'H1', part: 2, kind: 'progress', text: '没有投信', evidence },
+    ] }), [approve('没有投信', evidence), approve('没有投信', evidence, 'H1')]);
+    expect(prior.next.hooks[0]!.events).toHaveLength(1);
+    expect(now.next.hooks[0]!.events).toEqual(prior.next.hooks[0]!.events);
+  });
+});
+
+describe('人物卡与正文共用同一份依据', () => {
+  it('代词指代明确时连到上一句，被推翻的答案不能从人物卡带回去', async () => {
+    const book = await seed();
+    const text = '监控里，老金的脸清晰可辨。他亲手把那封匿名信投进了林晚的信箱。';
+    const evidence = '他亲手把那封匿名信投进了林晚的信箱';
+    const characters = ['老金', '林晚'].map((name) => ({ name, traits: '', status: name === '老金' ? evidence : '', aliases: [] }));
+    const prior = await save(book, text, extract({
+      characters, facts: [{ kind: 'world', text: '老金亲手投信到林晚的信箱', evidence }],
+      hookUpdates: [{ id: 'H1', part: 1, kind: 'answer', text: '老金', evidence: text }],
+    }), [approve('老金', text), approve(evidence, evidence, 'F0')]);
+    const c = prior.next.characters[0]!;
+    expect(c.status).toBe(evidence);
+    expect(c.statusProof?.evidence).toBe(text.slice(0, -1));
+    expect(prior.next.facts[0]!.evidence).toContain('老金的脸');
+    const change = '调查组确认，监控是人工伪造的，老金昨晚身在国外。';
+    const corrected = await save(book, change, extract({
+      hookUpdates: [{ id: 'H1', part: 1, kind: 'retract', text: '监控是人工伪造的', evidence: change }],
+    }), [approve('伪造', change)]);
+    expect(corrected.next.characters[0]!.status).toBe('');
+    expect(corrected.next.characters[0]!.statusProof).toBeUndefined();
+    expect(corrected.next.facts[0]!.until?.scene).toBe(3);
+    await book.undo();
+    expect((await book.state()).characters[0]!.statusProof).toEqual(c.statusProof);
+  });
+
+  it('不能把另一个人的状态或两人同框后不明所指的代词记到人物卡上', () => {
+    for (const text of ['林晚在场，周叙已经受伤。', '周叙和林晚一起出门。她已经受伤。']) {
+      const characters = ['林晚', '周叙'].map((name) => ({ name, traits: '', status: name === '林晚' ? '已经受伤' : '', aliases: [] }));
+      const { next } = applyExtract(emptyState(), extract({ characters }), text, 1, 'imported');
+      expect(next.characters[0]!.status).toBe('');
+      expect(next.characters[0]!.statusProof).toBeUndefined();
+    }
+  });
+});

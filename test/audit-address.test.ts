@@ -100,13 +100,17 @@ describe('血亲关系被“老板”“担保人”这种新交代的关系关�
 
   it('整条流程（applyExtract）：第 9 场交代了老板、担保人以后，第 10 场“陈建是沈知秋的父亲”仍被拒收', () => {
     const before = stateWith([rel('沈立山', '沈知秋', '父亲'), rel('沈立言', '沈知秋', '二叔'), rel('沈立梅', '沈知秋', '小姑')], SHEN);
-    const t9 = '沈知秋到沈立言的茶庄上班，沈立言成了她的老板。沈立山给她做了担保人。';
+    const t9 = '沈知秋到沈立言的茶庄上班，沈立言成了沈知秋的老板。沈立山给沈知秋做了担保人。';
     const s9 = applyExtract(before, extractOf([], [
-      { a: '沈立言', b: '沈知秋', relation: '老板', evidence: '沈立言成了她的老板' }, { a: '沈立山', b: '沈知秋', relation: '担保人', evidence: '沈立山给她做了担保人' },
+      { a: '沈立言', b: '沈知秋', relation: '老板', evidence: '沈立言成了沈知秋的老板' }, { a: '沈立山', b: '沈知秋', relation: '担保人', evidence: '沈立山给沈知秋做了担保人' },
     ]), t9, 9, 'generated').next;
     expect(buildFamily(s9, []).viewpoint).toBe('沈知秋');
-    const t10 = '陈建站在门口，说他才是沈知秋的父亲。沈知秋没有理他。';
-    const r = applyExtract(s9, extractOf([], [{ a: '陈建', b: '沈知秋', relation: '父亲', evidence: '他才是沈知秋的父亲' }]), t10, 10, 'generated');
+    expect(s9.relations.filter((r) => r.since === 9).map((r) => r.relation)).toEqual(['老板', '担保人']);
+    const statement = '陈建站在门口，说他才是沈知秋的父亲。沈知秋没有理他。';
+    const alleged = applyExtract(s9, extractOf([], [{ a: '陈建', b: '沈知秋', relation: '父亲', evidence: '他才是沈知秋的父亲' }]), statement, 10, 'generated');
+    expect(alleged.rejected[0]!.reason).toContain('直接证明');
+    const t10 = '陈建是沈知秋的父亲。';
+    const r = applyExtract(s9, extractOf([], [{ a: '陈建', b: '沈知秋', relation: '父亲', evidence: '陈建是沈知秋的父亲' }]), t10, 10, 'generated');
     expect(r.rejected.map((x) => x.reason)).toEqual(['和已经记下的亲属关系对不上：沈立山和陈建会被当成同一个人']);
   });
 });

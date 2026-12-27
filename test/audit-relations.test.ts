@@ -466,7 +466,9 @@ describe('新人物的名字只是别人名字或称呼里的几个字，不能�
   it('整条流程（applyExtract）：林奶奶和陈平安的现状不被别人的覆盖', () => {
     const r = applyExtract(known(), extractOf([
       { name: '奶奶', aliases: [], status: '躺在病床上，已经认不出人', traits: '阿宁的奶奶' }, { name: '陈平', aliases: [], status: '被关进大牢', traits: '' },
-    ], [{ a: '陈平', b: '阿宁', relation: '发小', evidence: '陈平被关进了大牢' }]), TEXT, 5, 'generated');
+    ], [{ a: '陈平', b: '阿宁', relation: '发小', evidence: '陈平被关进了大牢' },
+      { a: '陈平', b: '阿宁', relation: '发小', evidence: '陈平是阿宁的发小' }]), TEXT + '陈平是阿宁的发小。', 5, 'generated');
+    expect(r.rejected.some((item) => item.kind === '人物关系' && item.reason.includes('直接证明'))).toBe(true);
     const by = (n: string) => r.next.characters.find((c) => c.name === n)!;
     expect([by('林奶奶').status, by('林奶奶').lastScene, by('陈平安').status, by('陈平安').aliases]).toEqual(['在村口', 1, '押镖去了北边', undefined]);
     expect(by('奶奶')).toMatchObject({ status: '躺在病床上，已经认不出人', firstScene: 5 });

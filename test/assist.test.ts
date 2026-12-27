@@ -166,9 +166,10 @@ describe('对照原稿的几项核对（不调用模型）', () => {
     expect(writtenPastEnd('甲乙丙丁戊。\n最后停在这里。', '最后停在这里。然后又提了一次甲乙丙丁戊')).toBe('然后又提了一次甲乙丙丁戊');
   });
 
-  it('原稿里写好的话改了个别字还算用上；6 个字以内的不查', () => {
+  it('原稿中写好的话须保留原字，短称呼和排版空白除外', () => {
     const typo = draft.replace('如果有一天我不见了，姐姐，去灯塔找我。', '如果有一天我不见了，姐，去灯塔找我。');
-    expect(assistProblems('expand', skeleton, typo, state)).toEqual([]);
+    expect(assistProblems('expand', skeleton, typo, state).join()).toContain('框架里写好的话没用上');
+    expect(assistProblems('expand', skeleton, draft.replace('去灯塔找我', '去灯塔 找我'), state)).toEqual([]);
     // “老地方”只有 3 个字，换掉了也不报
     expect(assistProblems('expand', skeleton, draft.replaceAll('老地方', '那个地方'), state)).toEqual([]);
   });

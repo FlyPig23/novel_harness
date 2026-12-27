@@ -230,14 +230,14 @@ describe('重写不让作者删掉的事实和悬念回来（#91）', () => {
     let state = await book.state();
     expect(state.facts).toEqual([]);
     // 挡住过东西的那条记录还在，/putback 的清单里找得到；依据是新正文里的那一句
-    expect(state.removed?.facts).toEqual([{ scene: 2, text: FACT.text, evidence: NEW_EVIDENCE }]);
+    expect(state.removed?.facts).toEqual([{ scene: 2, text: FACT.text, evidence: NEW_EVIDENCE, kind: 'uncertain' }]);
     // 之后同一份正文再提取一次（再重写出同样的正文）：照样不收
     await runAction(book, async () => fake(plan, other, noIssues, again), { type: 'rewrite', direction: '' }, () => {});
     state = await book.state();
     expect(state.facts).toEqual([]);
-    expect(state.removed?.facts).toEqual([{ scene: 2, text: FACT.text, evidence: NEW_EVIDENCE }]);
+    expect(state.removed?.facts).toEqual([{ scene: 2, text: FACT.text, evidence: NEW_EVIDENCE, kind: 'uncertain' }]);
     await runAction(book, async () => fake(), { type: 'putBack', text: '蓝色校服' }, () => {});
-    expect((await book.state()).facts).toEqual([{ scene: 2, text: FACT.text, evidence: NEW_EVIDENCE }]);
+    expect((await book.state()).facts).toEqual([{ scene: 2, text: FACT.text, evidence: NEW_EVIDENCE, kind: 'uncertain' }]);
   });
 
   it('新正文里那两句话都没有了：这一场的删除记录全清掉，state.json 里不留空的 removed', async () => {
@@ -276,7 +276,10 @@ describe('重写不让作者删掉的事实和悬念回来（#91）', () => {
 
   it('删掉的悬念是在最后一场解决的：重写以后记录里它是未解决（解决它的那一场没有了）', async () => {
     const book = await seededBook();
-    await runAction(book, async () => fake(plan, clean, noIssues, { ...extract, resolvedHooks: ['H1'] }), { type: 'next', direction: '翻出旧日记' }, () => {});
+    const proof = '照片是沈姨亲手寄来的';
+    const reply = { ...extract, hookUpdates: [{ id: 'H1', kind: 'answer', part: 1, text: '沈姨', evidence: proof }] };
+    const verify = { checks: [{ key: 'H0', verdict: 'confirmed', answer: '沈姨', evidence: proof, missing: '' }] };
+    await runAction(book, async () => fake(plan, clean + proof + '。', noIssues, reply, verify), { type: 'next', direction: '翻出旧日记' }, () => {});
     expect((await book.state()).hooks).toMatchObject([{ id: 'H1', status: 'resolved', resolved: 2 }]);
     await runAction(book, async () => fake(), { type: 'remove', text: 'H1' }, () => {});
     await runAction(book, async () => fake(...oneScene), { type: 'rewrite', direction: '' }, () => {});
