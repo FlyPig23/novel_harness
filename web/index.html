@@ -533,10 +533,33 @@ function plotRows(info) {
     }
   }
   for (const h of st.hooks) {
+    rows.push({ kind: '悬念', scene: h.opened, id: h.id, title: h.text,
+      label: h.status === 'open' ? '提出 · 仍待答' : h.events?.length ? '提出 · 后来已解' : '提出 · 旧记录未留答案',
+      links: [{ origin: h.origin, evidence: h.evidence, label: '原文' }] });
+    const answers = new Map();
     for (const e of h.events ?? []) {
-      rows.push({ kind: '悬念', scene: e.origin.scene, id: h.id, title: h.text, past: e.kind === 'retract',
+      const row = { kind: '悬念', scene: e.origin.scene, id: h.id, title: h.text, past: e.kind === 'retract',
         label: { answer: '回答', retract: '推翻', progress: '推进' }[e.kind],
-        links: [{ ...e, label: h.questions?.length > 1 ? '第 ' + e.part + ' 问' : '原文' }] });
+        links: [{ ...e, label: h.questions?.length > 1 ? '第 ' + e.part + ' 问' : '原文' }] };
+      if (e.kind === 'answer') answers.set(e.part, row);
+      const old = answers.get(e.part);
+      if (e.kind === 'retract' && old) {
+        old.past = true;
+        old.label = '回答已推翻';
+        old.links.push({ ...e, label: '推翻' });
+        answers.delete(e.part);
+      }
+      rows.push(row);
+    }
+  }
+  for (const link of st.entityLinks ?? []) {
+    rows.push({ kind: '事实', scene: link.origin.scene, label: link.type === 'place' ? '地点别名' : '物件别名',
+      title: link.name + ' · ' + link.alias, links: [{ ...link, label: '原文' }] });
+  }
+  for (const c of st.characters ?? []) {
+    for (const [proof, value, label] of [[c.traitsProof, c.traits, '人物特征'], [c.statusProof, c.status, '当前状态']]) {
+      if (proof && value) rows.push({ kind: '事实', scene: proof.origin.scene, label, title: c.name + ' · ' + value,
+        links: [{ ...proof, label: '原文' }] });
     }
   }
   for (const [i, f] of st.facts.entries()) {
@@ -547,6 +570,16 @@ function plotRows(info) {
       title: f.text, label, past: !!f.until, links });
   }
   return rows.sort((a, b) => b.scene - a.scene);
+}
+
+function matchesPlot(row, terms) {
+  const scenes = new Set([row.scene, ...row.links.map((p) => p.origin?.scene)]);
+  const content = [row.title, row.label, ...row.links.map((p) => p.evidence)].join(' ').toLowerCase();
+  return terms.every((t) => {
+    if (/^h\d+$/.test(t)) return row.id?.toLowerCase() === t;
+    const index = /^第(\d+)场$/.exec(t);
+    return index ? scenes.has(Number(index[1])) : content.includes(t) || String(row.scene) === t;
+  });
 }
 
 let plotTerm = '';
@@ -576,12 +609,8 @@ function plotPane() {
   };
   let limit = 40;
   function draw() {
-    const terms = plotTerm.toLowerCase().trim().split(/\s+/).filter(Boolean);
-    const found = rows.filter((r) => {
-      if (plotKind !== '全部' && r.kind !== plotKind) return false;
-      const content = [r.title, r.label, '第' + r.scene + '场', ...r.links.map((p) => p.evidence)].join(' ').toLowerCase();
-      return terms.every((t) => /^h\d+$/.test(t) ? r.id?.toLowerCase() === t : content.includes(t));
-    });
+    const terms = plotTerm.toLowerCase().replace(/第\s*(\d+)\s*场/g, '第$1场').trim().split(/\s+/).filter(Boolean);
+    const found = rows.filter((r) => (plotKind === '全部' || r.kind === plotKind) && (!terms.length || matchesPlot(r, terms)));
     note.textContent = found.length ? '共 ' + found.length + ' 条，按场次倒序。点引文查看原稿。' : rows.length ? '没有匹配的剧情记录。' : '写完或导入后，已核实的记录会出现在这里。';
     list.replaceChildren(...found.slice(0, limit).map(item));
     if (found.length > limit) list.append(el('button', { class: 'small', onclick: () => { limit += 40; draw(); } }, '继续往前看'));

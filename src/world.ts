@@ -172,6 +172,23 @@ function withSubject(state: State, source: Source, claim: FactClaim): FactClaim 
   return { ...claim, evidence: prefix + quote };
 }
 
+/** 对白里的姓名可能是称呼或被谈论的人。只认引号外紧邻的说话标记。 */
+function speechProof(source: Source, proof: { evidence: string; origin: Origin }, names: string[]) {
+  const start = proof.origin.start - source.offset;
+  const end = proof.origin.end - source.offset;
+  for (const m of source.text.matchAll(/“[^”\n]{1,280}”|「[^」\n]{1,280}」|『[^』\n]{1,280}』|"[^"\n]{1,280}"/gu)) {
+    const right = m.index + m[0].length;
+    if (m.index > start || right < end) continue;
+    const before = source.text.slice(Math.max(0, m.index - 48), m.index).split(/[。？！\n，；”」』"]/u).at(-1)!.trimStart();
+    const after = source.text.slice(right, right + 48).split(/[。？！\n，；“「『"]/u)[0]!.trimEnd();
+    const says = /^(?:低声|轻声|大声|小声|高声|冷冷地?|突然|又|接着|继续|缓缓|连忙|笑着|开口|平静地|沉声|厉声|转身|随口){0,3}(?:说(?:道|着)?|问(?:道)?|答(?:道)?|反问|回答|喊(?:道)?|叫道|补充(?:道)?|解释(?:道)?|提醒(?:道)?|嘱咐(?:道)?|低语|喃喃(?:道)?)[：:，,]?\s*$/;
+    const tag = (s: string) => names.some((n) => s.startsWith(n) && says.test(s.slice(n.length)));
+    const line = tag(before) ? before + m[0] : tag(after) ? m[0] + after : '';
+    // 无法确定说话人时只保留逐字台词，不能保留模型加上的主语或推断。
+    return { attributed: line ? locate(source, line) : undefined };
+  }
+}
+
 /** 按认知动作之前的主语来分配知情状态。“林晚在场，周叙听清了”不能让两人都听清。 */
 function heldKnowledge(state: State, evidence: string, owner: string[], verified: boolean, unaware: boolean) {
   const cast = [...new Set([...state.characters.flatMap(formsOf), ...owner])].filter(Boolean);
@@ -206,18 +223,27 @@ export function checkFact(state: State, source: Source, candidate: FactClaim, re
   const reject = (reason: string) => { rejected.push({ kind: '事实', text, reason }); return undefined; };
   if (text.length > 100) return reject('结论太长，请拆开记录');
   const literal = text === candidate.evidence.trim();
-  const proof = ground(source, candidate, '事实', rejected, literal ? 0 : undefined);
+  let proof = ground(source, candidate, '事实', rejected, literal ? 0 : undefined);
   if (!proof) return;
+  const holderText = candidate.holder?.trim();
+  const holder = holderText ? findCharacter(state.characters, holderText) : undefined;
+  const names = holder ? formsOf(holder) : holderText ? [holderText] : [];
+  if (verified && candidate.kind === 'claim' && holderText && !candidate.replaces) {
+    const speech = speechProof(source, proof, names);
+    if (speech?.attributed) proof = speech.attributed;
+    else if (speech && proof.evidence.length <= 100 && modality(source, proof.origin, proof.evidence) === 'claim') {
+      return { text: proof.evidence, ...proof, scene: source.index, kind: 'claim' };
+    }
+  }
   const { evidence, origin } = proof;
   if (quantityConflict(text, evidence)) return reject('数量和所引原文对不上');
   if (!commonPhrase(text, evidence) || ((!candidate.kind || candidate.kind === 'world') && entityMismatch(state, text, evidence, verified))) return reject('人物或内容和所引原文对不上');
-  const holderText = candidate.holder?.trim();
-  const holder = holderText ? findCharacter(state.characters, holderText) : undefined;
-  if (holderText && !(holder ? formsOf(holder) : [holderText]).some((n) => evidence.includes(n))) return reject('引文没有指出这是谁的认知或说法');
+  if (holderText && !names.some((n) => evidence.includes(n))) return reject('引文没有指出这是谁的认知或说法');
   const repeated = literal && source.text.indexOf(evidence) !== source.text.lastIndexOf(evidence);
   const expanded = initial !== evidence.trim();
-  const scoped = expanded ? { ...origin, start: origin.end - initial.length } : origin;
-  const scope = repeated ? 'uncertain' : modality(source, scoped, expanded ? initial : evidence);
+  const at = expanded ? evidence.indexOf(initial) : -1;
+  const scoped = at >= 0 ? { ...origin, start: origin.start + at, end: origin.start + at + initial.length } : origin;
+  const scope = repeated ? 'uncertain' : modality(source, scoped, at >= 0 ? initial : evidence);
   let kind = candidate.kind ?? 'world';
   if (kind === 'world') {
     if (scope !== 'world') kind = scope;
@@ -250,6 +276,11 @@ export function supersede(prev: Fact, fact: Fact, state: State): boolean {
   const knowledge = ['knows', 'unaware'];
   if (!(before === 'world' && after === 'world') && !(knowledge.includes(before) && knowledge.includes(after))) return false;
   const names = [...state.characters.flatMap(formsOf), ...(fact.holder ? [fact.holder] : [])];
+  // 两人可以同住一处、从事同一种职业。相同的谓语不表示后者取代了前者。
+  const subject = (text: string) => state.characters.find((c) => formsOf(c).some((n) => text.startsWith(n)));
+  const was = subject(prev.text);
+  const now = subject(fact.text);
+  if (was && now && was !== now && !/移交|交给|转交|转让|转给|接过|接手|夺走|抢走|易主/.test(fact.evidence)) return false;
   const topic = (s: string) => names.reduce((t, n) => t.replaceAll(n, ' '), s)
     .replace(/现在|已经|之前|后来|不再|从未|终于|知道|听清|看到|拿着|拿走|手里|得到|手上/g, ' ');
   const place = /住在|居住|搬到|迁往|搬去|搬进|住址|地址/;

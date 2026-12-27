@@ -122,6 +122,39 @@ describe('记忆的原文、人物视角和有效期', () => {
     const mem = await Memory.load(book, await book.state());
     expect(mem.facts.items.map((c) => c.key)).toEqual(['F1']);
   });
+
+  it('两个人有相同的职业，复核通过也不能让第二个人覆盖第一个人', async () => {
+    const book = await seed();
+    const characters = ['苏阳', '柳叶'].map((name) => ({ name, aliases: [], traits: '', status: '' }));
+    const prev = '苏阳在镇上当邮递员';
+    const now = '柳叶在镇上当邮递员';
+    await save(book, prev, extract({ characters, facts: [{ text: prev, evidence: prev }] }), []);
+    const { next, rejected } = await save(book, now, extract({
+      characters, facts: [{ text: now, evidence: now, kind: 'world', replaces: 'F0' }],
+    }), [approve(now, now, 'F0')]);
+    expect(next.facts[0]!.until).toBeUndefined();
+    expect(rejected).toContainEqual(expect.objectContaining({ kind: '变更' }));
+  });
+
+  it.each([
+    ['叶鸣低声说：“今天不再发船。”', '叶鸣', '今天不再发船。'],
+    ['“今天不再发船。”叶鸣答道。', '叶鸣', '今天不再发船。'],
+    ['“今天不再发船。”', undefined, '今天不再发船。'],
+    ['孟河说：“叶鸣，今天不再发船。”', undefined, '叶鸣，今天不再发船。'],
+  ] as const)('引号外有明确说话标记才记录说话人 %s', async (scene, holder, evidence) => {
+    const book = await seed();
+    const text = '叶鸣说今天不再发船';
+    const { next } = await save(book, scene, extract({
+      facts: [{ text, evidence, holder: '叶鸣', kind: 'claim' }],
+    }), [approve('今天不再发船', evidence, 'F0')]);
+    const f = next.facts[0]!;
+    expect(f.kind).toBe('claim');
+    expect(f.holder).toBe(holder);
+    expect(f.text).toBe(holder ? text : evidence);
+    expect(f.evidence).toBe(scene.slice(f.origin!.start, f.origin!.end));
+    if (holder) expect(f.evidence).toContain(holder);
+    expect((await Memory.load(book, next)).facts.items).toEqual([]);
+  });
 });
 
 describe('伏笔从推进到结案再被推翻', () => {
@@ -237,6 +270,12 @@ describe('证据的关联范围', () => {
     expect(storyCorrections(changed.next).withdrawn.get('C2-0')?.evidence).toBe(c);
     const hidden = removeHook(changed.next, changed.next.hooks[0]!);
     expect((await Memory.load(book, hidden)).outcomes.items).toHaveLength(0);
+    const midway = { ...former.next, removed: hidden.removed };
+    expect(storyCorrections(midway).withdrawn.size).toBe(0);
+    expect(storyCorrections(midway).expired.size).toBe(0);
+    const replaced = structuredClone(hidden);
+    replaced.scenes[2]!.revision = '另一版';
+    expect(storyCorrections(replaced).withdrawn.size).toBe(0);
     expect(now.summaries.items.at(-2)!.line).toContain('第3场改变');
     expect(changed.next.facts[0]!.until?.scene).toBe(3);
     await book.undo();
@@ -492,6 +531,9 @@ describe('因果方向', () => {
     ['为了低价买下房子', '录像和账本因此相互印证', false],
     ['他把门打开了', '街上的巴士刚好驶来', false],
     ['周叙对林晚说了谎', '林晚却信以为真', true],
+    ['周叙对林晚说了谎', '林晚似乎信以为真', false],
+    ['周叙对林晚说了谎', '老金猜测林晚信以为真', false],
+    ['林晚交出唯一的原件', '她并没有因此失去申诉资格', false],
     ['林晚交出唯一的原件', '因此她失去了诉讼的证据', true],
     ['林晚交出唯一的原件', '因此她打算另找证人', false],
     ['浓雾封锁了航道', '他们只好返回原来的码头', true],

@@ -149,11 +149,14 @@ function causalEvidence(source: Source, cause: Proof, effect: Proof, earlier: bo
   const gap = earlier ? '' : source.text.slice(cause.origin.end - source.offset, effect.origin.start - source.offset);
   const prefix = (p: Proof) => source.text.slice(Math.max(0, p.origin.start - source.offset - 18), p.origin.start - source.offset)
     .split(/[，。！？；\n]/).at(-1)!;
-  if (intended.test((earlier ? '' : prefix(cause)) + a) || intended.test(prefix(effect) + b)) return false;
+  const reason = (earlier ? '' : prefix(cause)) + a;
+  const result = prefix(effect) + b;
+  if (intended.test(reason) || intended.test(result)) return false;
+  if (/(?:不是|并非|未必|并不|并没有|没有)(?:是|因为|由于|因此|导致|造成|使得|引发|迫使)|(?:并非|不是)由/.test(reason + result)) return false;
   const first = earlier ? 'world' : modality(source, cause.origin, a);
   const last = modality(source, effect.origin, b);
   // 叙述者写明撒谎和误信，是两个已经发生的动作。谎言的内容仍然只属于说话人。
-  if (deception.test(a) && believed.test(b) && !/[“”「」『』"？?]|没有|从未|并未|并非|差点|也许|假如|可能/.test(a + b)
+  if (deception.test(a) && believed.test(b) && !/[“”「」『』"？?]|没有|从未|并未|并非|差点|也许|假如|可能|怀疑|似乎|或许|大概|好像|猜测?|以为.{1,20}信|据说|听说|传闻/.test(reason + result)
     && [first, last].every((mode) => mode === 'claim' || mode === 'world' || mode === 'belief')) return true;
   if (first !== 'world' || last !== 'world') return false;
   if (consequence.test(b) || /因为|由于|正因|导致|引发|造成|迫使/.test(a)) return true;
@@ -229,6 +232,8 @@ export function threadFocus(state: State, focus: string, direction: string) {
 export function storyCorrections(state: State) {
   const expired = new Map<number, number>();
   const withdrawn = new Map<string, Proof>();
+  const revisions = new Map(state.scenes.map((s) => [s.index, s.revision ?? s.createdAt]));
+  const present = (at: Origin) => revisions.get(at.scene) === at.revision;
   const changesAt = new Map<number, { id: string; origin: Origin }[]>();
   for (const s of state.scenes) for (const [i, c] of (s.changes ?? []).entries()) {
     for (const origin of [c.causeAt, c.effectAt]) {
@@ -237,10 +242,12 @@ export function storyCorrections(state: State) {
       changesAt.set(origin.scene, entries);
     }
   }
-  for (const f of state.facts) if (f.until) expired.set(f.scene, f.until.scene);
+  for (const f of state.facts) if (f.until && present(f.until)) expired.set(f.scene, f.until.scene);
   for (const h of [...state.hooks, ...(state.removed?.hooks ?? [])]) {
     const active = new Map<number, HookEvent>();
     for (const e of h.events ?? []) {
+      // 改稿重放到一半时，作者删掉的记录可能还保留着后续场次的旧版引文。
+      if (!present(e.origin)) continue;
       if (e.kind === 'answer') active.set(e.part, e);
       if (e.kind !== 'retract') continue;
       const old = active.get(e.part)?.origin;

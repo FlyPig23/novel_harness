@@ -127,6 +127,8 @@ export interface Pick {
   why: Why;
   score?: number;
   terms?: string[];
+  /** 同一条引文跨块时整组取回，避免只取到转折前的半句。 */
+  together?: string[];
   /** 只按新旧挑的话放不进来，是检索找回来的 */
   recovered?: boolean;
 }
@@ -171,6 +173,10 @@ export function pick(index: Index, o: PickOptions): { lines: string[]; picks: Pi
   const pinned = (o.pinned ?? []).filter((k) => byKey.has(k));
   for (const k of pinned) take(byKey.get(k)!, { key: k, why: 'pinned' });
   for (const hint of o.passageHints ?? []) {
+    if (hint.together) {
+      const needed = hint.together.filter((key) => !chosen.has(key)).map((key) => byKey.get(key));
+      if (needed.reduce((total, c) => total + (c ? c.line.length + 1 : 0), used) > o.max) continue;
+    }
     const c = byKey.get(hint.key);
     if (c) take(c, { ...hint, recovered: true });
   }
@@ -262,6 +268,70 @@ export interface MemoryOptions {
 const PASSAGE_MIN = 100;
 const PASSAGE_MAX = 200;
 
+/** 建索引时正文已经读了一次。新版按修订和区间核对，旧版只允许在整场中唯一的引文。 */
+function indexQuotes(
+  state: State, rows: number[], index: number, revision: string, raw: string, chunks: string[],
+  links: Map<number, string[]>,
+) {
+  const compact = (text: string) => text.replace(/\s+/gu, '');
+  const body = compact(raw);
+  let offset = 0;
+  const spans = chunks.map((chunk, k) => {
+    const start = offset;
+    offset += compact(chunk).length;
+    return { start, end: offset, key: 'P' + index + '-' + (k + 1) };
+  });
+  for (const row of rows) {
+    const { origin, evidence } = state.facts[row]!;
+    if (!evidence?.trim()) continue;
+    const quote = compact(evidence);
+    let start: number;
+    if (origin) {
+      if (origin.scene !== index || origin.revision !== revision || raw.slice(origin.start, origin.end) !== evidence) continue;
+      start = compact(raw.slice(0, origin.start)).length;
+    } else {
+      start = body.indexOf(quote);
+      if (start < 0 || start !== body.lastIndexOf(quote)) continue;
+    }
+    const end = start + quote.length;
+    links.set(row, spans.filter((s) => s.start < end && s.end > start).map((s) => s.key));
+  }
+}
+
+/** 问题只沿用了一个字（“戒烟”与“抽过烟”）时，须同时点名同一人物，且只有一条最强匹配。 */
+function rareDetail(state: State, items: Candidate[], question: string) {
+  const owners = new Map<string, string[]>();
+  for (const person of state.characters) {
+    for (const name of formsOf(person)) {
+      if (name.length < 2) continue;
+      const names = owners.get(name) ?? [];
+      names.push(person.name);
+      owners.set(name, names);
+    }
+  }
+  const explicit = [...owners].filter(([n, xs]) => xs.length === 1 && question.includes(n));
+  if (!explicit.length) return;
+  const people = new Set(explicit.map(([, xs]) => xs[0]));
+  const names = [...owners].filter(([, xs]) => xs.length === 1 && people.has(xs[0])).map(([n]) => n);
+  const words = new Set(question.match(/\p{Script=Han}/gu));
+  for (const n of names) for (const c of n) words.delete(c);
+  for (const c of FUNCTION_CHARS) words.delete(c);
+  if (!words.size) return;
+  const df = new Map<string, number>();
+  const candidates: { item: Candidate; shared: Set<string> }[] = [];
+  for (const item of items) {
+    const text = state.facts[item.order]!.text;
+    const shared = new Set([...text].filter((c) => words.has(c)));
+    for (const c of shared) df.set(c, 1 + (df.get(c) ?? 0));
+    if (shared.size && names.some((n) => text.startsWith(n))) candidates.push({ item, shared });
+  }
+  const ranked = candidates.map(({ item, shared }) => {
+    const terms = [...shared].filter((c) => df.get(c)! <= Math.max(1, items.length / 100));
+    return { item, score: terms.reduce((s, c) => s + 1 / df.get(c)!, 0) };
+  }).sort((a, b) => b.score - a.score);
+  return ranked[0]?.score && ranked[0].score !== ranked[1]?.score ? ranked[0].item : undefined;
+}
+
 /** 一本书在某个时刻可以被检索的全部内容。 */
 export class Memory {
   private constructor(
@@ -278,6 +348,7 @@ export class Memory {
     private readonly aliases: string[][],
     readonly summaries: Index,
     readonly passages: Index,
+    private readonly quoteLinks: ReadonlyMap<number, string[]>,
     /** 人物关系：作者写定的，加上提取记下的；关掉人物关系时是空的 */
     readonly relations: Index,
     private readonly relationList: RelationItem[],
@@ -318,6 +389,14 @@ export class Memory {
     const q = this.query([{ text: authorText, weight: 1 }]);
     if (!this.retrieval || !this.passages.items.length || (!q.size && !selectedFacts.some((f) => f.why === 'pinned'))) return undefined;
     const hints: Pick[] = [];
+    const link = (row: number, terms?: string[]) => {
+      const keys = this.quoteLinks.get(row);
+      if (!keys) return;
+      for (const key of keys) {
+        if (hints.some((h) => h.key === key) || !this.passages.items.some((p) => p.key === key)) continue;
+        hints.push({ key, why: 'evidence', terms, ...(keys.length > 1 ? { together: keys } : {}) });
+      }
+    };
     const rare = new Map([...q].filter(([g]) => !this.plotTerms.has(g)));
     if (rare.size) {
       const scores = this.passages.score(rare);
@@ -339,41 +418,30 @@ export class Memory {
       .sort((a, b) => b.score - a.score);
     for (const hit of ranked.slice(0, 2)) {
       if (hit.score < ranked[0]!.score * 0.35) break;
-      const fact = this.state.facts[Number(this.facts.items[hit.i]!.key.slice(1))]!;
-      const evidence = fact.evidence?.trim();
-      if (!evidence) continue;
-      const prefix = 'P' + fact.scene + '-';
-      const matches = this.passages.items.filter((c) => c.key.startsWith(prefix) && c.text.includes(evidence));
-      if (matches.length === 1) hints.push({ key: matches[0]!.key, why: 'evidence', terms: hit.terms });
+      link(this.facts.items[hit.i]!.order, hit.terms);
     }
     // 人物认知和存疑的旧记录也能定位原文，但绝不因此晋升为客观事实。
     const viewpoint = this.perspectives.score(q).map((hit, i) => ({ ...hit, item: this.perspectives.items[i]! }))
       .filter((hit) => hit.terms.length >= 2).sort((a, b) => b.score - a.score)[0];
-    if (viewpoint) {
-      const fact = this.state.facts[viewpoint.item.order]!;
-      const quote = fact.evidence?.trim();
-      if (quote) {
-        const matches = this.passages.items.filter((c) => c.key.startsWith('P' + fact.scene + '-') && c.text.includes(quote));
-        if (matches.length === 1 && !hints.some((h) => h.key === matches[0]!.key)) {
-          hints.push({ key: matches[0]!.key, why: 'evidence', terms: viewpoint.terms });
-        }
-      }
-    }
+    if (viewpoint) link(viewpoint.item.order, viewpoint.terms);
     // 补选的事实可能和作者使用的词完全不重叠。只从该条的原场次取原文。
-    for (const p of selectedFacts.filter((p) => p.why === 'pinned').slice(0, 3)) {
-      const item = this.facts.items.find((f) => f.key === p.key);
+    const extra = new Set(selectedFacts.filter((p) => p.why === 'pinned').slice(0, 3).map((p) => p.key));
+    const detail = rareDetail(this.state, this.facts.items, authorText);
+    if (detail) extra.add(detail.key);
+    for (const key of extra) {
+      const item = this.facts.items.find((f) => f.key === key);
       if (!item) continue;
       const fact = this.state.facts[item.order]!;
-      const chunks = this.passages.items.filter((c) => c.key.startsWith('P' + fact.scene + '-'));
-      const exact = chunks.filter((c) => fact.evidence && c.text.includes(fact.evidence));
-      let passage = exact.length === 1 ? exact[0] : undefined;
-      // 旧书没有引文，按事实内容在同一场内找最接近的一段。只有名字相同不够。
-      if (!passage && !fact.evidence) {
-        const scores = new Index(chunks, this.keep).score(this.query([{ text: item.text, weight: 1 }]));
-        passage = chunks.map((chunk, i) => ({ chunk, ...scores[i]! })).filter((x) => x.terms.length >= 2)
-          .sort((a, b) => b.score - a.score)[0]?.chunk;
+      if (fact.evidence) {
+        link(item.order);
+        continue;
       }
-      if (passage && !hints.some((h) => h.key === passage!.key)) hints.push({ key: passage.key, why: 'evidence' });
+      const chunks = this.passages.items.filter((c) => c.key.startsWith('P' + fact.scene + '-'));
+      // 旧书没有引文，按事实内容在同一场内找最接近的一段。只有名字相同不够。
+      const scores = new Index(chunks, this.keep).score(this.query([{ text: item.text, weight: 1 }]));
+      const passage = chunks.map((chunk, i) => ({ chunk, ...scores[i]! })).filter((x) => x.terms.length >= 2)
+        .sort((a, b) => b.score - a.score)[0]?.chunk;
+      if (passage && !hints.some((h) => h.key === passage.key)) hints.push({ key: passage.key, why: 'evidence' });
     }
     return hints;
   }
@@ -419,12 +487,23 @@ export class Memory {
       return { key: 'S' + s.index, line: '第 ' + s.index + ' 场' + warning + '：' + s.summary, text: s.summary, order: s.index };
     });
     const passages: Candidate[] = [];
+    const quoteLinks = new Map<number, string[]>();
     if (o.passages) {
+      const byScene = new Map<number, number[]>();
+      for (const [i, fact] of state.facts.entries()) {
+        if (!fact.evidence) continue;
+        const rows = byScene.get(fact.scene) ?? [];
+        rows.push(i);
+        byScene.set(fact.scene, rows);
+      }
       // 切块会整理段间空白。保留标点和数字，以免把意思不同的两段也当成重复。
       const skips = [o.skipText ?? []].flat().map((s) => s.replace(/\s+/gu, ''));
       for (const s of state.scenes) {
         if (o.passagesBefore !== undefined && s.index >= o.passagesBefore) break;
-        const chunks = chunkParagraphs((await book.sceneText(s.index)).trim());
+        const raw = await book.sceneText(s.index);
+        const chunks = chunkParagraphs(raw.trim());
+        const rows = byScene.get(s.index);
+        if (rows) indexQuotes(state, rows, s.index, s.revision ?? s.createdAt, raw, chunks, quoteLinks);
         chunks.forEach((chunk, k) => {
           const passage = chunk.replace(/\s+/gu, '');
           if (skips.some((shown) => shown.includes(passage))) return;
@@ -446,7 +525,7 @@ export class Memory {
     const changes = outcomes.filter((c) => c.key.startsWith('C')).map((c) => ({ ...c, line: c.key + ' ' + c.line }));
     return new Memory(
       state, index(characters), index(hooks), index(facts), index(perspectives), index(outcomes), index(changes),
-      index(closedHooks), index(previous), index(entities), aliases, index(summaries), index(passages),
+      index(closedHooks), index(previous), index(entities), aliases, index(summaries), index(passages), quoteLinks,
       index(relations), relations, plotTerms, cfg.retrieval, keep,
     );
   }

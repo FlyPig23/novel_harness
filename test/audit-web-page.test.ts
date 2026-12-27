@@ -2070,6 +2070,29 @@ describe('和别的组配合的三处小改动（#63、#65、#64、#62 的页面
 });
 
 describe('剧情记录的出处和当前重点', () => {
+  it('未推进的悬念也能按编号找到，旧答案附带推翻出处，场次检索包括因果的两端', () => {
+    const ctx = load(['plotRows', 'matchesPlot'], {});
+    const a = { scene: 1, revision: 'a', start: 0, end: 8 };
+    const b = { scene: 2, revision: 'b', start: 0, end: 8 };
+    const c = { scene: 3, revision: 'c', start: 0, end: 8 };
+    const rows = ctx.plotRows({ state: {
+      scenes: [{ index: 3, changes: [{ cause: '门已上锁', effect: '不能进屋', causeAt: b, effectAt: c }] }],
+      facts: [], hooks: [
+        { id: 'H12', text: '钥匙在哪', opened: 1, status: 'open', origin: a },
+        { id: 'H1', text: '谁锁了门', opened: 1, status: 'open', origin: a, events: [
+          { kind: 'answer', part: 1, origin: b, evidence: '林晚锁了门' },
+          { kind: 'retract', part: 1, origin: c, evidence: '证词是伪造的' },
+        ] },
+      ], entityLinks: [{ type: 'place', name: '白门巷', alias: '北巷', origin: b, evidence: '白门巷又叫北巷' }],
+    } });
+    const find = (...terms: string[]) => rows.filter((r: Loose) => ctx.matchesPlot(r, terms));
+    expect(find('h12')).toHaveLength(1);
+    expect(find('h1', '第3场', '林晚')[0]).toMatchObject({ title: '谁锁了门', past: true, label: '回答已推翻' });
+    expect(find('北巷')[0].label).toBe('地点别名');
+    expect(find('第2场', '不能进屋')[0].kind).toBe('因果');
+    expect(find('第1场', '不能进屋')).toEqual([]);
+  });
+
   it('因果按完全相同的原文位置接续，旧版本不能串线，推翻证据和人物视角分别标明', () => {
     const ctx = load(['plotRows'], {});
     const a = { scene: 1, revision: 'a', start: 0, end: 7 };

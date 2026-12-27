@@ -85,6 +85,47 @@ describe('作者原词、事实出处和紧接的原文', () => {
     expect(pick(index, { max: 10, fill: false, passageHints: [a, b] }).picks.map((p) => p.key)).toEqual(['P2-1', 'P1-1']);
     expect(pick(index, { max: 80, fill: false, passageHints: [b] }).picks).toEqual([{ ...b, recovered: true }]);
   });
+
+  it('引文跨段落、换行或同场多次出现时按修订和区间定位，两块放不下就不单独拿前半句', async () => {
+    const book = await make();
+    const state = await book.state();
+    const meta = state.scenes[6]!;
+    const first = '那串地名是他最后说的话。';
+    const second = '林晚并没有听清。';
+    const evidence = first + '\r\n  ' + second;
+    const raw = '  ' + padding + evidence + padding + '\n' + padding + evidence + padding;
+    await writeFile(book.scenePath(7), raw);
+    const start = raw.lastIndexOf(evidence);
+    const origin = { scene: 7, revision: meta.revision ?? meta.createdAt, start, end: start + evidence.length };
+    const key = 'F' + state.facts.length;
+    const f = { text: '林晚没有听清遗言', scene: 7, evidence, origin };
+    state.facts.push(f);
+    const mem = await Memory.load(book, state, { passages: true });
+    const pinned = [{ key, why: 'pinned' as const }];
+    const hints = mem.passageHints('', pinned)!;
+    expect(hints.map((h) => h.key)).toEqual(['P7-3', 'P7-4']);
+    expect(pick(mem.passages, { max: 200, passageHints: hints, fill: false }).lines).toEqual([]);
+    expect(pick(mem.passages, { max: 500, passageHints: hints, fill: false }).lines).toHaveLength(2);
+    f.origin.revision = '已经删掉的修订';
+    const stale = await Memory.load(book, state, { passages: true });
+    expect(stale.passageHints('', pinned)).toEqual([]);
+  });
+
+  it('点名人物并命中少见的字才从旧事实补一段，分不出是哪条时不猜', async () => {
+    const book = await make();
+    const s = await book.state();
+    const fact = '沈姨养了两只鹦鹉';
+    const quote = fact + '，就放在窗边。';
+    await writeFile(book.scenePath(7), quote + padding);
+    s.facts.push({ scene: 7, text: fact, evidence: quote });
+    const get = async () => Memory.load(book, s, { passages: true });
+    const mem = await get();
+    expect(mem.passageHints('沈姨的小鹦哥', [])).toMatchObject([{ key: 'P7-1', why: 'evidence' }]);
+    expect(mem.passageHints('周叙的小鹦哥', [])).toEqual([]);
+    expect(mem.passageHints('沈姨', [])).toEqual([]);
+    s.facts.push({ scene: 8, text: '沈姨喜欢牡丹鹦鹉', evidence: '沈姨喜欢牡丹鹦鹉' });
+    expect((await get()).passageHints('沈姨的小鹦哥', [])).toEqual([]);
+  });
 });
 
 describe('pick：在字数上限内挑选', () => {
