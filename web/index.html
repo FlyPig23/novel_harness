@@ -634,7 +634,11 @@ function drawPane() {
     if (fullSearch.parentNode !== pane) pane.replaceChildren(fullSearch, sceneList);
     if (!st.scenes.length) return sceneList.replaceChildren(el('div', { class: 'empty' }, '还没有任何一场。输入方向就能写第一场。'));
     const stats = book.acceptance;
-    const adoption = stats?.generated ? [el('div', { class: 'pane-hint' }, '作者采纳 ' + stats.accepted + ' 场 · 五场后仍保留 ' + stats.retained + ' 场')] : [];
+    const adoption = stats?.generated ? [el('details', { class: 'pane-hint' },
+      el('summary', {}, '作者采纳 ' + stats.accepted + ' 场 · 五场后仍保留 ' + stats.retained + ' 场'),
+      el('div', { class: 'sub' }, '当前书稿有 ' + stats.generated + ' 场由模型生成。' +
+        (stats.measured ? '其中 ' + stats.measured + ' 场有计时，生成共用 ' + (stats.measuredMs / 60000).toFixed(1) + ' 分钟。' : '') +
+        (stats.revisions ? '手改 ' + stats.revisions + ' 次，改动范围累计约 ' + stats.touched + ' 字。' : '')))] : [];
     sceneList.replaceChildren(...adoption, ...[...st.scenes].reverse().map((s) => el('div', { class: 'item clickable', tabindex: '0', onclick: () => openScene(s.index), onkeydown: (e) => { if (e.key === 'Enter') openScene(s.index); } },
       el('div', { class: 'row' }, el('span', { class: 'name' }, `第 ${s.index} 场`), el('span', { class: 'sub' }, `${num(s.chars)} 字`), ...sceneTags(s)),
       s.direction ? el('div', { class: 'sub clamp', title: s.direction }, `${s.assist ? '要求' : '方向'}：${s.direction}`) : null,

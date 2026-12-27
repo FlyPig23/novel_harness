@@ -18,9 +18,9 @@ import {
 import { JudgeSchema, countIssues, type Check, type Issue } from './metrics.js';
 import { authoredLines, findCharacter, mergeCharacters, mergeRelations, type MergeNote } from './relations.js';
 import { matchRemovedHooks, removedAgain } from './removed.js';
-import { ClaimSchema, FactClaimSchema, checkFact, ground, locate, modality, relationProof, supportedDescription, supersede, type Source } from './world.js';
+import { ClaimSchema, FactClaimSchema, checkFact, ground, relationProof, supportedDescription, supersede, type Source } from './world.js';
 import { ChangeClaimSchema, UpdateSchema, focusTargets, recordChanges, recordUpdates, repeatedHook, threadFocus } from './threads.js';
-import { directionViolations, mistakenEndingCheck, paragraphToRepair, questionLimit, stopAtEnding, TopicSchema, topicChecks } from './intent.js';
+import { directionViolations, mistakenEndingCheck, paragraphToRepair, performedTurns, questionLimit, stopAtEnding, TopicSchema, topicChecks } from './intent.js';
 import { changedBinding } from './bindings.js';
 import { selectFacts } from './selector.js';
 import { AliasClaimSchema, recordAliases } from './entities.js';
@@ -1069,7 +1069,7 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
   /** 这一场前几版查出的叫错，重写提示里的“各人该怎么叫”按它们写 */
   const addrFindings: AddressFinding[] = [];
   const expectedTurn = plan.turn && Object.values(plan.turn).some(Boolean) ? plan.turn : undefined;
-  const turnRecords = new Map<number, Turn[]>();
+  const turnRecords = new Map<number, ReturnType<typeof performedTurns>>();
   const attempts: (AttemptInfo & { text: string; score: number; checked: boolean; unusable: string; blocked: string[] })[] = [];
   const checks: { attempt: number; counted: Issue[]; dropped: Check[]; error?: string }[] = [];
   let checkTrace: Sections['trace'] | undefined;
@@ -1101,9 +1101,10 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
         const chk = await checkScene(book, llm, state, text, `check-${attempt}`, plan.characters, checkMem, planText, usedDirection, expectedTurn);
         const performed = chk.parts.flatMap((p) => p.performed ? [p.performed] : []);
         if (expectedTurn && performed.length && !chk.errors.length) {
-          turnRecords.set(attempt, performed);
+          const anchored = performedTurns({ index, text, offset: 0, revision: '' }, expectedTurn, performed, [...cast, plan.newCharacter]);
+          turnRecords.set(attempt, anchored);
           for (const k of ['choice', 'cost', 'result'] as const) {
-            if (expectedTurn[k] && !performed.some((t) => t[k].trim() && text.includes(t[k]))) penalty += 0.15;
+            if (expectedTurn[k] && !anchored.some((p) => p.field === k)) penalty += 0.15;
           }
         }
         checkTrace = chk.parts.flatMap((p) => p.sections.trace);
@@ -1334,9 +1335,9 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
   if (revealed) {
     throw await withFailedScene(book, index, best.text, llm.calls.slice(firstCall), new Error('作者要求暂不揭晓的悬念被提前回答，未存入正文。' + revealed.text));
   }
+  next.scenes.at(-1)!.generationMs = Math.round(performance.now() - t0);
   next.scenes.at(-1)!.metrics = {
     selfRepeat: best.selfRepeat, overlapPrev: best.overlapPrev, copyChars: best.copyChars, attempts: attempts.length,
-    generationMs: Math.round(performance.now() - t0),
     ...(best.issues ? { issues: best.issues.length } : {}),
   };
   exRejected.forEach((item) => { rejected.push(item); emit({ type: 'rejected', item }); });
@@ -1348,16 +1349,12 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
     meta.turn = expectedTurn;
     const records = turnRecords.get(best.attempt);
     if (records) {
-      const src = { index, revision: sceneRevision(meta), text: best.text, offset: 0 };
-      meta.performed = [];
+      meta.performed = records.map((p) => ({ ...p, origin: { ...p.origin, revision: sceneRevision(meta) } }));
       const missing: string[] = [];
       for (const field of ['choice', 'cost', 'result'] as const) {
-        if (!expectedTurn[field]) continue;
-        const proof = records.map((r) => locate(src, r[field])).find((p) => p
-          && !['dream', 'uncertain'].includes(modality(src, p.origin, p.evidence))
-          && !/打算|将会|计划|正准备|也许|假如|如果/.test(p.evidence));
-        if (proof) meta.performed.push({ field, ...proof });
-        else missing.push({ choice: '选择', cost: '代价', result: '结果' }[field]);
+        if (expectedTurn[field] && !records.some((r) => r.field === field)) {
+          missing.push({ choice: '选择', cost: '代价', result: '结果' }[field]);
+        }
       }
       if (missing.length) emit({ type: 'step', text: '计划里的' + missing.join('、') + '未找到成稿证据，可在本场阅读器中核对。' });
     }

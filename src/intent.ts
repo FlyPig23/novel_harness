@@ -2,11 +2,45 @@
 import { clip } from './text.js';
 import { z } from 'zod';
 import type { Check } from './metrics.js';
+import type { Turn } from './book.js';
+import { quantityConflict } from './bindings.js';
+import { bigrams } from './retrieve.js';
+import { locate, modality, type Source } from './world.js';
 
 export interface Violation {
   reason: string;
   /** 出问题的原文位置。不知道应该改哪一段时，不能替作者挑一段。 */
   at?: number;
+}
+
+/** 计划和证据要指向同一个动作或事物。人在场、发出命令、担心某件事都不证明后果已发生。 */
+export function performedTurns(src: Source, turn: Turn, records: Turn[], cast: string[]) {
+  const names = [...new Set(cast)].filter((n) => n.length >= 2).sort((a, b) => b.length - a.length);
+  const content = (s: string) => bigrams(names.reduce((t, n) => t.replaceAll(n, ' '), s))
+    .filter((g) => !/^(?:选择|可能|已经|之前|自己|终于|最终|决定|突然|开始|原本|最后|变成|失去|因此)$/.test(g));
+  const speech = /告诉|要求|命令|提醒|问|拒绝|答复|答应|承认|说出|谎称|回复|约定|表白|发誓|宣布|坦白|承诺|叮嘱|警告/;
+  return (['choice', 'cost', 'result'] as const).flatMap((field) => {
+    const goal = turn[field].trim();
+    if (!goal) return [];
+    const terms = new Set(content(goal));
+    for (const record of records) {
+      const proof = locate(src, record[field]);
+      if (!proof) continue;
+      const { origin, evidence } = proof;
+      const mode = modality(src, origin, evidence);
+      if (mode === 'dream' || mode === 'uncertain' || mode === 'belief') continue;
+      if (mode === 'claim' || /^[“「『"]?你(?:们)?(?:把|去|给我|快|先|必须|马上)/.test(evidence)) {
+        if (!speech.test(goal) || field === 'cost') continue;
+      }
+      if (/打算|将会|计划|正准备|也许|假如|如果|要是|万一|可能会|仿佛|似乎/.test(evidence)
+        || quantityConflict(goal, evidence)) continue;
+      if (!evidence.includes(goal) && !content(evidence).some((term) => terms.has(term))) continue;
+      if (/(?:并不|并没有|未能|没能|从未|并未|并非|根本没)/.test(evidence)
+        && !/(?:不|没|未|拒绝|放弃|失去|无法)/.test(goal)) continue;
+      return [{ field, ...proof }];
+    }
+    return [];
+  });
 }
 const quoted = /[“「『"]([^”」』"\r\n]{1,180})[”」』"]/gu;
 const no = /(?:不必|不要|不想|不得|不能|无需|避免|不以|不要以|不用|别)(?:再|去|把|让|将)?$/;

@@ -18,18 +18,42 @@ export function markAcceptance(state: State, target: SceneTarget, previous: stri
   return state;
 }
 
+/** 每次提交按去掉共同前后缀后较长的一侧计数，按码点计。两处同时改，计入它们之间的文字。 */
+export function recordParagraphEdit(scene: SceneMeta, original: string, replacement: string) {
+  if (scene.source !== 'generated' || original === replacement) return;
+  const a = Array.from(original);
+  const b = Array.from(replacement);
+  let left = 0;
+  let right = 0;
+  const limit = Math.min(a.length, b.length);
+  while (left < limit && a[left] === b[left]) left++;
+  while (left + right < limit && a[a.length - 1 - right] === b[b.length - 1 - right]) right++;
+  scene.manualEdits = {
+    count: (scene.manualEdits?.count ?? 0) + 1,
+    touched: (scene.manualEdits?.touched ?? 0) + Math.max(a.length, b.length) - left - right,
+  };
+}
+
 export function acceptanceStats(scenes: SceneMeta[]) {
   let accepted = 0;
   let retained = 0;
   let generated = 0;
   let measuredMs = 0;
+  let measured = 0;
+  let revisions = 0;
+  let touched = 0;
   for (const [pos, s] of scenes.entries()) {
     if (s.source !== 'generated') continue;
     generated++;
-    measuredMs += s.metrics?.generationMs ?? 0;
+    if (s.generationMs !== undefined) {
+      measuredMs += s.generationMs;
+      measured++;
+    }
+    revisions += s.manualEdits?.count ?? 0;
+    touched += s.manualEdits?.touched ?? 0;
     if (!s.acceptedAt) continue;
     accepted++;
     if (pos + 5 < scenes.length) retained++;
   }
-  return { generated, accepted, retained, measuredMs };
+  return { generated, accepted, retained, measured, measuredMs, revisions, touched };
 }

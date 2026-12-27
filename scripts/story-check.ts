@@ -25,15 +25,17 @@ const { values } = parseArgs({ options: {
   out: { type: 'string' }, replay: { type: 'string' }, help: { type: 'boolean' },
 } });
 if (values.help) {
-  console.log('npm run story-check -- [--group plot|genres|causes|ask|all] [--model 模型名] [--url 模型服务地址] [--out 新目录] [--replay 旧目录]');
+  console.log('npm run story-check -- [--group plot|genres|causes|chain|ask|all] [--model 模型名] [--url 模型服务地址] [--out 新目录] [--replay 旧目录]');
   process.exit(0);
 }
-const group = z.enum(['plot', 'genres', 'causes', 'ask', 'all']).parse(values.group);
+const group = z.enum(['plot', 'genres', 'causes', 'chain', 'ask', 'all']).parse(values.group);
 const run = (name: string) => group === 'all' || group === name;
 const samples = z.object({
   opening: z.string(), questions: z.array(z.string()),
   letter: z.array(z.object({ id: z.string(), text: z.string(), closed: z.array(z.string()), after: z.string().optional() })),
   genres: z.array(z.object({ id: z.string(), question: z.string(), partial: z.string(), full: z.string() })),
+  chain: z.array(z.object({ id: z.string(), text: z.string(), cause: z.string().optional(),
+    effect: z.string().optional(), from: z.number().int().positive().optional() })),
   causes: z.array(z.object({ id: z.string(), text: z.string(), cause: z.string().optional(), effect: z.string().optional() })),
 }).parse(JSON.parse(await readFile(new URL('../test/fixtures/story-cases.json', import.meta.url), 'utf8')));
 const cfg = { model: values.model, baseUrl: values.url };
@@ -111,6 +113,23 @@ try {
     const ok = c.cause && c.effect
       ? changes.some((v) => v.cause.includes(c.cause!) && v.effect.includes(c.effect!)) : changes.length === 0;
     await report('causes', c.id, llm, ok, detail, changes.map((v) => v.cause + ' → ' + v.effect).join('，') || '无因果');
+  }
+  if (run('chain')) {
+    const book = await Book.create(join(root, 'chain'), '跨场因果', cfg);
+    const options = await relationOptions(book, await book.config());
+    for (const [i, c] of samples.chain.entries()) {
+      const llm = await client(c.id);
+      const { next, rejected } = await extractSceneState(book, llm, await book.state(), c.text, i + 1, 'imported', options);
+      await book.commit(c.text, next);
+      const changes = next.scenes[i]!.changes ?? [];
+      const traceable = changes.every((v) => [v.causeAt, v.effectAt].every((at, side) =>
+        at.revision === next.scenes[at.scene - 1]?.revision &&
+        samples.chain[at.scene - 1]?.text.slice(at.start, at.end) === (side ? v.effect : v.cause)));
+      const ok = traceable && (c.from ? changes.some((v) => v.causeAt.scene === c.from && v.effectAt.scene === i + 1
+        && v.cause.includes(c.cause!) && v.effect.includes(c.effect!)) : !changes.length);
+      await report('chain', c.id, llm, ok, { text: c.text, next, rejected, changes, traceable },
+        changes.map((v) => '第' + v.causeAt.scene + '场 ' + v.cause + ' → ' + v.effect).join('，') || '无因果');
+    }
   }
   if (run('ask')) for (const test of twins) {
     for (const version of [0, 1] as const) {

@@ -68,10 +68,17 @@ export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extrac
     const prior = await previousProof(book, state, c.cause, shown('priorChanges'), admission.visibleFacts, pendingScenes);
     if (!prior && /^(?:F\d+|C\d+-\d+)$/.test(c.cause)) continue;
     if (prior) admission.prior.set(i, prior);
-    const priorQuestion = prior ? '是否由第' + prior.origin.scene + '场已证实的“' + clip(prior.evidence, 140) + '”造成？' : '具体由什么造成？';
+    const priorQuestion = prior ? '是否由第' + prior.origin.scene + '场已证实的“' + clip(prior.evidence, 140)
+      + '”造成？若成立，answer 摘录上述前因，evidence 摘本场原句。' : '具体由什么造成？';
     rows.push('C' + i + ' “' + clip(c.effect, 100) + '”确已发生吗？' + priorQuestion);
   }
   if (!rows.length) return admission;
+  // 把本批真实编号给结构化解码器。旧服务仍可能在编号后面跟上整句说明，
+  // 这种结果只忽略该项，不能用它作数组下标，也不能让整份核对失效。
+  const keys = new Set(rows.map((row) => row.slice(0, row.indexOf(' '))));
+  const response = ReviewSchema.extend({
+    checks: z.array(ReviewSchema.shape.checks.element.extend({ key: z.string().meta({ enum: [...keys] }) })),
+  });
   const proposals = ex.newHooks.slice(0, 5).map((h, i) => 'N' + i + ' ' + clip(h.text, 100));
   const dedupe = proposals.length && admission.visibleHooks.size
     ? [...proposals, s.vars.hooks, s.vars.closedHooks].join('\n') : '';
@@ -79,7 +86,7 @@ export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extrac
     const review = await extractJson(book, llm, slot, {
       step: 'verify-story', temperature: 0, maxTokens: 2600,
       prompt: fill(await loadPrompt(book, 'verify-story'), { scene, candidates: rows.join('\n'), dedupe }),
-    }, ReviewSchema, 1);
+    }, response, 1);
     for (const pair of review.duplicates ?? []) {
       if (!/^N[0-4]$/.test(pair.proposal) || !admission.visibleHooks.has(pair.existing)) continue;
       const n = Number(pair.proposal.slice(1));
@@ -91,8 +98,7 @@ export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extrac
     const counts = new Map<string, number>();
     for (const c of review.checks) counts.set(c.key, 1 + (counts.get(c.key) ?? 0));
     for (const c of review.checks) {
-      if (counts.get(c.key) !== 1 || c.verdict !== 'confirmed' || c.missing.trim() || !c.evidence.trim()
-        || !rows.some((row) => row.startsWith(c.key + ' '))) continue;
+      if (!keys.has(c.key) || counts.get(c.key) !== 1 || c.verdict !== 'confirmed' || c.missing.trim() || !c.evidence.trim()) continue;
       const i = Number(c.key.slice(1));
       if (!scene.includes(c.evidence.trim())) {
         // 因果的两端本来就分别定位。复核者分开摘录时，两端必须逐字对应、顺序一致。
@@ -146,8 +152,9 @@ export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extrac
         }
       } else if (c.key.startsWith('C')) {
         const change = ex.changes![i]!;
-        const cause = normalize(change.cause);
-        const sharesCause = admission.prior.has(i) || overlaps(change.cause) || answer.includes(cause)
+        const prior = admission.prior.get(i);
+        const cause = normalize(prior?.evidence ?? change.cause);
+        const sharesCause = (!prior && overlaps(change.cause)) || answer.includes(cause)
           || (answer.length >= 4 && cause.includes(answer));
         if (overlaps(change.effect) && sharesCause) admission.changes.add(i);
       }

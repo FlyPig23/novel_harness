@@ -37,6 +37,15 @@ async function save(book: Book, text: string, raw: Extract, checks: ReturnType<t
 }
 
 describe('记忆的原文、人物视角和有效期', () => {
+  it('同义否定仍能保留，不让丢失否定的结论混入', () => {
+    const evidence = '林晚把唯一的原件交给了警方。因此她手里再没有可以交给法院的凭证。';
+    const text = '林晚将唯一原件交给警方后，手中无法院凭证';
+    const { next } = applyExtract(emptyState(), extract({
+      facts: [{ text, evidence }, { text: '林晚手中仍有法院凭证', evidence }],
+    }), evidence, 1, 'imported');
+    expect(next.facts.map((v) => v.text)).toEqual([text]);
+  });
+
   it('旧提取缺少分类时，不能只靠人名相同就记下另一个职业', () => {
     const text = '林晚是码头的售票员。';
     const { next } = applyExtract(emptyState(), extract({
@@ -251,6 +260,19 @@ describe('伏笔从推进到结案再被推翻', () => {
 });
 
 describe('证据的关联范围', () => {
+  it('复核把问题正文抄进编号时忽略这一项，同一批其他正确编号照常处理', async () => {
+    const book = await seed();
+    const a = '林晚交出了唯一的合同原件';
+    const b = '法院因此驳回了申请';
+    const { next, rejected } = await save(book, a + '。' + b + '。', extract({
+      facts: [{ kind: 'world', text: '林晚交出合同原件', evidence: a }],
+      changes: [{ cause: a, effect: b }],
+    }), [approve(a, a, 'F0 world'), approve(a, a + '。' + b, 'C0 “' + b + '”确已发生吗？'), approve(a, b, 'C0')]);
+    expect(next.facts).toEqual([]);
+    expect(rejected.some((r) => r.kind === '事实')).toBe(true);
+    expect(next.scenes.at(-1)!.changes).toHaveLength(1);
+  });
+
   it('同一段原文支撑的旧事实和推论随答案失效，其他场景的旧事保留', async () => {
     const book = await seed();
     const a = '完整录像拍到了投信人老金。';
@@ -292,7 +314,7 @@ describe('证据的关联范围', () => {
       [approve(a, b, 'C0')]);
     const result = await save(book, c + '。' + d + '。', extract({
       changes: [{ cause: 'C2-0', effect: c }, { cause: 'C8-4', effect: d }, { cause: c, effect: d }],
-    }), [approve('驳回', c, 'C0'), approve('夜班车', d, 'C1'), approve('驳回', c, 'C2')]);
+    }), [approve(b, c, 'C0'), approve('夜班车', d, 'C1'), approve('驳回', c, 'C2')]);
     expect(result.llm.calls[0]!.prompt).toContain('C2-0');
     const links = result.next.scenes.at(-1)!.changes!;
     expect(links).toHaveLength(1);
@@ -453,12 +475,15 @@ describe('人物和原文变化后的证据', () => {
     const before = await save(book, a, extract({ facts: [{ text: a, evidence: a }] }), []);
     await writeFile(book.scenePath(2), '林晚仍保留着原件。\n');
     const link = extract({ changes: [{ cause: 'F0', effect: b }] });
-    const review = { checks: [approve('拒绝', b, 'C0')] };
+    const review = { checks: [approve(a, b, 'C0')] };
     const wrong = await extractSceneState(book, fake(link, review), before.next, b, 3, 'imported', null);
     expect(wrong.next.scenes.at(-1)!.changes).toBeUndefined();
     const right = await extractSceneState(book, fake(link, review), before.next, b, 3, 'imported', null,
       undefined, [], 'r3', true, new Map([[2, a]]));
     expect(right.next.scenes.at(-1)!.changes?.[0]!.cause).toBe(a);
+    const other = await extractSceneState(book, fake(link, { checks: [approve('诉讼时效已经届满', b, 'C0')] }),
+      before.next, b, 3, 'imported', null, undefined, [], 'r3', true, new Map([[2, a]]));
+    expect(other.next.scenes.at(-1)!.changes).toBeUndefined();
   });
 
   it('复核误把反问当作推翻或推进，不改已有答案', async () => {

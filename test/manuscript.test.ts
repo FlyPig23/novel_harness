@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { createModels, fauxAssistantMessage, fauxProvider } from '@earendil-works/pi-ai';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Book, sceneRevision, type SceneMeta, type State } from '../src/book.js';
+import { acceptanceStats, recordParagraphEdit } from '../src/acceptance.js';
 import { Llm } from '../src/llm.js';
 import { editParagraph, removeScene, truncateScenes } from '../src/manuscript.js';
 import { applyExtract, writeNextScene, type Extract } from '../src/pipeline.js';
@@ -67,6 +68,30 @@ it('逐字替换指定段落，按新正文重建状态、后续版本和撤回�
   expect((await book.state()).facts.map((f) => f.text)).toEqual([before.facts[0]!.text, newLine.trim()]);
   await book.undo();
   expect((await book.state()).scenes).toEqual(before.scenes.slice(0, 1));
+});
+
+it('改稿时只取消被修改场次的采纳，生成计时和手改记录随原稿保留到撤回', async () => {
+  await book.updateState((s) => {
+    for (const meta of s.scenes.slice(1)) {
+      meta.acceptedAt = '作者已读';
+      meta.generationMs = 1500;
+    }
+    return s;
+  });
+  const replacement = oldLine.replace('铜', '银');
+  await editParagraph(book, async () => fake(makeExtract(replacement.trim()), makeExtract(after)),
+    target(before.scenes[1]!), { ...p, replacement });
+  const s = await book.state();
+  expect(s.scenes[1]!.acceptedAt).toBeUndefined();
+  expect(s.scenes[2]!.acceptedAt).toBe('作者已读');
+  expect(acceptanceStats(s.scenes)).toEqual({
+    accepted: 1, generated: 2, retained: 0, measured: 2, measuredMs: 3000, revisions: 1, touched: 1,
+  });
+  await book.undo();
+  expect(acceptanceStats((await book.state()).scenes)).toMatchObject({ accepted: 0, measuredMs: 1500, revisions: 1, touched: 1 });
+  recordParagraphEdit(s.scenes[1]!, '🗝还在。', '门🗝还在。');
+  recordParagraphEdit(s.scenes[1]!, '门🗝还在。', '门还在。');
+  expect(s.scenes[1]!.manualEdits).toEqual({ count: 3, touched: 3 });
 });
 
 it('超长场次的末段也参与提取，切分不拆开代理对', async () => {

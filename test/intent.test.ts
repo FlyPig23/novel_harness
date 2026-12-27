@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Book, emptyState } from '../src/book.js';
 import { changedBinding, quantityConflict } from '../src/bindings.js';
-import { directionViolations, paragraphToRepair, questionLimit, stopAtEnding, topicChecks } from '../src/intent.js';
+import { directionViolations, paragraphToRepair, performedTurns, questionLimit, stopAtEnding, topicChecks } from '../src/intent.js';
 import { assistProblems, failedSceneOf, writeNextScene } from '../src/pipeline.js';
 import { cleanup, fake, tempDir } from './helpers/audit-s.js';
 
@@ -20,6 +20,21 @@ const seed = async (maxRetries: number) => {
 };
 
 describe('作者原话贯穿写作与验收', () => {
+  it('选择和后果各自取证，吩咐别人做事、想象的代价不能当作结果', () => {
+    const turn = { choice: '周叙要求翻看照片', cost: '林晚暴露了报纸的位置', result: '林晚把照片倒过来' };
+    const choice = '周叙要求她翻看照片';
+    const cost = '仿佛电话那头传来报纸的摩擦声';
+    const result = '你把照片倒过来。';
+    const text = choice + '。' + cost + '。周叙说：“' + result + '”';
+    const src = { text, index: 3, offset: 0, revision: '新稿' };
+    expect(performedTurns(src, turn, [{ choice, cost, result }], cast).map((p) => p.field)).toEqual(['choice']);
+    const action = '林晚把照片倒过来';
+    const revised = { ...src, text: text + '\n' + action + '。' };
+    const proofs = performedTurns(revised, turn, [{ choice, cost, result: action }], cast);
+    expect(proofs.map((p) => p.field)).toEqual(['choice', 'result']);
+    for (const p of proofs) expect(revised.text.slice(p.origin.start, p.origin.end)).toBe(p.evidence);
+  });
+
   it.each([
     [ending, '电话那头只说：“倒过来。”', false],
     [ending, '“你把照片倒过来。”电话断了。', false],

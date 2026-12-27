@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { basename } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { syncAcceptance } from './acceptance.js';
+import { recordParagraphEdit, syncAcceptance } from './acceptance.js';
 import { Book, emptyState, sceneRevision, StateSchema, type SceneMeta, type SceneTarget, type State } from './book.js';
 import type { Llm } from './llm.js';
 import { extractSceneState, relationOptions } from './pipeline.js';
@@ -102,6 +102,8 @@ async function replayScene(book: Book, llm: Llm, before: State, original: SceneM
     if (planned.length) meta.plannedHooks = planned;
     // 编辑点以后的场次也会换版本，但段落没动时作者对原文的采纳依然有效。
     if (sameText && original.acceptedAt) meta.acceptedAt = original.acceptedAt;
+    if (original.generationMs !== undefined) meta.generationMs = original.generationMs;
+    if (original.manualEdits) meta.manualEdits = original.manualEdits;
     if (original.assist) meta.assist = original.assist;
     if (original.keepGroup) meta.keepGroup = original.keepGroup;
   }
@@ -172,6 +174,9 @@ async function changeManuscript(book: Book, makeLlm: () => Promise<Llm>, target:
       const planned = state.hooks.filter((h) => answered.some((r) => original.plannedHooks?.includes(r.id)
         && r.opened === h.opened && sameHookReextracted(r, h))).map((h) => h.id);
       state = await replayScene(locked, llm, state, original, index, text, relations, i < pos, i !== pos, pins, planned, scenes);
+      if (change.kind === 'edit' && i === pos) {
+        recordParagraphEdit(state.scenes.at(-1)!, change.paragraph.original, change.paragraph.replacement);
+      }
     }
     await locked.replaceManuscript({ scenes, history, state });
   });

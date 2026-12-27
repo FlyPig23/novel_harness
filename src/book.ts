@@ -104,6 +104,9 @@ export const SceneMetaSchema = z.object({
   plannedHooks: z.array(z.string()).optional(),
   /** 作者可主动确认采纳。换稿或改动正文后重新确认。 */
   acceptedAt: z.string().optional(),
+  /** 初稿的生成耗时和作者手改记录，重建记忆时不和旧稿的质量分数一起清除。 */
+  generationMs: z.number().int().nonnegative().optional(),
+  manualEdits: z.object({ count: z.number().int().positive(), touched: z.number().int().nonnegative() }).optional(),
   /**
    * 辅助创作：这一场是照作者自己写的稿子润色（polish）或者照作者的框架扩写（expand）出来的。
    * draft 是原稿在 drafts/ 里的文件名；重写这一场时还是照这份原稿来。
@@ -117,7 +120,6 @@ export const SceneMetaSchema = z.object({
     /** 和前文连续相同的最长一段有多少字（不算标点）；加入这项检查之前写的场次没有 */
     copyChars: z.number().int().optional(),
     attempts: z.number().int(),
-    generationMs: z.number().int().nonnegative().optional(),
     /** 最终保存的这一版里，一致性检查仍然认为矛盾的条数；没有检查过就没有这一项 */
     issues: z.number().int().optional(),
   }).optional(),
