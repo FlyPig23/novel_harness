@@ -445,6 +445,33 @@ describe('对照场次计划验收', () => {
     expect(result.counted.map((i) => i.evidence)).toEqual(['你在哪里读的大学？']);
   });
 
+  it.each(['周叙反问：“你还住在原来的地方吗？”', '“你还住在原来的地方吗？”周叙问道。'])('漏填或错报说话人时按正文署名排除反问 %s', async (reply) => {
+    const direction = '林晚决定瞒住照片的事，只问当晚的值班记录。';
+    const state = emptyState();
+    state.characters = cast.map((name) => ({ name, traits: '', status: '', firstScene: 1, lastScene: 1 }));
+    const scene = '林晚问：“当晚谁值班？”\n' + reply + '\n林晚差点脱口问他“你后来去了哪里？”，又把那句话咽了回去。';
+    const issue = { fact: '只问当晚的值班记录', reason: '问了居住地', evidence: '你还住在原来的地方吗？', verdict: '矛盾' };
+    const topic = { evidence: 'Q2', reason: issue.reason, verdict: '越界' };
+    const llm = fake({ checks: [issue], topics: [topic, { ...topic, speaker: '林晚' }] });
+    const result = await checkScene(await seed(0), llm, state, scene, 'check', [], undefined, '', direction);
+    expect(result.counted).toEqual([]);
+    expect(result.dropped).toContainEqual(issue);
+    expect(llm.calls).toHaveLength(1);
+  });
+
+  it('两人重复同一句问题时，按编号找到对应的别名，不让模型给两句互换说话人', async () => {
+    const direction = '林晚只问当晚值班记录。';
+    const state = emptyState();
+    state.characters = cast.map((name, i) => ({ name, aliases: i ? [] : ['小晚'], traits: '', status: '', firstScene: 1, lastScene: 1 }));
+    const scene = '周叙问：“去年你调走了？”\n小晚追问：“去年你调走了？”';
+    const llm = fake({ checks: [], topics: [
+      { evidence: 'Q1', speaker: '林晚', reason: '第一句', verdict: '越界' },
+      { evidence: 'Q2', speaker: '周叙', reason: '第二句', verdict: '越界' },
+    ] });
+    const result = await checkScene(await seed(0), llm, state, scene, 'check', [], undefined, '', direction);
+    expect(result.counted.map((i) => i.claim)).toEqual(['第二句']);
+  });
+
   it('复核前后意见冲突不硬拦。只有一句额外提问时不多发请求', async () => {
     const direction = '顾明只问当晚的车次。末句用“买票吗？”';
     const one = '“车几点开？”\n“买票吗？”';

@@ -1,7 +1,7 @@
 /** 正文才是证据。模型交来的是候选，每一次重放都要重新定位、核对。 */
 import { z } from 'zod';
 import { parseTerm } from './kin.js';
-import { DREAM, WAKING, enclosing, localDream, unspokenQuote, type Span } from './narration.js';
+import { DREAM, WAKING, enclosing, localDream, taggedSpeech, unspokenQuote, type Span } from './narration.js';
 import type { Character, Fact, Origin, State } from './book.js';
 import { cleanRelation, findCharacter, formsOf, sameRelation, type RelationClaim } from './relations.js';
 import { clip, normalize, numbersGrounded } from './text.js';
@@ -373,11 +373,7 @@ function speechProof(source: Source, proof: { evidence: string; origin: Origin }
   for (const m of source.text.matchAll(/“[^”\n]{1,280}”|「[^」\n]{1,280}」|『[^』\n]{1,280}』|"[^"\n]{1,280}"/gu)) {
     const right = m.index + m[0].length;
     if (m.index > start || right < end) continue;
-    const before = source.text.slice(Math.max(0, m.index - 48), m.index).split(/[。？！\n，；”」』"]/u).at(-1)!.trimStart();
-    const after = source.text.slice(right, right + 48).split(/[。？！\n，；“「『"]/u)[0]!.trimEnd();
-    const says = /^(?:低声|轻声|大声|小声|高声|冷冷地?|突然|又|接着|继续|缓缓|连忙|笑着|开口|平静地|沉声|厉声|转身|随口){0,3}(?:说(?:道|着)?|问(?:道)?|答(?:道)?|反问|回答|喊(?:道)?|叫道|补充(?:道)?|解释(?:道)?|提醒(?:道)?|嘱咐(?:道)?|低语|喃喃(?:道)?)[：:，,]?\s*$/;
-    const tag = (s: string) => names.some((n) => s.startsWith(n) && says.test(s.slice(n.length)));
-    const line = tag(before) ? before + m[0] : tag(after) ? m[0] + after : '';
+    const line = taggedSpeech(source.text, m.index, right, names)?.line;
     // 无法确定说话人时只保留逐字台词，不能保留模型加上的主语或推断。
     return { attributed: line ? locate(source, line) : undefined };
   }

@@ -20,7 +20,7 @@ import { authoredLines, findCharacter, formsOf, mergeCharacters, mergeRelations,
 import { matchRemovedHooks, removedAgain } from './removed.js';
 import { ClaimSchema, FactClaimSchema, archiveDescription, checkFact, ground, relationProof, supportedDescription, supersede, type Source } from './world.js';
 import { ChangeClaimSchema, UpdateSchema, focusTargets, recordChanges, recordUpdates, repeatedHook, retractionReason, threadFocus } from './threads.js';
-import { datedPair, directionViolations, mistakenEndingCheck, paragraphToRepair, performedTurns, questionLimit, QuestionReview, relativeDays, reviewedTopics, speakerSpelling, spokenQuestions, stopAtEnding, TopicSchema, topicChecks, trimEndingCue } from './intent.js';
+import { datedPair, directionViolations, mistakenEndingCheck, paragraphToRepair, performedTurns, questionAttribution, questionLimit, QuestionReview, relativeDays, reviewedTopics, speakerSpelling, stopAtEnding, TopicSchema, topicChecks, trimEndingCue } from './intent.js';
 import { changedBinding } from './bindings.js';
 import { narrativeSpans, summaryNote, type Span } from './narration.js';
 import { selectFacts } from './selector.js';
@@ -577,7 +577,8 @@ async function checkScenePart(
   ];
   s.text('scope', scope.filter(Boolean).join('\n'), LIMITS.scope);
   const template = await loadPrompt(book, 'check');
-  const questions = limit && template.includes('{{questionList}}') ? spokenQuestions(scene) : [];
+  const dialogue = limit ? questionAttribution(direction, scene, state.characters.map(formsOf)) : undefined;
+  const questions = dialogue?.questions ?? [];
   let shown: string[] = [];
   if (limit && template.includes('{{questionList}}')) {
     const guide = '假设答话人只知道“' + limit + '”限定的内容，对其他时期和其他人的经历一无所知。'
@@ -595,10 +596,9 @@ async function checkScenePart(
     { step, prompt: fill(template, s.vars), temperature: 0.1, maxTokens: 3000 },
     dates ? schema.extend({ dates: DatePairs }) : schema,
   );
-  const cast = limit ? state.characters.map(formsOf) : [];
-  const topics = 'topics' in out ? topicChecks(direction, scene, TopicSchema.parse(out.topics), shown, cast) : [];
+  const topics = 'topics' in out ? topicChecks(direction, scene, TopicSchema.parse(out.topics), shown, dialogue) : [];
   // 计划从不作为判断矛盾的资料。成稿取证要和计划分开保存。
-  const mistakes = out.checks.filter((c) => mistakenEndingCheck(direction, fullScene, c));
+  const mistakes = out.checks.filter((c) => mistakenEndingCheck(direction, fullScene, c) || dialogue?.misassigned(c));
   const checked = countIssues([...out.checks.filter((c) => !mistakes.includes(c)), ...topics], scene, reference);
   // 通用校对有时引用完整方向，专题校对只引其中的限制。同一条越界台词只扣一次。
   if (limit && topics.length) {
@@ -626,13 +626,13 @@ async function checkScenePart(
   }
   // 同一件事连问几次，最容易把另一个时间的经历也算进来。只对仍可能采用的稿子单独核对，
   // 不把计划、人物背景和初次判断交给复核者。单句及作者指定的问句不增加调用。
-  if (limit && !checked.counted.length && shown.filter((q) => !direction.includes(q)).length > 1) {
+  if (limit && !checked.counted.length && shown.filter((q, i) => !direction.includes(q) && !dialogue?.other(q, i)).length > 1) {
     const prompt = fill((await loadPrompt(book, 'verify-topics')).trimEnd(), {
       direction: s.vars.direction!, scene: s.vars.scene!, questionLimit: limit,
       questionList: shown.map((q, i) => 'Q' + (i + 1) + ' ' + q).join('\n'),
     });
     const review = await llm.json({ step: 'verify-topics-' + step, prompt, temperature: 0.1, maxTokens: 1100 }, QuestionReview, 0);
-    const extra = countIssues(reviewedTopics(direction, scene, review, shown, cast), scene, reference);
+    const extra = countIssues(reviewedTopics(direction, scene, review, shown, dialogue), scene, reference);
     checked.counted.push(...extra.counted);
     checked.dropped.push(...extra.dropped);
   }

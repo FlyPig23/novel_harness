@@ -6,7 +6,7 @@ import type { Turn } from './book.js';
 import { quantityConflict } from './bindings.js';
 import { bigrams } from './retrieve.js';
 import { locate, modality, omittedDenial, prospective, relatedActor, type Source } from './world.js';
-import { unspokenQuote } from './narration.js';
+import { taggedSpeech, unspokenQuote } from './narration.js';
 
 export interface Violation {
   reason: string;
@@ -152,9 +152,32 @@ export const TopicSchema = z.array(z.object({
   verdict: z.enum(['范围内', '越界', '其他人或指定原句', '不确定']),
 })).default([]);
 
-/** 把隔着叙述或标点的不同问句分开，避免校对时把两次追问合成一句不存在的台词。 */
-export function spokenQuestions(text: string): string[] {
-  return spokenQuotes(text).flatMap((q) => q[1]!.match(/[^。！？!?\n]+[？?]/gu) ?? []).map((s) => s.trim());
+/** 编号对应实际出现的位置。同一句话可能先后由两个人说，不能用第一次出现的位置代替。 */
+export function questionAttribution(direction: string, text: string, cast: string[][]) {
+  const fact = questionLimit(direction);
+  const lead = fact ? direction.slice(0, direction.indexOf(fact)).split(/[。！？；\n]/u).at(-1)!.trim() : '';
+  const named = cast.filter((forms) => forms.some((name) => lead.includes(name)));
+  const owner = named.length === 1 && named[0]!.some((name) => lead.startsWith(name)) ? named[0] : undefined;
+  const names = owner ? cast.flat() : [];
+  const quotes = spokenQuotes(text).map((q) => ({
+    line: q[1]!, tag: owner ? taggedSpeech(text, q.index, q.index + q[0].length, names)?.name : undefined,
+  }));
+  const rows = quotes.flatMap(({ line, tag }) =>
+    (line.match(/[^。！？!?\n]+[？?]/gu) ?? []).map((q) => ({ line: q.trim(), tag })));
+  // 有明确署名时以原文为准。未署名时才采用能对应到已知人物的模型标注。
+  function other(line: string, index?: number, speaker?: string) {
+    if (!owner) return false;
+    const matches = index === undefined ? quotes.filter((q) => q.line.includes(line)) : rows.slice(index, index + 1);
+    if (matches.some((q) => q.tag && owner.includes(q.tag))) return false;
+    if (matches.length && matches.every((q) => q.tag)) return true;
+    return !!speaker && names.includes(speaker) && !owner.includes(speaker);
+  }
+  function misassigned(check: Check) {
+    if (!owner || !fact || !check.fact.includes(fact) || !direction.includes(check.fact)) return false;
+    const cited = rows.filter((q) => check.evidence.includes(q.line));
+    return cited.length > 0 && cited.every((q) => q.tag && !owner.includes(q.tag));
+  }
+  return { questions: rows.map((q) => q.line), other, misassigned };
 }
 
 export const QuestionReview = z.object({ reviews: z.array(z.object({
@@ -163,31 +186,27 @@ export const QuestionReview = z.object({ reviews: z.array(z.object({
 })) });
 
 /** 作者指定的台词和编号表外的猜测都不作为越界依据。对同一问的判断有冲突时保留原稿。 */
-export function reviewedTopics(direction: string, text: string, result: z.infer<typeof QuestionReview>, shown: string[], cast: string[][] = []) {
+export function reviewedTopics(direction: string, text: string, result: z.infer<typeof QuestionReview>, shown: string[], attribution = questionAttribution(direction, text, [])) {
   const flagged = result.reviews.filter((r) => /^Q[1-9]\d*$/u.test(r.id) && r.verdict === '需要别的事'
     && r.needed.trim() && !result.reviews.some((v) => v.id === r.id && (v.verdict !== r.verdict || v.speaker !== r.speaker)));
   return topicChecks(direction, text, flagged.map((r) => ({
     evidence: r.id, speaker: r.speaker, verdict: '越界', reason: '问话超出限定范围，作答还需要' + r.needed.trim(),
-  })), shown, cast);
+  })), shown, attribution);
 }
 
-export function topicChecks(direction: string, text: string, topics: z.infer<typeof TopicSchema>, shown: string[] = [], cast: string[][] = []): Check[] {
+export function topicChecks(direction: string, text: string, topics: z.infer<typeof TopicSchema>, shown: string[] = [], attribution = questionAttribution(direction, text, [])): Check[] {
   const fact = questionLimit(direction);
   if (!fact) return [];
   const spoken = spokenQuotes(text).map((m) => m[1]!);
   const required = [...direction.matchAll(quoted)].map((m) => m[1]!);
-  // 明确限定一方的提问时，不能把另一人的反问也算在他头上。别名按同一人物处理。
-  const lead = direction.slice(0, direction.indexOf(fact)).split(/[。！？；\n]/u).at(-1)!.trim();
-  const named = cast.filter((forms) => forms.some((name) => lead.includes(name)));
-  const owner = named.length === 1 && named[0]!.some((name) => lead.startsWith(name)) ? named[0] : undefined;
   return topics.flatMap(({ verdict, evidence, reason, speaker }) => {
-    if (owner && speaker?.trim() && !owner.includes(speaker.trim()) && cast.some((names) => names.includes(speaker.trim()))) return [];
     const quote = evidence.trim().replace(/^[“「『"]|[”」』"]$/gu, '');
     const key = /^Q([1-9]\d*)(?:[：:\s]+(.+))?$/u.exec(quote);
     const raw = key ? shown[Number(key[1]) - 1] ?? '' : quote;
     if (key?.[2] && key[2].trim().replace(/^[“「『"]|[”」』"]$/gu, '') !== raw) return [];
     if (verdict !== '越界' || !reason.trim() || raw.length < 4 || !spoken.some((q) => q.includes(raw))
-      || required.some((q) => q.includes(raw) || raw.includes(q))) return [];
+      || required.some((q) => q.includes(raw) || raw.includes(q))
+      || attribution.other(raw, key ? Number(key[1]) - 1 : undefined, speaker?.trim())) return [];
     return [{ fact, evidence: raw, reason, verdict: '矛盾' as const }];
   });
 }

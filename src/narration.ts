@@ -14,6 +14,19 @@ export function localDream(before: string, evidence: string, after: string) {
   return /(?:原来|这[一切都只]*|全都|不过|只是|只发生在).{0,12}(?:梦里|梦境|一[场个]梦|幻觉)/u.test(after);
 }
 
+/** 只认紧邻引号的“某人问道”一类署名，不取台词里的称呼。 */
+export function taggedSpeech(text: string, start: number, right: number, names: string[]) {
+  const before = text.slice(Math.max(0, start - 48), start).split(/[。？！\n，；”」』"]/u).at(-1)!.trimStart();
+  const after = text.slice(right, right + 48).split(/[。？！\n，；“「『"]/u)[0]!.trimEnd();
+  const says = /^(?:低声|轻声|大声|小声|高声|冷冷地?|突然|又|接着|继续|缓缓|连忙|笑着|开口|平静地|沉声|厉声|转身|随口){0,3}(?:说(?:道|着)?|(?:追)?问(?:道)?|答(?:道)?|反问|回答|喊(?:道)?|叫道|补充(?:道)?|解释(?:道)?|提醒(?:道)?|嘱咐(?:道)?|低语|喃喃(?:道)?)[：:，,]?\s*$/;
+  const tag = (s: string) => names.find((n) => s.startsWith(n) && says.test(s.slice(n.length)));
+  const lead = tag(before);
+  if (lead) return { name: lead, line: before + text.slice(start, right) };
+  // “去哪儿？”乙答道：“码头。”中的“乙答道”属于下一句。
+  const tail = /[：:]$/u.test(after) ? undefined : tag(after);
+  if (tail) return { name: tail, line: text.slice(start, right) + after };
+}
+
 /** 引号也会框住心里的话。只看这对引号附近的引导语，不能豁免同段的下一次开口。 */
 export function unspokenQuote(text: string, start: number, end: number) {
   const left = text.slice(Math.max(0, start - 48), start).trimEnd().split(/[。！？；\n”」』"]/u).at(-1)!;
