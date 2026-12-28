@@ -25,7 +25,7 @@ import { changedBinding } from './bindings.js';
 import { selectFacts } from './selector.js';
 import { AliasClaimSchema, recordAliases } from './entities.js';
 import { extractJson, type ExtractionSlot } from './extraction-cache.js';
-import { reviewStory, type Admission } from './story-review.js';
+import { reviewNarratedReasons, reviewStory, type Admission } from './story-review.js';
 import { Memory, namesIn, type Query } from './retrieve.js';
 import {
   clip, clipWhole, countChars, diffText, leakedNotes, normalize, numbersGrounded, numbersNotIn, repetition, singleSpaced, splitAtSentences, tailParagraphs, type RepetitionReport,
@@ -226,7 +226,11 @@ export function applyExtract(
     rejected.push({ kind: kind === 'fact' ? '事实' : '新悬念', text: c.text, reason: REMOVED_BEFORE, evidence: clip(c.evidence.trim(), 280) });
     return true;
   };
-  recordUpdates(next, src, (ex.hookUpdates ?? []).slice(0, 10), review?.hooks ?? new Set(), rejected, review?.visibleHooks, review?.leads);
+  const updates = (ex.hookUpdates ?? []).slice(0, 10).map((u, i) => {
+    const evidence = review?.hooks.has(i) && review.hookQuotes.get(i);
+    return evidence ? { ...u, evidence } : u;
+  });
+  recordUpdates(next, src, updates, review?.hooks ?? new Set(), rejected, review?.visibleHooks, review?.leads);
   const occurrences = new Map<string, number>();
   for (const [i, h] of ex.newHooks.slice(0, 5).entries()) {
     const text = h.text.trim();
@@ -671,6 +675,8 @@ export async function extractSceneState(
   for (const [i, chunk] of chunks.entries()) {
     const part = await extract(book, llm, next, chunk, i === 0 ? mem : undefined, advanceHooks, { index, part: i, replay }, pendingScenes);
     const applied = applyExtract(next, part.ex, chunk, index, source, undefined, relations, removedHook, { offset, revision, review: part.review });
+    await reviewNarratedReasons(book, llm, applied.next, part.ex, part.review, { text: chunk, index, offset, revision },
+      { index, part: i, replay }, applied.rejected);
     offset += chunk.length;
     changes.push(...(applied.next.scenes.at(-1)!.changes ?? []));
     next = applied.next;

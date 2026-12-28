@@ -5,8 +5,9 @@ import { fill, loadPrompt, type Sections } from './context.js';
 import { extractJson, type ExtractionSlot } from './extraction-cache.js';
 import { LlmError, type Llm } from './llm.js';
 import type { Extract } from './pipeline.js';
-import { currentWorld, quoteSpan } from './world.js';
-import { activeAnswers, hookQuestions, similarQuestion } from './threads.js';
+import { currentWorld, locate, modality, quoteSpan, quoteWithSubject, type Rejection, type Source } from './world.js';
+import { formsOf } from './relations.js';
+import { activeAnswers, hookQuestions, recordUpdates, similarQuestion, type Update } from './threads.js';
 import { clip, normalize } from './text.js';
 
 export const ReviewSchema = z.object({
@@ -22,6 +23,7 @@ export const ReviewSchema = z.object({
 
 export interface Admission {
   hooks: Set<number>;
+  hookQuotes: Map<number, string>;
   leads: Set<number>;
   facts: Set<number>;
   checkedFacts: Set<number>;
@@ -39,19 +41,31 @@ export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extrac
   slot?: ExtractionSlot, pendingScenes?: ReadonlyMap<number, string | null>) {
   const shown = (name: string) => s.trace.find((t) => t.name === name)?.picks?.map((p) => p.key) ?? [];
   const admission: Admission = {
-    hooks: new Set(), leads: new Set(), facts: new Set(), factQuotes: new Map(), duplicates: new Map(), checkedFacts: new Set(), changes: new Set(),
+    hooks: new Set(), hookQuotes: new Map(), leads: new Set(), facts: new Set(), factQuotes: new Map(), duplicates: new Map(), checkedFacts: new Set(), changes: new Set(),
     prior: new Map(), visibleHooks: new Set([...shown('hooks'), ...shown('closedHooks')]),
     visibleFacts: new Set(shown('previousFacts')),
   };
   const rows: string[] = [];
   const firstQuestions = new Map<string, number>();
   const repeated = new Map<number, number>();
+  const known = new Set(state.characters.flatMap(formsOf));
+  const newcomers = new Set(ex.characters.map((c) => c.name.trim()).filter((name) => name.length >= 2 && !known.has(name) && scene.includes(name)));
+  const cast = [...state.characters, ...[...newcomers].map((name) => ({ name }))];
   for (const [i, u] of (ex.hookUpdates ?? []).slice(0, 10).entries()) {
     if (!admission.visibleHooks.has(u.id)) continue;
     const h = state.hooks.find((h) => h.id === u.id);
-    if (!h || !quoteSpan(scene, u.evidence) || !u.evidence.includes(u.text.trim())) continue;
+    if (!h || !quoteSpan(scene, u.evidence)) continue;
     const q = hookQuestions(h)[u.part - 1];
     if (!q) continue;
+    // “老金走到信箱前。他投了信。”只摘到后半句时，在核对后保留两句。
+    // 复核仍需独立答出姓名，并且引用原来那句动作，光引用姓名无效。
+    const name = u.text.trim();
+    if (!u.evidence.includes(name)) {
+      if (u.kind !== 'answer' || !/谁|何人|身份/.test(q) || (!known.has(name) && !newcomers.has(name))) continue;
+      const expanded = quoteWithSubject(cast, scene, u.evidence.trim(), name);
+      if (!expanded?.includes(name) || !quoteSpan(scene, expanded)) continue;
+      admission.hookQuotes.set(i, expanded);
+    }
     const old = activeAnswers(h).get(u.part)?.text;
     // 同一场可能既问“谁做的”，又问“谁做的、为什么”。重复发问容易把两问的答案混在一起。
     // 只合并同场开出、题面相同且两份提取逐字一致的第一问。后续各问的指代取决于前文，仍须分别核对。
@@ -163,8 +177,9 @@ export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extrac
         const u = ex.hookUpdates![i]!;
         // 两次独立读稿须得到同一个答案。核对“谁做的”时不能拿动机或相邻段落作证。
         const first = normalize(u.text);
-        // 复核引文可能用“他”，但第一段引文必须同时含有这个名字和复核过的那句动作。
-        const grounded = evidence.includes(answer) || (normalize(u.evidence).includes(answer) && /[他她它]/.test(evidence));
+        const expanded = admission.hookQuotes.get(i);
+        if (expanded && first !== answer) continue;
+        const grounded = evidence.includes(answer) || (normalize(expanded ?? u.evidence).includes(answer) && /[他她它]/.test(evidence));
         if (first && grounded && overlaps(u.evidence) &&
           (first.includes(answer) || answer.includes(first) || (u.kind === 'progress' && evidence.includes(first)))) {
           admission.hooks.add(i);
@@ -216,6 +231,67 @@ function agreesOnCause(cause: string, answer: string) {
   const clean = (s: string) => s.replace(/\s/gu, '').replace(/[。！？；，,;!?]+$/u, '');
   const a = clean(cause), b = clean(answer);
   return normalize(a).length >= 4 && normalize(b).length >= 4 && (a.includes(b) || b.includes(a));
+}
+
+const explanation = /之所以|原因|缘故|因为|由于|为了|为的是|源于|引起|引发|导致|使得|所致|造成|才会|在[^。！？\n]{2,36}后(?:才|就|会)?(?:发生|出现|形成|变成)/u;
+
+/** 人物说出一个称呼，旁白才交代原因。只有两次都把台词当答案、另有已经核实的解释时才再问一次。
+ * 只选原文编号，不能让模型借这次机会另造答案、改变旧结论或取回作者删去的事实。 */
+export async function reviewNarratedReasons(book: Book, llm: Llm, state: State, ex: Extract, admitted: Admission,
+  source: Source, slot: ExtractionSlot, rejected: Rejection[]) {
+  if (!admitted.hooks.size || !admitted.facts.size || admitted.error) return;
+  const evidence = new Map<string, string>();
+  for (const i of admitted.facts) {
+    const f = ex.facts[i]!;
+    if (f.kind !== 'world' || f.replaces) continue;
+    const quote = locate(source, admitted.factQuotes.get(i) ?? f.evidence);
+    if (!quote || quote.evidence.length > 100 || !explanation.test(quote.evidence)
+      || modality(source, quote.origin, quote.evidence) !== 'world') continue;
+    if (state.facts.some((v) => v.kind === 'world' && !v.until && v.text === f.text.trim()
+      && v.origin?.scene === source.index && v.origin.revision === source.revision && v.origin.start === quote.origin.start
+      && v.evidence === quote.evidence)) evidence.set('E' + i, quote.evidence);
+  }
+  if (!evidence.size) return;
+  const questions = new Map<string, { item: Update; question: string; choices: string[] }>();
+  for (const i of admitted.hooks) {
+    const u = ex.hookUpdates![i]!;
+    if (u.kind !== 'answer' || !admitted.visibleHooks.has(u.id)) continue;
+    const h = state.hooks.find((h) => h.id === u.id && h.status === 'open' && h.opened < source.index);
+    if (!h || activeAnswers(h).has(u.part) || h.events?.some((e) =>
+      e.part === u.part && e.kind === 'retract' && e.origin.scene === source.index)) continue;
+    const question = hookQuestions(h)[u.part - 1];
+    if (!question || !/原因|为何|为什么|机制|缘故|原理|起因|动机/u.test(question)) continue;
+    const spoken = locate(source, u.evidence);
+    if (!spoken || modality(source, spoken.origin, spoken.evidence) !== 'claim') continue;
+    const topic = question.replace(/原因|为何|为什么|机制|缘故|原理|起因|动机|是什么|究竟|到底|这么做|这样做/gu, ' ');
+    const choices = [...evidence].filter(([, line]) => refersBack(state, topic, line)).map(([key]) => key);
+    if (choices.length) questions.set('Q' + i, { item: u, question, choices });
+  }
+  if (!questions.size) return;
+  const choices = new Set([...questions.values()].flatMap((q) => q.choices));
+  const prompt = fill(await loadPrompt(book, 'verify-reason'), {
+    questions: [...questions].map(([id, q]) => id + ' ' + q.question + '（可选 ' + q.choices.join('、') + '）').join('\n'),
+    evidence: [...choices].map((id) => id + ' ' + evidence.get(id)).join('\n'), scene: source.text,
+  });
+  const response = z.object({ matches: z.array(z.object({
+    question: z.string().meta({ enum: [...questions.keys()] }),
+    evidence: z.string().meta({ enum: [...choices] }),
+  })).max(10) });
+  try {
+    const { matches } = await extractJson(book, llm, slot,
+      { step: 'verify-reason', temperature: 0, maxTokens: 360, prompt }, response, 1);
+    const updates: Update[] = [];
+    for (const { question, evidence: key } of matches) {
+      const q = questions.get(question);
+      if (!q?.choices.includes(key) || matches.filter((m) => m.question === question).length !== 1) continue;
+      const quote = evidence.get(key)!;
+      updates.push({ ...q.item, text: quote, evidence: quote });
+    }
+    recordUpdates(state, source, updates, new Set(updates.keys()), rejected, admitted.visibleHooks);
+  } catch (err) {
+    if (!(err instanceof LlmError)) throw err;
+    rejected.push({ kind: '证据核对', text: '第 ' + source.index + ' 场的原因', reason: err.message });
+  }
 }
 
 /** 隔了别的事件时，“因此”本身不能证明指代。至少要提到同一事物或动作，光是同名人物也不够。 */

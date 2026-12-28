@@ -21,6 +21,40 @@ const replay = (book: Book, llm: Llm, before = emptyState(), text = raw) =>
   extractSceneState(book, llm, before, text, 1, 'imported', { authored: [] }, undefined, [], { revision: 'new', replay: true });
 
 describe('改稿只复用输入未改变的提取和核对，不跳过入库', () => {
+  it('重放原因选择时重新定位，删除解释后不能从缓存结案，单改原因提示只重做这一步', async () => {
+    const book = await seed();
+    const state = emptyState();
+    state.scenes.push({ index: 1, source: 'imported', chars: 8, summary: '运河封航', createdAt: 'r1' });
+    state.hooks.push({ id: 'H1', text: '运河为何封航？', opened: 1, status: 'open' });
+    state.nextHookId = 2;
+    await book.commit('运河封航了。', state);
+    const claim = '“船闸坏了。”船主说。';
+    const cause = '连日暴雨导致运河封航。';
+    const proposal: Extract = { ...ex, summary: '船主猜了原因',
+      hookUpdates: [{ id: 'H1', kind: 'answer', part: 1, text: '船闸坏了', evidence: claim }],
+      facts: [{ kind: 'world', text: '运河因连日暴雨封航', evidence: cause }],
+    };
+    const review = { checks: [
+      { key: 'H0', verdict: 'confirmed', evidence: claim, answer: '船闸坏了', missing: '' },
+      { key: 'F0', verdict: 'confirmed', evidence: cause, answer: '连日暴雨', missing: '' },
+    ] };
+    const run = async (llm: Llm, before = state, prefix = '') => (await extractSceneState(book, llm, before,
+      prefix + claim + cause, 2, 'imported', { authored: [] }, undefined, [], { revision: 'r2' + prefix.length, replay: true })).next;
+    const original = await run(stable('m', proposal, review, { matches: [{ question: 'Q0', evidence: 'E0' }] }));
+    expect(original.hooks[0]!.status).toBe('resolved');
+    const cached = stable('m');
+    expect((await run(cached, state, '  ')).hooks[0]!.events![0]!.origin).toMatchObject({ start: 2 + claim.length, revision: 'r22' });
+    const removed = await run(cached, { ...state, removed: { facts: original.facts, hooks: [] } });
+    expect(removed.facts).toHaveLength(0);
+    expect(removed.hooks[0]!.status).toBe('open');
+    expect(cached.calls).toHaveLength(0);
+    await mkdir(join(book.dir, 'prompts'), { recursive: true });
+    await writeFile(join(book.dir, 'prompts/verify-reason.md'), '重读 {{scene}} {{questions}} {{evidence}}');
+    const changed = stable('m', { matches: [] });
+    expect((await run(changed)).hooks[0]!.status).toBe('open');
+    expect(changed.calls.map((c) => c.step)).toEqual(['verify-reason']);
+  });
+
   it('改动第一场的排版后重新定位两条跨场因果；删除前因后，旧缓存和旧编号都不能把它接回来', async () => {
     const book = await seed();
     const cause = '洪水冲毁了桥墩';

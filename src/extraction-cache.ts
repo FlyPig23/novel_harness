@@ -14,7 +14,7 @@ const MAX = 128 * 1024;
 const digest = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex');
 
 async function cachePath(book: Book, slot: ExtractionSlot, step: string) {
-  if (!Number.isSafeInteger(slot.index) || !Number.isSafeInteger(slot.part) || !['extract', 'verify-story'].includes(step)) return;
+  if (!Number.isSafeInteger(slot.index) || !Number.isSafeInteger(slot.part) || !['extract', 'verify-story', 'verify-reason'].includes(step)) return;
   const dir = join(book.dir, '.nh-cache');
   await mkdir(dir, { mode: 0o700 }).catch((e: NodeJS.ErrnoException) => { if (e.code !== 'EEXIST') throw e; });
   if (!(await lstat(dir)).isDirectory()) return;

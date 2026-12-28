@@ -201,7 +201,7 @@ function entityMismatch(state: State, text: string, evidence: string, verified: 
     }
     if (who && pronoun && !evidence.includes(text) && commonPhrase(removeNames(text), removeNames(line))) {
       const prefix = subjectPrefix(evidence.slice(0, match.index), line);
-      const prior = priorSubjects(state, prefix);
+      const prior = priorSubjects(state.characters, prefix);
       if (!verified || prior.length !== 1 || !formsOf(prior[0]!).includes(who)) return true;
       // 只在对照动作和物品时补主语，保存的引文仍是原句。
       clauses.push(line.replace(pronoun, who));
@@ -271,8 +271,9 @@ function subjectPrefix(before: string, current: string) {
   return antecedent(before.slice(0, -part.length), part) + part;
 }
 
-function priorSubjects(state: State, prefix: string) {
-  const candidates = state.characters.filter((c) => formsOf(c).some((n) => prefix.includes(n)));
+type Cast = Pick<Character, 'name' | 'aliases'>[];
+function priorSubjects(cast: Cast, prefix: string) {
+  const candidates = cast.filter((c) => formsOf(c).some((n) => prefix.includes(n)));
   if (candidates.length <= 1) return candidates;
   // “把信交给甲的人是乙”里甲是收件人。两个人并列则没有这样的唯一答案。
   const end = prefix.trimEnd().replace(/[。！？!?]$/u, '');
@@ -282,19 +283,18 @@ function priorSubjects(state: State, prefix: string) {
 }
 
 /** 只有代词有唯一指代时才扩展引文，最终保存原文的连续区间。 */
-function withSubject(state: State, source: Source, claim: FactClaim): FactClaim {
-  const quote = claim.evidence.trim();
-  if (!subjectPronoun.test(quote) && !/^[也才又还]/.test(quote)) return claim;
-  const pos = source.text.indexOf(quote);
-  if (pos < 1 || pos !== source.text.lastIndexOf(quote)) return claim;
-  const before = source.text.slice(Math.max(0, pos - 95), pos);
+export function quoteWithSubject(cast: Cast, scene: string, quote: string, subject: string) {
+  if (!subjectPronoun.test(quote) && !/^[也才又还]/.test(quote)) return;
+  const pos = scene.indexOf(quote);
+  if (pos < 1 || pos !== scene.lastIndexOf(quote)) return;
+  const before = scene.slice(Math.max(0, pos - 95), pos);
   const prefix = subjectPrefix(before, quote);
-  if (!prefix) return claim;
-  const candidates = priorSubjects(state, prefix);
-  if (candidates.length !== 1) return claim;
+  if (!prefix || (prefix.length === 95 && pos > 95)) return;
+  const candidates = priorSubjects(cast, prefix);
+  if (candidates.length !== 1) return;
   const person = candidates[0]!;
-  if (!formsOf(person).some((n) => (claim.holder || claim.text).includes(n)) || formsOf(person).some((n) => quote.includes(n))) return claim;
-  return { ...claim, evidence: prefix + quote };
+  if (!formsOf(person).some((n) => subject.includes(n)) || formsOf(person).some((n) => quote.includes(n))) return;
+  return prefix + quote;
 }
 
 /** 对白里的姓名可能是称呼或被谈论的人。只认引号外紧邻的说话标记。 */
@@ -373,7 +373,10 @@ function reactionProof(state: State, source: Source, proof: Proof, names: string
 
 export function checkFact(state: State, source: Source, candidate: FactClaim, rejected: Rejection[], verified = false): Fact | undefined {
   const initial = candidate.evidence.trim();
-  if (verified) candidate = withSubject(state, source, candidate);
+  if (verified) {
+    const expanded = quoteWithSubject(state.characters, source.text, initial, candidate.holder || candidate.text);
+    if (expanded) candidate = { ...candidate, evidence: expanded };
+  }
   const text = candidate.text.trim();
   if (!text) return;
   const reject = (reason: string) => { rejected.push({ kind: '事实', text, reason }); return undefined; };

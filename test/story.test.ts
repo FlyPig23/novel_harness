@@ -649,6 +649,29 @@ describe('证据的关联范围', () => {
     expect(row.llm.calls.at(-1)!.prompt).not.toContain('又为什么这么做');
   });
 
+  it.each([
+    ['昨晚，老金站在信箱前。', '老金', '动作', true],
+    ['昨晚，老金站在信箱前。', '老金', '姓名', false],
+    ['昨晚，老金站在信箱前。', '大金', '动作', false],
+    ['老金和大金站在信箱前。', '老金', '动作', false],
+    ['大金站在信箱前。', '老金', '动作', false],
+    ['老金站在信箱前。\n', '老金', '动作', false],
+    ['林晚梦见老金到了门口。', '老金', '动作', false],
+  ] as const)('只摘代词时，唯一的前句主语、独立答案和动作必须一致 %s %s %s', async (prefix, answer, review, ok) => {
+    const book = await seed();
+    const action = '他亲手把匿名信投进了信箱。';
+    const text = prefix + action;
+    const row = await save(book, text, extract({
+      characters: ['老金', '大金', '林晚'].map((name) => ({ name, traits: '', status: '', aliases: [] })),
+      hookUpdates: [{ id: 'H1', kind: 'answer', part: 1, text: '老金', evidence: action }],
+    }), [approve(answer, review === '动作' ? action : prefix)]);
+    const event = activeAnswers(row.next.hooks[0]!).get(1);
+    if (ok) {
+      expect(event).toMatchObject({ text: '老金', evidence: text, origin: { start: 0, end: text.length } });
+    } else expect(event).toBeUndefined();
+    expect(row.next.hooks[0]!.status).toBe('open');
+  });
+
   it('号称推进但只有提问，核对没有通过时不更新进度', async () => {
     const book = await seed();
     const a = '匿名信到底是谁投的？';
@@ -1005,6 +1028,60 @@ describe('人物卡与正文共用同一份依据', () => {
       expect(next.characters[0]!.status).toBe('');
       expect(next.characters[0]!.statusProof).toBeUndefined();
     }
+  });
+});
+
+describe('人物给出说法，叙述另有解释', () => {
+  const spoken = '“是热胀冷缩。”工头回答。';
+  const reason = '地下水冻胀导致整排地砖开裂。';
+  const match = { question: 'Q0', evidence: 'E0' };
+  async function read(matches = [match], line = reason, question = '地砖为什么开裂？', checked = true) {
+    const book = await seed();
+    const state = await book.state();
+    state.hooks[0]!.text = question;
+    const text = '  🧱门外。' + spoken + '\n' + line;
+    const ex = extract({
+      hookUpdates: [{ id: 'H1', part: 1, kind: 'answer', text: '热胀冷缩', evidence: spoken }],
+      facts: line ? [{ kind: 'world', text: line.includes('运河') ? '运河封航是暴风导致的' : '地砖开裂是地下水冻胀导致的', evidence: line }] : [],
+    });
+    const checks = [approve('热胀冷缩', spoken)];
+    if (line && checked) checks.push(approve(line === reason ? '地下水冻胀' : line, line, 'F0'));
+    const llm = fake(ex, { checks }, { matches });
+    const { next } = await extractSceneState(book, llm, state, text, 2, 'imported', { authored: [] });
+    return { text, llm, next, hook: next.hooks[0]! };
+  }
+
+  it('复核只能选已确认的原句，保留场号、版本和未裁剪的原文位置', async () => {
+    const { text, llm, next, hook } = await read();
+    expect(llm.calls.map((c) => c.step)).toEqual(['extract', 'verify-story', 'verify-reason']);
+    expect(hook.status).toBe('resolved');
+    expect(activeAnswers(hook).get(1)).toMatchObject({ text: reason, evidence: reason, origin: {
+      scene: 2, revision: sceneRevision(next.scenes[1]!), start: text.indexOf(reason), end: text.length,
+    } });
+    expect(next.facts.map((f) => f.text)).toEqual(['地砖开裂是地下水冻胀导致的']);
+  });
+
+  it.each([
+    { matches: [] }, { matches: [{ ...match, evidence: 'E8' }] },
+    { matches: [{ ...match, question: 'Q2' }] }, { matches: [match, match] },
+  ])('跳过、编号不对或选择重复时保持开放 $matches', async ({ matches }) => {
+    const { llm, hook } = await read(matches);
+    expect(llm.calls.at(-1)!.step).toBe('verify-reason');
+    expect(hook.status).toBe('open');
+    expect(hook.events).toBeUndefined();
+  });
+
+  it.each([
+    ['', '地砖为什么开裂？', true],
+    ['暴风导致运河封航。', '地砖为什么开裂？', true],
+    ['林晚推测地下水冻胀导致整排地砖开裂。', '地砖为什么开裂？', true],
+    [reason, '地砖为什么开裂？', false],
+    [reason, '地砖是谁打碎的？', true],
+  ] as const)('没有已核实的同一问题的解释就不加调用 %s %s', async (line, question, checked) => {
+    const { llm, hook } = await read([match], line, question, checked);
+    expect(llm.calls.map((c) => c.step)).toEqual(['extract', 'verify-story']);
+    expect(hook.status).toBe('open');
+    expect(hook.events).toBeUndefined();
   });
 });
 

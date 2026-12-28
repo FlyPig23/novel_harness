@@ -48,7 +48,7 @@ const TERM_ONLY = /^[大二三四五六七八九十小老幺阿表堂师学义�
 const pureTerm = (form: string) => RELATIONAL.has(form) || parseTerm(form) !== undefined || (KINSHIP.test(form) && TERM_ONLY.test(form));
 
 /** 这个人物的名字和全部称呼。 */
-export const formsOf = (c: Character): string[] => [c.name, ...(c.aliases ?? [])].filter((x) => x.length >= 2);
+export const formsOf = (c: Pick<Character, 'name' | 'aliases'>): string[] => [c.name, ...(c.aliases ?? [])].filter((x) => x.length >= 2);
 
 /** 按名字或称呼找人物。 */
 export function findCharacter(characters: Character[], name: string): Character | undefined {
