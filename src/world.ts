@@ -109,6 +109,11 @@ const NO_KNOW = /(?:不|未|没|无法|并非|尚未|没有|从未)(?:能|曾|�
 const KNOW = /(?:知道|知情|知晓|明白|听[清到见]|看[清到见]|得知|认出|获悉|了解|察觉|读到|听懂|记住|看懂|亲眼目睹|发现)/;
 const NEGATION = /避免|没有|并无|没能|从未|未曾|否认|根本没|从来没|否定|不曾|不可能|并非|不是|不在|不知|毫无|无(?!论|意|比|数|穷|非|疑|奈|声|形|锡|限|聊)|未能|没(?!有)|未(?!来|婚)|不(?!(?:得不|由|禁|久|约而同|但|仅|过|料))/;
 
+/** “将被封闭”和“将门封闭”里的“将”作用不同。只拦有明确意向、未遂或将来标记的动作。 */
+export const prospective = /打算|本想|原想|正准备|计划(?:要|将|于)|试图|企图|差点|险些|即将|将会|将被(?!子|单|褥|告|害人)|将于|恐将|有望|面临[^，。！？\n]{0,12}(?:风险|危险)/u;
+/** 摘录从动作中间开始时，否定词和修饰语可能全部落到了引文外。 */
+export const omittedDenial = /(?:没有|从未|不曾|不是|并非|没|未|(?<!不得|不能|无)不|未能|没能|未曾)(?:再|真的|真正|亲自|亲手|当场|立即|立刻|悄悄|独自|直接|顺利|如期|按时|成功|地){0,3}\s*$/u;
+
 /** 引文之外的叙述可以把一句话降为说法或梦境，不能据此把它升级为事实。 */
 export function modality(source: Source, origin: Origin, evidence: string): FactKind {
   const at = origin.start - source.offset;
@@ -438,8 +443,14 @@ export function checkFact(state: State, source: Source, candidate: FactClaim, re
   }
   if (kind === 'world' && (UNTRUE.test(text) || DREAM.test(text.replace(WAKING, '')))) kind = 'uncertain';
   // 转述可以漏掉引文开头的否定词，例如从“并没有离开码头”中只截“离开码头”。
-  if (kind === 'world' && /(?:没有|从未|不曾|不是|并非|没|未|不)$/.test(source.text.slice(Math.max(0, origin.start - source.offset - 5), origin.start - source.offset))
-    && !NEGATION.test(text)) return reject('引文前有否定词');
+  if (kind === 'world') {
+    const left = source.text.slice(Math.max(0, scoped.start - source.offset - 24), scoped.start - source.offset)
+      .split(/[。，,；;！？!?\r\n]/u).at(-1)!;
+    if (omittedDenial.test(left) && !NEGATION.test(text)) return reject('引文前有否定词');
+    if (!prospective.test(text) && prospective.test(left + initial) && !/[。！？!?，,；;\n]/u.test(initial.slice(0, -1))) {
+      return reject('计划或风险不能写成已经发生的事实');
+    }
+  }
   if (holderText && ['belief', 'knows', 'unaware'].includes(kind)) {
     proof = reactionProof(state, source, proof, names, text, verified);
     if (!proof) return reject('只找到人物的反应，没有找到他相信或知晓的内容');

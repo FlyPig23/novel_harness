@@ -2,7 +2,8 @@
 import { z } from 'zod';
 import type { Change, Hook, HookEvent, State, Origin } from './book.js';
 import { clip, normalize } from './text.js';
-import { ground, invalidateDescriptions, locate, modality, quoteSpan, type Rejection, type Source } from './world.js';
+import { formsOf } from './relations.js';
+import { ground, invalidateDescriptions, locate, modality, omittedDenial, prospective, quoteSpan, type Rejection, type Source } from './world.js';
 
 export const UpdateSchema = z.object({
   id: z.string(), part: z.number().int(), kind: z.enum(['progress', 'answer', 'retract']),
@@ -89,8 +90,35 @@ function namedPlaceReply(question: string, text: string, proof: Proof, source: S
     .test(source.text.slice(Math.max(0, at - 16), end + 100));
 }
 
+const deniedAction = /没有|没能|未能|尚未|从未|未曾|并未|根本没|并没|从来没|不曾|不可能|并非|不是|被排除/u;
+
+/** 同一段里提到甲、又写到乙做了这件事，不能用整段给甲作证。判定否定时也只看涉及该动作的分句。 */
+function contradictedActor(question: string, answer: string, evidence: string, people: State['characters']) {
+  if (!/谁|何人/.test(question)) return;
+  const names = people.flatMap(formsOf);
+  const owner = people.find((c) => formsOf(c).includes(answer));
+  const aliases = owner ? formsOf(owner) : [answer];
+  const topic = names.reduce((s, name) => s.replaceAll(name, ''), question)
+    .replace(/昨晚|当晚|昨天|究竟|到底|亲手|亲自|何人|[谁的了过是把将给在又最终]/gu, '');
+  const words = new Set(topic.match(/[\p{L}\p{N}]/gu));
+  if (words.size < 2) return;
+  const lines = evidence.split(/[，,。；;！？!?\r\n]/u).map((t) => t.trim());
+  const scores = lines.map((line) => [...words].filter((c) => line.includes(c)).length);
+  const best = Math.max(...scores);
+  if (best < 2) return;
+  const relevant = lines.filter((_, i) => scores[i] === best);
+  return relevant.every((line) => {
+    if (owner && !aliases.some((n) => line.includes(n)) && names.some((n) => line.startsWith(n))) return true;
+    if (prospective.test(line) && !prospective.test(question)) return true;
+    if (deniedAction.test(question) || /(?:谁|何人)(?:没|未|不)/u.test(question)) return false;
+    const denial = deniedAction.exec(line);
+    return !!denial && [...words].some((c) => line.slice(denial.index + denial[0].length).includes(c));
+  });
+}
+
 /** 某人说了什么与他说的事是否为真，是两个问题。 */
-export function completedAnswer(question: string, text: string, proof: { origin: Origin; evidence: string }, source: Source) {
+export function completedAnswer(question: string, text: string, proof: { origin: Origin; evidence: string }, source: Source,
+  people: State['characters'] = []) {
   const { origin, evidence } = proof;
   const mode = modality(source, origin, evidence);
   if (mode !== 'world') {
@@ -110,8 +138,10 @@ export function completedAnswer(question: string, text: string, proof: { origin:
   if (/谁|何人|身份/.test(question)) {
     if (/(?:并非|不是|不可能是|排除|排除了|不会是|从来不是|绝非|并非是|不可能就是)\s*$/.test(left)
       || /^(?:不是|并非|不可能|排除)/.test(text)) return false;
-    if (!/谁(?:没|未|不)|何人(?:没|未|不)/.test(question)
-      && /^(?:昨晚|当晚|当天|那晚|从头到尾|当时|根本|其实|并|也|绝对)*(?:未曾|没有|从未|不是|并非|不曾|不可能|未能|被排除)/.test(right)) return false;
+    const disputed = contradictedActor(question, text, evidence, people);
+    if (disputed) return false;
+    if (disputed === undefined && !deniedAction.test(question) && !/(?:谁|何人)(?:没|未|不)/.test(question)
+      && /^(?:昨晚|当晚|当天|那晚|从头到尾|当时|根本|其实|也|绝对|从来)*(?:未曾|没有|从未|并未|并没|不是|并非|不曾|不可能|未能|被排除)/.test(right)) return false;
   }
   return true;
 }
@@ -158,7 +188,7 @@ export function recordUpdates(
     if (changed.has(key)) { reject('同一问的重复变化'); continue; }
     if (!tentative && !verified.has(i)) { reject('没有独立核对通过的证据'); continue; }
     if (u.kind === 'answer') {
-      if (!completedAnswer(parts[u.part - 1]!, text, proof, source)) {
+      if (!completedAnswer(parts[u.part - 1]!, text, proof, source, state.characters)) {
         reject('说法、猜想、梦境和待确认的信息不能结案');
         continue;
       }
@@ -198,11 +228,11 @@ export function recordUpdates(
   }
 }
 
-const intended = /为了|以便|以求|好在.{0,16}(?:之前|之后|以前|以后)|希望|正准备|计划要|打算|想要|想让|企图|试图|盼着|将会|尚未|目的是|以免/;
+const intended = /为了|以便|以求|好在.{0,16}(?:之前|之后|以前|以后)|希望|想要|想让|盼着|尚未|目的是|以免/;
 const consequence = /所以|因此|因而|因为|由此|正因|导致|使得|从而|以至于?|造成|引发|于是|迫使|逼得|害得|换来|之下只得|不得不|只好|只得|才得以|再也没法|从此无法|结果却|这才|这让|这使|为此|缘故/;
 const deception = /说了?谎|撒了?谎|骗了|欺骗了?|捏造了|谎称|假称/;
 const believed = /信以为真|信了(?:他|她|这|那)|相信了|上了当|受了骗|中计了/;
-const deniedClause = /(?:并非|不是|绝非|而非|未必是)[“「『"]?\s*$/u;
+const deniedClause = (line: string) => omittedDenial.test(line) || /(?:并非|不是|绝非|而非|未必是)[“「『"]?\s*$/u.test(line);
 type Proof = { origin: Origin; evidence: string };
 
 /** 规划里想促成的事、镜头拍到的事，都可能被错读为前一句造成的后果。 */
@@ -214,9 +244,9 @@ function causalEvidence(source: Source, cause: Proof, effect: Proof, earlier: bo
     .split(/[，。！？；\n]/).at(-1)!;
   const reason = (earlier ? '' : prefix(cause)) + a;
   const result = prefix(effect) + b;
-  if (intended.test(reason) || intended.test(result)) return false;
+  if (intended.test(reason) || intended.test(result) || prospective.test(reason) || prospective.test(result)) return false;
   if (/(?:不是|并非|未必|并不|没有|未曾|从未|并未|并没|不曾)(?:是|因为|由于|因此|导致|造成|使得|引发|迫使)|(?:并非|不是)由/.test(reason + result)) return false;
-  if (deniedClause.test(prefix(effect)) || (!earlier && deniedClause.test(prefix(cause)))) return false;
+  if (deniedClause(prefix(effect)) || (!earlier && deniedClause(prefix(cause)))) return false;
   const first = earlier ? 'world' : modality(source, cause.origin, a);
   const last = modality(source, effect.origin, b);
   // 叙述者写明撒谎和误信，是两个已经发生的动作。谎言的内容仍然只属于说话人。
