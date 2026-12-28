@@ -167,10 +167,17 @@ export function stopAtEnding(direction: string, text: string): string {
 
 /** 对逐字末句和停笔位置，已经逐字通过的结果优先于模型关于位置的判断。 */
 export function mistakenEndingCheck(direction: string, text: string, check: Check) {
-  if (!direction.includes(check.fact.trim()) || !/停笔|句后.{0,6}(?:仍|还|又|继续|出现|有)|后面还有|未逐字|没有逐字|(?:最后一句|结尾|末句).{0,6}(?:不符|不一致|不同|改成|变成)/.test(check.reason)) return false;
-  return quotedRequirements(direction).some(({ phrase, ending, negative }) => ending && !negative
-    && endsWithSentence(text, phrase) && text.indexOf(phrase) === text.lastIndexOf(phrase)
-    && (check.fact.includes(phrase) || /最后一句|末句|停笔|结尾/.test(check.fact)));
+  if (!direction.includes(check.fact.trim())) return false;
+  const position = /停笔|句后.{0,6}(?:仍|还|又|继续|出现|有)|后面还有|未逐字|没有逐字|(?:最后一句|结尾|末句).{0,6}(?:不符|不一致|不同|改成|变成)/.test(check.reason);
+  const claim = check.reason.replace(/[，,](?:与|和)(?:原文|作者)?要求(?:逐字一致)?(?:不符|不一致|不同)[。！]?$/u, '');
+  const missing = claim.match(/^[^，,；;。！？\n]*(?:缺少|缺失|没有|漏掉|少了|漏了)(?:了|末尾的|句末的)?(句号|问号|感叹号|叹号)[。！]?$/u)?.[1];
+  const mark = missing === '句号' ? '。' : missing === '问号' ? '？' : missing ? '！' : '';
+  return quotedRequirements(direction).some(({ phrase, ending, negative }) => {
+    if (!ending || negative || !endsWithSentence(text, phrase) || text.indexOf(phrase) !== text.lastIndexOf(phrase)) return false;
+    // 核对者有时在 evidence 里抄出了作者要求的标点，却说它缺失。其他语义判断仍交给校对。
+    if (mark && phrase.endsWith(mark) && check.fact.includes(phrase) && check.evidence.trim() === phrase) return true;
+    return position && (check.fact.includes(phrase) || /最后一句|末句|停笔|结尾/.test(check.fact));
+  });
 }
 
 /** 明确要求转告的编号，第一次出现就被收信人记下时，回看是否已经报过。

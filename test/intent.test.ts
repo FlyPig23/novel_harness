@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Book, emptyState } from '../src/book.js';
 import { changedBinding, quantityConflict } from '../src/bindings.js';
-import { directionViolations, paragraphToRepair, performedTurns, questionLimit, speakerSpelling, stopAtEnding, topicChecks, trimEndingCue } from '../src/intent.js';
+import { directionViolations, mistakenEndingCheck, paragraphToRepair, performedTurns, questionLimit, speakerSpelling, stopAtEnding, topicChecks, trimEndingCue } from '../src/intent.js';
 import { assistProblems, failedSceneOf, writeNextScene } from '../src/pipeline.js';
 import { cleanup, fake, tempDir } from './helpers/audit-s.js';
 
@@ -235,6 +235,18 @@ describe('对照场次计划验收', () => {
     const repeated = '“你把照片倒过来。”\n' + raw;
     expect(stopAtEnding(ending, repeated)).toBe(repeated);
     expect(stopAtEnding('不要以“你把照片倒过来。”结尾', raw)).toBe(raw);
+  });
+
+  it.each([['。', '句号'], ['？', '问号'], ['！', '感叹号']])('原稿和证据都包含末尾的%s时，排除缺少%s的误报，保留其他问题', (mark, name) => {
+    const line = '你确定' + mark;
+    const fact = '最后一句逐字写“' + line + '”';
+    const text = '她开口了。\n“' + line + '”';
+    const check = { fact, evidence: line, reason: '正文该句缺少' + name + '，与要求逐字一致不符。', verdict: '矛盾' as const };
+    expect(mistakenEndingCheck(fact, text, check)).toBe(true);
+    expect(mistakenEndingCheck(fact, text.replace(line, '你确定'), check)).toBe(false);
+    expect(mistakenEndingCheck(fact, text, { ...check, reason: '缺少' + name + '，而且说话人不对。' })).toBe(false);
+    expect(mistakenEndingCheck(fact, text, { ...check, reason: '说这句话的人换了，违反人物限制。' })).toBe(false);
+    expect(mistakenEndingCheck(fact, text + '\n门开了。', check)).toBe(false);
   });
 
   it('本场选择、代价和结果只记录能在最终版本找到的原句', async () => {
