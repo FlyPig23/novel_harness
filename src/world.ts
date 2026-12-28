@@ -189,6 +189,10 @@ function entityMismatch(state: State, text: string, evidence: string, verified: 
   for (const match of evidence.matchAll(/[^，,。！？；;\r\n]+/gu)) {
     const line = match[0].trim();
     const pronoun = line.match(subjectPronoun)?.[1];
+    if (verified && who && pronoun && witnessedSubject(line, who)) {
+      clauses.push(line.slice(line.indexOf(who)));
+      continue;
+    }
     if (who && pronoun && !evidence.includes(text) && commonPhrase(removeNames(text), removeNames(line))) {
       const prefix = subjectPrefix(evidence.slice(0, match.index), line);
       const prior = priorSubjects(state, prefix);
@@ -227,6 +231,30 @@ function antecedent(before: string, current: string) {
 }
 
 const subjectPronoun = /^(?:因此|于是|随后|所以|然而|可是|后来|这时|现实中)?([他她它])(?!们)/u;
+
+/** “她看见乙离开”里，“她”是观察者。被观察到的动作已经点名乙。 */
+function witnessedSubject(line: string, who: string) {
+  const at = line.indexOf(who);
+  return at > 0 && /^[他她](?:亲眼|亲耳|终于|忽然|突然)?(?:看见|看到|望见|听到|听见|目睹|发现)了?(?:(?:门外|窗外|远处|眼前|身旁|对面|屋里|楼下|楼上|前面|旁边)的?)?$/u
+    .test(line.slice(0, at)) && /^[^的，,。！？\s]/u.test(line.slice(at + who.length));
+}
+
+/** “并非甲，而是乙”的否定只管甲。只有结论保留了乙的细节、没有把甲的细节带过来时才取后半句。 */
+function positiveAlternative(text: string, evidence: string) {
+  const contrast = /^[^，,。！？；;\n]*?(?:并非|并不是|不是|不再是)([^，,。！？；;\n]+)[，,]而是([^，,。！？；;\n]+)[。！]?$/u.exec(evidence);
+  const predicate = /(?:是|为)([^，,。！？；;\n]+)[。！]?$/u.exec(text)?.[1];
+  if (!contrast || !predicate || NEGATION.test(contrast[2]!)) return;
+  const left = contrast[1]!, right = contrast[2]!;
+  const tail = normalize(predicate).slice(-2);
+  if (tail.length < 2 || !right.includes(tail) || left.includes(tail) || detailElsewhere(predicate, [right], [left])) return;
+  // 可以省去修饰词，不能把别处的颜色、材质等移过来。
+  let pos = -1;
+  for (const char of normalize(predicate)) {
+    pos = right.indexOf(char, pos + 1);
+    if (pos < 0) return;
+  }
+  return right;
+}
 
 /** “她拿出手机，她也听清了口令”仍然要回到点出姓名的前句。不能越过换行或换了人称的分句。 */
 function subjectPrefix(before: string, current: string) {
@@ -314,7 +342,7 @@ function heldKnowledge(state: State, text: string, evidence: string, owner: stri
  * 讲的是哪件事也要能在同一段找到，最多带回前三句，不拼接零散原文。 */
 function reactionProof(state: State, source: Source, proof: Proof, names: string[], text: string, verified: boolean) {
   const subject = (s: string) => normalize(names.reduce((r, name) => r.replaceAll(name, ''), s)
-    .replace(NO_KNOW, '').replace(KNOW, '').replace(/信以为真|相信|信了|以为|觉得|认定|怀疑/, ''))
+    .replace(NO_KNOW, '').replace(KNOW, '').replace(/信以为真|信了/, '').replace(MAYBE, ''))
     .replace(/^(?:只有|唯独|已经|还|并|尚|却|仍然?|也|竟然?|都|才|了|就|对|是)+/u, '');
   const topic = subject(text);
   if (topic.length < 2) return proof;
@@ -360,7 +388,7 @@ export function checkFact(state: State, source: Source, candidate: FactClaim, re
   const { evidence, origin } = proof;
   if ((!candidate.kind || candidate.kind === 'world') && subjectPronoun.test(initial) && evidence === initial) {
     const actor = state.characters.flatMap(formsOf).find((n) => text.startsWith(n));
-    if (actor) {
+    if (actor && !(verified && witnessedSubject(initial, actor))) {
       // 代词后的内容逐字一致，仍可按原句查回档案号等细节。舍弃模型补出的人名，不能用它替代任何旧事实。
       const bare = (s: string) => s.replace(/[。！？!?]$/u, '');
       const verbatim = bare(text.slice(actor.length)) === bare(initial.replace(subjectPronoun, ''));
@@ -391,7 +419,10 @@ export function checkFact(state: State, source: Source, candidate: FactClaim, re
       : KNOW.test(text) && !NO_KNOW.test(text))) return reject('缺少该人物知情或不知情的明确证据');
   } else if (scope === 'dream') kind = 'dream';
   const relevant = evidence.split(/[。！？!?，,；;\n]/).filter((s) => normalize(s).length >= 4 && normalize(s).includes(normalize(text)));
-  if (kind === 'world' && NEGATION.test(text) !== NEGATION.test(relevant.length === 1 ? relevant[0]! : evidence)) return reject('结论和所引原文的肯定、否定不一致');
+  if (kind === 'world') {
+    const clause = relevant.length === 1 ? relevant[0]! : (verified && !NEGATION.test(text) && positiveAlternative(text, evidence)) || evidence;
+    if (NEGATION.test(text) !== NEGATION.test(clause)) return reject('结论和所引原文的肯定、否定不一致');
+  }
   if (kind === 'world' && !NEGATION.test(text) && !evidence.includes(text)) {
     const negated = evidence.match(/(?:不是|并非|并不是|从未|不曾|没有)([^，。！？、\s]{2,})/u);
     if (negated && text.includes(negated[1]!)) return reject('结论与原句中的否定相反');
