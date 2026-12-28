@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Book, emptyState } from '../src/book.js';
 import { changedBinding, quantityConflict } from '../src/bindings.js';
-import { directionViolations, mistakenEndingCheck, paragraphToRepair, performedTurns, questionLimit, speakerSpelling, stopAtEnding, topicChecks, trimEndingCue } from '../src/intent.js';
+import { directionViolations, mistakenEndingCheck, paragraphToRepair, performedTurns, phraseCounts, questionLimit, speakerSpelling, stopAtEnding, topicChecks, trimEndingCue } from '../src/intent.js';
 import { assistProblems, checkScene, failedSceneOf, writeNextScene } from '../src/pipeline.js';
 import { cleanup, fake, tempDir } from './helpers/audit-s.js';
 
@@ -221,6 +221,43 @@ describe('作者原话贯穿写作与验收', () => {
     ['赵书成低声说：“我在。”赵书诚扶住了桌子。', '', ['赵书诚'], true],
   ] as const)('仅提示孤立且指向唯一的说话人异写 %s', (line, context, people, flagged) => {
     expect(speakerSpelling(line, [...people], context)).toHaveLength(flagged ? 1 : 0);
+  });
+
+  it.each([
+    ['“最后是四个字……老地方。”', 3],
+    ['纸条上只写着２个字：“雨过天青”。', 4],
+    ['他只说一个字：回家。', 2],
+    ['碑上刻着三个字——𠮷祥。', 2],
+    ['他念出两字：再见。', 0],
+    ['答案只有两个字：“回家”。', 0],
+    ['她只说一个字：回。', 0],
+    ['纸上写着十三个字：一二三四五六七八九十甲乙丙。', 0],
+    ['纸上写着三个字：“老地方”。', 0],
+    ['纸上写着五个字：“老地方，见。”', 0],
+    ['他说出三个字：“A区口”。', 0],
+    ['信上写着四个字……他没看清。', 0],
+    ['她问：“最后是三个字……真的吗？”', 0],
+    ['他留下四个字：“老地方”。她当即纠正了他。', 0],
+  ] as const)('局部校对明确给出长度的汉字短语 %s', (line, count) => {
+    const d = phraseCounts(line, '');
+    expect(d).toHaveLength(count ? 1 : 0);
+    if (count) {
+      expect(d[0]!.reason).toContain('有' + count + '个汉字');
+      expect(phraseCounts(line, '让他说错字数')).toEqual([]);
+      expect(phraseCounts(line, '逐字写' + line)).toEqual([]);
+    }
+  });
+
+  it('数字标错只改含那句话的段落，保留原话和前后文', async () => {
+    const book = await seed(1);
+    const prefix = await fixture() + '\n';
+    const after = '\n说完最后三个字，她点了点头。';
+    const fixed = '“接着是日期。最后是三个字……老地方。”';
+    const llm = fake(plan, prefix + fixed.replace('三个字', '四个字') + after, fixed, { checks: [] }, ex);
+    await writeNextScene(book, llm, { direction: '念出纸上的字' });
+    expect(llm.calls.map((c) => c.step)).toEqual(['plan', 'write-1', 'repair-2', 'check-2', 'extract']);
+    expect(llm.calls[2]!.prompt).toContain('“老地方”有3个汉字');
+    expect((await book.sceneText(1)).trim()).toBe(prefix + fixed + after);
   });
 
   it.each([0, 1])('写错说话人时只建议改这一段，不强行拒存或直接替换姓名，重试次数 %i', async (maxRetries) => {

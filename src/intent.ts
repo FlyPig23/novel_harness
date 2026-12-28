@@ -1,5 +1,5 @@
 /** 作者可以自由描述方向。这里只拦有明确原话、数值或正文证据的冲突。 */
-import { clip, numbersGrounded } from './text.js';
+import { clip, numbersGrounded, numbersNotIn } from './text.js';
 import { z } from 'zod';
 import type { Check } from './metrics.js';
 import type { Turn } from './book.js';
@@ -121,6 +121,24 @@ export function performedTurns(src: Source, turn: Turn, records: Turn[], cast: s
   });
 }
 
+/** 只核对明确引出、能数清的短语。混排、问句、片段和角色故意说错的情况留给作者。 */
+export function phraseCounts(text: string, direction: string): Violation[] {
+  if (!text.includes('个字') || /口误|谎|骗|故意|听错|数错|念错|说错|误读|错字/u.test(direction)) return [];
+  const out: Violation[] = [];
+  const labels = /(?:写着|写了|写下|刻着|刻了|印着|念出|读出|说出|只说了?|只有|最后是|一共是?|留下)([一二两三四五六七八九十0-9０-９]{1,3})个字(?:[：:]|…{2}|—{2})[ \t　]*(?:[“「『‘"](\p{Script=Han}{1,24})[”」』’"]|(\p{Script=Han}{1,24})(?=[。！!\r\n]|$))/gu;
+  for (const m of text.matchAll(labels)) {
+    const phrase = (m[2] ?? m[3])!;
+    if (direction.includes(m[0]) || direction.includes(m[1] + '个字')) continue;
+    const nearby = text.slice(Math.max(0, m.index - 22), m.index + m[0].length + 22);
+    if (/故意|错了|口误|误读|纠正|改口|撒谎|念错|没看清|看不清|听不清|不是|并非|还没|没有|只听到|记不清/u.test(nearby)) continue;
+    const n = [...phrase].length;
+    const delta = numbersNotIn(m[1] + '个字', n + '个字', { countQuantities: true });
+    if (m[1] === '一' ? n === 1 : delta.length !== 1 || !/^\d+$/u.test(delta[0]!)) continue;
+    out.push({ reason: '“' + phrase + '”有' + n + '个汉字。保留这句原话，把前面的“' + m[1] + '个字”改对或省去', at: m.index });
+  }
+  return out;
+}
+
 /** 只提醒新写稿里孤立出现、与在场人物相差一个字的说话人姓名。相同姓氏有多个人时不猜。
  * 只作为一次修订建议，不自动替换姓名，不据此拒绝保存。 */
 export function speakerSpelling(text: string, cast: string[], knownText: string): Violation[] {
@@ -176,7 +194,8 @@ export const DecisionSchema = z.object({
  * 复核者能指出原话时只改这一段。不能唯一定位、话没出口或属于别人时不动这一段。 */
 export function refusalSuggestion(order: NonNullable<ReturnType<typeof refusal>>, text: string, cast: string[][],
   review: z.infer<typeof DecisionSchema>): Violation | undefined {
-  const reason = '作者要求“' + order.line + '”。让' + order.actor + '在回应里说清自己不肯做什么，保留事件和其他对话';
+  const reason = '作者要求“' + order.line + '”。在' + order.actor + '的台词里补一句明确的拒绝，用第一人称直接否定“' + order.action
+    + '”这个动作。只解释难处仍不够。保留其他信息';
   if (review.verdict === '未写到' && review.reason.trim()) return { reason };
   if (review.verdict !== '拒绝') return;
   const source = { text, index: 0, offset: 0, revision: '' };

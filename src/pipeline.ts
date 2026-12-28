@@ -20,7 +20,7 @@ import { authoredLines, findCharacter, formsOf, mergeCharacters, mergeRelations,
 import { matchRemovedHooks, removedAgain } from './removed.js';
 import { ClaimSchema, FactClaimSchema, archiveDescription, checkFact, ground, relationProof, supportedDescription, supersede, type Source } from './world.js';
 import { ChangeClaimSchema, UpdateSchema, focusTargets, recordChanges, recordUpdates, repeatedHook, retractionReason, threadFocus } from './threads.js';
-import { datedPair, decisionCheck, DecisionSchema, directionViolations, mistakenEndingCheck, paragraphToRepair, performedTurns, questionAttribution, questionLimit, questionReviewSchema, refusal, refusalSuggestion, relativeDays, reviewedTopics, speakerSpelling, stopAtEnding, TopicSchema, topicChecks, trimEndingCue, type Violation } from './intent.js';
+import { datedPair, decisionCheck, DecisionSchema, directionViolations, mistakenEndingCheck, paragraphToRepair, performedTurns, phraseCounts, questionAttribution, questionLimit, questionReviewSchema, refusal, refusalSuggestion, relativeDays, reviewedTopics, speakerSpelling, stopAtEnding, TopicSchema, topicChecks, trimEndingCue, type Violation } from './intent.js';
 import { changedBinding } from './bindings.js';
 import { narrativeSpans, summaryNote, type Span } from './narration.js';
 import { selectFacts } from './selector.js';
@@ -1380,7 +1380,7 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
     const kept = assist ? keptShare(assist.mode, text, assist.draft) : undefined;
     if (assist) problems.push(...assistProblems(assist.mode, assist.draft, text, state, kept));
     const constraints = directionViolations(usedDirection, text, cast);
-    const spelling = assist ? [] : speakerSpelling(text, cast, namesInContext);
+    const spelling = assist ? [] : [...speakerSpelling(text, cast, namesInContext), ...phraseCounts(text, usedDirection)];
     const blocked = problems.filter((p) => /^(框架里写好的话没用上|数字和原稿对应不上)/.test(p));
     blocked.push(...constraints.map((v) => v.reason));
     problems.push(...constraints.map((v) => v.reason));
