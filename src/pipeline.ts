@@ -20,7 +20,7 @@ import { authoredLines, findCharacter, formsOf, mergeCharacters, mergeRelations,
 import { matchRemovedHooks, removedAgain } from './removed.js';
 import { ClaimSchema, FactClaimSchema, archiveDescription, checkFact, ground, relationProof, supportedDescription, supersede, type Source } from './world.js';
 import { ChangeClaimSchema, UpdateSchema, focusTargets, recordChanges, recordUpdates, repeatedHook, retractionReason, threadFocus } from './threads.js';
-import { datedPair, directionViolations, mistakenEndingCheck, paragraphToRepair, performedTurns, questionAttribution, questionLimit, QuestionReview, relativeDays, reviewedTopics, speakerSpelling, stopAtEnding, TopicSchema, topicChecks, trimEndingCue } from './intent.js';
+import { datedPair, decisionCheck, DecisionSchema, directionViolations, mistakenEndingCheck, paragraphToRepair, performedTurns, questionAttribution, questionLimit, QuestionReview, refusal, relativeDays, reviewedTopics, speakerSpelling, stopAtEnding, TopicSchema, topicChecks, trimEndingCue } from './intent.js';
 import { changedBinding } from './bindings.js';
 import { narrativeSpans, summaryNote, type Span } from './narration.js';
 import { selectFacts } from './selector.js';
@@ -577,7 +577,12 @@ async function checkScenePart(
   ];
   s.text('scope', scope.filter(Boolean).join('\n'), LIMITS.scope);
   const template = await loadPrompt(book, 'check');
-  const dialogue = limit ? questionAttribution(direction, scene, state.characters.map(formsOf)) : undefined;
+  const cast = state.characters.map(formsOf);
+  const order = template.includes('{{decision}}') ? refusal(direction, cast.flat()) : undefined;
+  if (order) s.text('decision', '\n作者要求“' + order.line + '”。另填 decision，核实' + order.actor
+    + '最终的决定。先拒绝又答应、实际照办都填“答应或照办”。回忆旧事、他人做了不算。'
+    + 'verdict 填判断，evidence 只抄能证明最终决定的连续原句，reason 说明依据。未写到或不明时引文留空。', LIMITS.decision);
+  const dialogue = limit ? questionAttribution(direction, scene, cast) : undefined;
   const questions = dialogue?.questions ?? [];
   let shown: string[] = [];
   if (limit && template.includes('{{questionList}}')) {
@@ -590,16 +595,19 @@ async function checkScenePart(
   }
   // 裁判引用的“资料”只能来自真正发给它的这几段
   const reference = ['rules', 'genre', 'intent', 'direction', 'opening', 'characters', 'relations', 'lore', 'facts', 'entities', 'perspectives', 'outcomes', 'summaries', 'passages'].map((k) => s.vars[k]).join('\n');
-  const schema = limit ? TopicCheck : turn ? TurnCheck : JudgeSchema;
+  const base = limit ? TopicCheck : turn ? TurnCheck : JudgeSchema;
+  const schema = order ? base.extend({ decision: DecisionSchema.default({ verdict: '不明', evidence: '', reason: '' }) }) : base;
   const out = await llm.json(
     // 模型有时把每条理由写得很长，1500 token 会被截断成不合法的 JSON
     { step, prompt: fill(template, s.vars), temperature: 0.1, maxTokens: 3000 },
     dates ? schema.extend({ dates: DatePairs }) : schema,
   );
   const topics = 'topics' in out ? topicChecks(direction, scene, TopicSchema.parse(out.topics), shown, dialogue) : [];
+  const decisions = order && 'decision' in out && out.decision
+    ? decisionCheck(order, scene, cast, DecisionSchema.parse(out.decision)) : [];
   // 计划从不作为判断矛盾的资料。成稿取证要和计划分开保存。
   const mistakes = out.checks.filter((c) => mistakenEndingCheck(direction, fullScene, c) || dialogue?.misassigned(c));
-  const checked = countIssues([...out.checks.filter((c) => !mistakes.includes(c)), ...topics], scene, reference);
+  const checked = countIssues([...out.checks.filter((c) => !mistakes.includes(c)), ...topics, ...decisions], scene, reference);
   // 通用校对有时引用完整方向，专题校对只引其中的限制。同一条越界台词只扣一次。
   if (limit && topics.length) {
     const phrases = topics.map((c) => normalize(c.evidence))
@@ -1042,9 +1050,13 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
   const offLore = (text: string) => loreConflicts(lore.entries, text).filter((c) => !allowedPairs.some((a) => a.name === c.name && a.term === c.term));
   const threads = threadFocus(state, focusDoc, usedDirection);
   const limit = !assist && questionLimit(usedDirection);
-  const scope = limit ? '\n作者限定“' + limit + '”。每次追问都聚焦这一件事，遵守指定的时段。'
+  const order = !assist && refusal(usedDirection, state.characters.flatMap(formsOf));
+  const topic = limit ? '\n作者限定“' + limit + '”。每次追问都聚焦这一件事，遵守指定的时段。'
     + '即使对方提到旁人或另一件事，也不要顺着追问。用回避、试探或追究前后矛盾来推进。'
     + '如果指定用问句收尾，要让人听得出问的是谁、为什么现在这样问。' : '';
+  const decision = order ? '\n作者要求“' + order.line + '”。写明拒绝的话或动作，并维持到场末。'
+    + '不能安排先拒绝后松口或实际照办。可凭本人记忆回应。舍弃与此冲突的情节点。' : '';
+  const scope = clip(topic + decision, LIMITS.scope);
   const planTemplate = await loadPrompt(book, 'plan');
   const hasSuggestions = planTemplate.includes('{{threadsToAdvance}}');
   // 简短的轮换建议有自己的位置，无需再挤掉相关的悬念。部分答案和推翻记录仍须连同问题一起读。
@@ -1295,7 +1307,7 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
       step: `${writeStep}-${attempt}`,
       prompt: fill(writeTemplate, { ...writeSections.vars, ...planVars, ...assistVars, retryNote,
         scope: limit && earlierIssues.some((issue) => issue.fact.includes(limit))
-          ? scope + '上稿追问越界。跳过计划中引向别的事情的情节点，连同引出它的铺垫一起改。' : scope }),
+          ? clip(scope + '上稿追问越界。跳过计划中引向别的事情的情节点，连同引出它的铺垫一起改。', LIMITS.scope) : scope }),
       maxTokens: Math.ceil((target / CHARS_PER_TOKEN) * 2) + 300,
       onDelta: (d) => emit({ type: 'delta', text: d }),
     });

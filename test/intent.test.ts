@@ -21,6 +21,69 @@ const seed = async (maxRetries: number) => {
 
 describe('作者原话贯穿写作与验收', () => {
   it.each([
+    ['“查到了。”周叙的声音恢复了平稳，“记录显示，当晚只有我值夜班。”', true],
+    ['周叙说：“查到了，档案上写着我的名字。”', true],
+    ['周叙还是调出了值班记录。', true],
+    ['周叙说：“查到了吗？记录上写着谁？”', false],
+    ['周叙说：“查到了也不能替你读档案。”', false],
+    ['周叙没有调出档案，只说：“当晚是我值班。我记得。”', false],
+    ['周叙说：“我不调档。以前查过，记录显示那天只有我在。”', false],
+    ['周叙想起以前调出了档案的情形。', false],
+    ['周叙拒绝了。林晚说：“查到了，档案上写着你的名字。”', false],
+    ['周叙的妹妹说：“查到了，记录显示只有他值班。”', false],
+    ['周叙把“查到了，记录显示只有我在。”咽了回去。', false],
+    ['周叙梦见自己调出了档案，随后醒了。', false],
+  ] as const)('查档的结果不能代替作者要求的拒绝 %s', (text, blocked) => {
+    const result = directionViolations('林晚打电话。周叙拒绝查档。', text, cast);
+    expect(result.length > 0).toBe(blocked);
+    expect(directionViolations('周叙先拒绝查档，最后松口。', text, cast)).toEqual([]);
+    expect(directionViolations('周叙拒绝查档，后来答应了。', text, cast)).toEqual([]);
+    expect(directionViolations('周叙拒绝签字。', text, cast)).toEqual([]);
+  });
+
+  it.each([
+    ['周叙说：“我现在就签字。”', '我现在就签字。', true],
+    ['林晚说：“我现在就签字。”', '我现在就签字。', false],
+    ['周叙说：“我不能签字。”', '我不能签字。', false],
+    ['周叙说：“我不签字。”', '我不签字。', false],
+    ['周叙说：“我没有签字。”', '我没有签字。', false],
+    ['周叙说：“我可以替你查档。”', '我可以替你查档。', false],
+    ['周叙说：“我不能签字。”', '我现在就签字。', false],
+    ['周叙说：“我以前签过字。”', '我以前签过字。', false],
+    ['周叙把“我现在就签字。”咽了回去。', '我现在就签字。', false],
+    ['周叙的助理说：“我现在就签字。”', '我现在就签字。', false],
+    ['周叙做了个梦，梦见自己签字了。', '梦见自己签字了。', false],
+  ] as const)('校对拒绝的结果必须有当事人实际答应或执行的原文 %s', async (text, evidence, blocked) => {
+    const state = emptyState();
+    state.characters = cast.map((name) => ({ name, traits: '', status: '', firstScene: 1, lastScene: 1 }));
+    const decision = { evidence, verdict: '答应或照办', reason: '答应签字' };
+    const llm = fake({ checks: [], decision });
+    const result = await checkScene(await seed(0), llm, state, text, 'check', [], undefined, '', '周叙拒绝签字。');
+    expect(llm.calls[0]!.prompt).toContain('核实周叙最终的决定');
+    expect(llm.calls).toHaveLength(1);
+    expect(result.counted.map((x) => x.evidence)).toEqual(blocked ? [evidence] : []);
+  });
+
+  it('计划让人物改口、正文又照办的版本不能存入书稿', async () => {
+    const book = await seed(0);
+    const state = emptyState();
+    const opening = '电话接通了。';
+    state.scenes.push({ index: 1, source: 'imported', createdAt: '旧稿', chars: opening.length, summary: opening });
+    state.characters = cast.map((name) => ({ name, traits: '', status: '', firstScene: 1, lastScene: 1 }));
+    await book.commit(opening, state);
+    const direction = '林晚只问当晚的值班记录。周叙拒绝查档。';
+    const bad = (await fixture()) + '\n“查到了。”周叙的声音恢复了平稳，“记录显示，当晚只有我值夜班。”';
+    const llm = fake({ ...plan, beats: ['周叙松口去查'] }, bad);
+    await expect(writeNextScene(book, llm, { direction })).rejects.toThrow('周叙拒绝查档');
+    for (const step of ['plan', 'write-1']) {
+      const prompt = llm.calls.find((c) => c.step === step)!.prompt;
+      expect(prompt).toContain('作者要求“周叙拒绝查档”');
+      expect(prompt).toContain('作者限定“只问当晚的值班记录”');
+    }
+    expect((await book.state()).scenes).toHaveLength(1);
+  });
+
+  it.each([
     ['林晚交出合同原件', '周叙交出合同原件。', '周叙交出合同原件', false],
     ['林晚交出合同原件', '周叙交出合同原件。', '交出合同原件', false],
     ['林晚交出合同原件', '林晚的妹妹交出合同原件。', '交出合同原件', false],

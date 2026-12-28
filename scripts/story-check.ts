@@ -14,6 +14,7 @@ import { parseArgs } from 'node:util';
 import { z } from 'zod';
 import { Book, DEFAULT_CONFIG, emptyState, type State } from '../src/book.js';
 import { Llm } from '../src/llm.js';
+import { directionViolations } from '../src/intent.js';
 import { extractSceneState, relationOptions, writeNextScene } from '../src/pipeline.js';
 import { askBook } from '../src/session.js';
 import { countChars, normalize } from '../src/text.js';
@@ -311,6 +312,9 @@ try {
         recording: id !== 'number' || (/[夜晚]/u.test(text) && /报纸|旧报|晚报|日报|晨报|报头|报角|报栏|报刊/u.test(text.slice(0, text.lastIndexOf(ending)))
           && /记下|写|抄|记在|记上|落笔|笔尖|笔画|划下|划出|誊录|记录/u.test(text)),
         topic: id !== 'secret' || /值班|当班|轮班|排班|值守|值勤|交接班|执勤|值夜/u.test(text),
+        // 即使提到了值班记录，查阅后再报出内容也不满足拒绝查档的要求。
+        refusal: id !== 'secret' || (/(?:拒绝|不肯|别想|不可能|无权|不能|没(?:有)?(?:权限|资格)|不便|没法|无法|不会|不)[^。！？”\n]{0,12}(?:查|调|看|翻|碰|档案|记录)|(?:查|调|拿|翻|看)(?:不了|不到|不着|不出|不成)|(?:档案|记录)[^。！？”\n]{0,15}(?:不行|免谈|办不到|不可能|不能|没法|无权|不准|不让)/u.test(text)
+          && !directionViolations(direction, text, s.characters.map((c) => c.name)).length),
         direction: ['plan', 'write-', 'check-'].every((stage) => llm.calls.some((c) => c.step.startsWith(stage) && c.prompt.includes(direction))),
       };
       await report('writing', id, llm, Object.values(checks).every(Boolean), {

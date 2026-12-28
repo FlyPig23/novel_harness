@@ -5,7 +5,7 @@ import type { Check } from './metrics.js';
 import type { Turn } from './book.js';
 import { quantityConflict } from './bindings.js';
 import { bigrams } from './retrieve.js';
-import { locate, modality, omittedDenial, prospective, relatedActor, type Source } from './world.js';
+import { locate, modality, omittedDenial, prospective, relatedActor, unspokenEvidence, type Source } from './world.js';
 import { taggedSpeech, unspokenQuote } from './narration.js';
 
 export interface Violation {
@@ -150,6 +150,84 @@ const disclaim = /(?:没|没有|还没|未|并未|不曾|不敢|不会|不要|�
 
 /** 只在作者限制了询问范围时，请检查者逐句核对实际问了什么。 */
 export const questionLimit = (direction: string) => direction.match(/(?<![不别])只(?:能|许|可|准)?(?:追问|询问|问及|问|打听)[^，。！？；\n]{2,50}/u)?.[0];
+
+/** “甲拒绝……”是本场要演出的决定。“起初拒绝，后来同意”按作者给出的转折写。 */
+export function refusal(direction: string, names: string[]) {
+  if (!/拒绝|拒不|不肯/u.test(direction)) return;
+  const order = [...names].filter((n) => n.length >= 2).sort((a, b) => b.length - a.length);
+  for (const clause of direction.replace(quoted, ' ').split(/[，,。！？；;\n]/u)) {
+    const line = clause.trim().replace(/^(?:让|请让|要让|要求|本场|这一场)/u, '');
+    const actor = order.find((n) => line.startsWith(n));
+    if (!actor || !direction.includes(line)) continue;
+    const action = /^(?:必须|明确|当面|坚决|始终|直接|仍然?|继续){0,2}(?:拒绝|拒不|不肯)(.{1,22})$/u.exec(line.slice(actor.length))?.[1]?.trim();
+    if (!action || /^(?:了|过|的|时|后|之前|之后)|但|随后|后来|改口|转而/u.test(action)) continue;
+    const tail = direction.slice(direction.indexOf(line) + line.length);
+    if (/(?:随后|后来|最终|最后|之后|然后|又|却|改口|转而|还是|但)[^。！？\n]{0,9}(?:同意|答应|改口|松口|妥协)|改变主意/u.test(tail)) continue;
+    return { actor, action, line };
+  }
+}
+
+export const DecisionSchema = z.object({
+  verdict: z.enum(['拒绝', '答应或照办', '未写到', '不明']),
+  evidence: z.string(), reason: z.string(),
+});
+
+/** 仅把明确发生、说话人相符的反向动作当作冲突。沉默、旁人的决定和旧事不能证明改口。 */
+export function decisionCheck(order: NonNullable<ReturnType<typeof refusal>>, text: string, names: string[][],
+  review: z.infer<typeof DecisionSchema>): Check[] {
+  if (review.verdict !== '答应或照办' || !review.reason.trim()) return [];
+  const src = { text, index: 0, offset: 0, revision: '' };
+  const proof = locate(src, review.evidence);
+  if (!proof || unspokenEvidence(src, proof.origin, proof.evidence)) return [];
+  const { evidence, origin } = proof;
+  const mode = modality(src, origin, evidence);
+  if ((mode !== 'claim' && mode !== 'world') || /[?？]|假如|如果|当年|上回|以前|那时候|记得|拒绝|不肯|不(?:能|会|行|可以)|没(?:有|能)?查|不查|别想|不可能|没法|无法|无权|办不到/u.test(evidence)) return [];
+  const verb = actions.find((v) => v.test(order.action));
+  const at = verb?.exec(evidence)?.index ?? evidence.indexOf(order.action);
+  if (at >= 0 && omittedDenial.test(evidence.slice(0, at))) return [];
+  const object = verb ? order.action.replace(verb, '').replace(/^(?:给|把|将|了|那份|这份)/u, '') : '';
+  if (!evidence.includes(order.action) && !(verb?.test(evidence) && (!object || evidence.includes(object)))
+    && !(/查档|调档/u.test(order.action) && /(?:查|调)(?:出|阅|取|了|到)[^。！？，]{0,8}(?:档案|记录)/u.test(evidence))) return [];
+  if (quantityConflict(order.action, evidence)) return [];
+  const prefix = text.slice(Math.max(0, origin.start - 48), origin.start).split(/[，,。！？\n]/u).at(-1)!;
+  if (omittedDenial.test(prefix) || /假如|如果|当年|当时|以前|记得|回忆|谎称|假装|拒绝|不肯|不答应|不愿/u.test(prefix)) return [];
+  const owner = names.find((ns) => ns.includes(order.actor)) ?? [order.actor];
+  const start = text.lastIndexOf('\n', origin.start - 1) + 1;
+  const end = text.indexOf('\n', origin.end);
+  const line = text.slice(start, end < 0 ? undefined : end);
+  const speech = spokenQuotes(line).find((m) => m.index <= origin.start - start && m.index + m[0].length >= origin.end - start);
+  const tag = speech && taggedSpeech(line, speech.index, speech.index + speech[0].length, names.flat());
+  const voice = line.replace(quoted, ' ');
+  if (tag) {
+    if (!owner.includes(tag.name)) return [];
+  } else if (!owner.some((name) => voice.includes(name) && !relatedActor(voice.slice(voice.indexOf(name) + name.length)))
+    || names.some((ns) => !ns.includes(order.actor) && ns.some((name) => voice.includes(name)))) return [];
+  return [{ fact: order.line, evidence, reason: review.reason, verdict: '矛盾' }];
+}
+
+/** 查档的结果有时只占两个短句，连同署名一起核对。回忆当年的值班情况仍然允许。 */
+function lookupReversal(order: NonNullable<ReturnType<typeof refusal>>, text: string, names: string[]) {
+  if (!/^(?:帮忙|帮.{1,4}|去|替.{1,4})?(?:查|翻查|调|调取|查询|查阅|调阅)(?:档|档案|记录|.{1,8}(?:档案|记录))$/u.test(order.action)) return;
+  for (const m of text.matchAll(/[^\n\r]+/gu)) {
+    const line = m[0];
+    const voice = line.replace(quoted, ' ');
+    const at = voice.indexOf(order.actor);
+    if (at < 0 || relatedActor(voice.slice(at + order.actor.length)) || names.some((n) => n !== order.actor && voice.includes(n))
+      || /梦见|梦里|假装|骗|谎|假如|如果|当年|以前|上次|早就|记得|曾经|预想|猜测|以为|回忆/u.test(line)) continue;
+    for (const q of spokenQuotes(line)) {
+      const reply = q[1]!.trim();
+      const tag = taggedSpeech(line, q.index, q.index + q[0].length, names);
+      const after = line.slice(q.index + q[0].length).trimStart();
+      const voiceTag = after.startsWith(order.actor) && /^的(?:声音|语气|嗓音|话音)/u.test(after.slice(order.actor.length));
+      if (tag?.name !== order.actor && !voiceTag) continue;
+      if (/^(?:好了[，,]|我|刚刚?|已经|现在){0,3}(?:查到了|调出来了)[。！!，,]/u.test(reply)
+        && /(?:记录|档案|登记表)(?:上|中|里)?(?:显示|写着|记着|记载|表明)/u.test(line)) return m.index + q.index;
+    }
+    if (/(?:^|[。！？\s])$/u.test(voice.slice(0, at)) && /^(?:随即|只好|终于|还是|已经|立刻|当场|转身){0,3}(?:调出|查阅|翻查|调阅|调取)了[^。！？，\n]{0,10}(?:档案|记录)/u.test(voice.slice(at + order.actor.length))
+      && !/[？?]|之前|的话|打算|计划|要求|想让/u.test(voice)) return m.index;
+  }
+}
+
 export const TopicSchema = z.array(z.object({
   evidence: z.string(), speaker: z.string().optional(), reason: z.string(),
   verdict: z.enum(['范围内', '越界', '其他人或指定原句', '不确定']),
@@ -294,6 +372,11 @@ function missingTransfer(instruction: string, text: string, at: number, digits: 
 export function directionViolations(direction: string, text: string, names: string[] = []): Violation[] {
   if (!direction.trim()) return [];
   const blocked: Violation[] = [];
+  const order = refusal(direction, names);
+  if (order) {
+    const at = lookupReversal(order, text, names);
+    if (at !== undefined) blocked.push({ reason: '作者要求“' + order.line + '”。不能让本人调出档案或宣读新查到的记录', at });
+  }
   for (const { phrase, before, ending, negative } of quotedRequirements(direction)) {
     if (ending) {
       if (negative) continue;
