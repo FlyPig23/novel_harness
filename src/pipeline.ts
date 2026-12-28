@@ -287,9 +287,9 @@ export function applyExtract(
     if (summary) rejected.push({ kind: '摘要', text: summary, reason: unsupported ? '含未核实的结论，改用原文' : '数字或日期和正文对不上，改用正文开头代替' });
     // 原样收下的稿子可能是 CRLF 换行：留着 \r 的话，终端里打印这一行会回到行首把前面盖掉
     summary = `（未通过核对）${clip(sceneText.replace(/\r\n?|\n/g, ' '), 100)}`;
-  } else if (unanswered) {
+  } else if (unanswered?.excerpt) {
     rejected.push({ kind: '摘要', text: summary, reason: '末尾的问话未见明确答复，不能单凭提问认定已获知' });
-    summary = unanswered;
+    summary = unanswered.excerpt;
   } else if (outcome) {
     rejected.push({ kind: '摘要', text: summary, reason: '缺少“' + outcome + '”的叙述依据，改用原文' });
     // 收尾处往往还有最后一句命令或电话另一端的回应，不能只留开头。

@@ -213,6 +213,8 @@ describe('作者原话贯穿写作与验收', () => {
     ['电话还通着。', '“第三次可能被直接挂断。”紧接着听筒里响起了忙音。', false],
     ['电话还通着。', '“白天会被挂断。”周叙随即挂断了手机。', false],
     ['电话还通着。', '电话被直接挂断。', false],
+    ['整场留在电话中。', '电话最终在沉默中结束。', false],
+    ['电话还通着。', '电话在一阵沉默中又有了人声。', true],
     ['不要挂断电话。', '周叙挂断了电话。', false],
     ['墙上不要挂画。', '周叙挂断了电话。', true],
     ['林晚决定瞒住照片的事。', '林晚指尖掠过屏幕。“有东西。”她顿了顿，“一张照片。”', false],
@@ -634,6 +636,53 @@ describe('数字的归属和引号内的否定', () => {
 });
 
 describe('对照场次计划验收', () => {
+  it.each([
+    ['赵岩早已知道开船时间。', 1, '知道', '赵岩早已知道开船时间。', '赵岩已知情。'],
+    ['赵岩还不知道开船时间。', 1, '不知道', '赵岩还不知道开船时间。', '赵岩当时并不知情。'],
+    ['安芸知道开船时间。', 1, '知道', '安芸知道开船时间。', '没有足够的依据'],
+    ['赵岩还不知道开船时间。', 1, '知道', '赵岩还不知道开船时间。', '没有足够的依据'],
+    ['赵岩早已知道开船时间。', 1, '不知道', '赵岩早已知道开船时间。', '没有足够的依据'],
+    ['赵岩问起了开船时间。', 1, '知道', '赵岩问起了开船时间。', '没有足够的依据'],
+    ['赵岩知道票价，安芸知道开船时间。', 1, '知道', '赵岩知道票价，安芸知道开船时间。', '没有足够的依据'],
+    ['赵岩知道票价。', 1, '知道', '赵岩知道开船时间。', '没有足够的依据'],
+    ['赵岩知道票价。', 2, '知道', '船是凌晨三点开的。', '没有足够的依据'],
+    ['赵岩知道票价。', 3, '知道', '赵岩终于知道开船时间。', '没有足够的依据'],
+    ['安芸说：“赵岩知道开船时间。”', 1, '知道', '赵岩知道开船时间。', '没有足够的依据'],
+  ] as const)('答复先核对本人、知情方向、场次和原文，再送到界面 %s / %s / %s', async (first, scene, status, evidence, result) => {
+    const book = await seed(0);
+    const state = emptyState();
+    const dialogue = '赵岩问：“开船时间是什么时候？”\n安芸没有立刻回答。船是凌晨三点开的。';
+    state.characters = ['赵岩', '安芸'].map((name) => ({ name, traits: '', status: '', firstScene: 1, lastScene: 1 }));
+    for (const [i, text] of [first, dialogue, '赵岩终于知道开船时间。'].entries()) {
+      state.scenes.push({ index: i + 1, source: 'imported', createdAt: 'v' + i, chars: text.length,
+        summary: i === 1 ? '赵岩确认了开船时间。' : '河畔下雨。' });
+      await book.commit(text, state);
+    }
+    const llm = fake({ scene, status, evidence });
+    const deltas: string[] = [];
+    const answer = await askBook(book, llm, '到第2场结束，赵岩知道开船时间了吗？他从哪里知道的？', (d) => deltas.push(d));
+    expect(llm.calls).toHaveLength(1);
+    expect(answer).toContain(result);
+    if (result === '没有足够的依据') expect(answer).toContain('第2场，赵岩问“开船时间是什么时候？”');
+    else expect(answer).toContain('第1场原文“' + first + '”');
+    expect(deltas).toEqual([answer]);
+  });
+
+  it('摘要本来正确时也核对未答的问话，别名能指向本人，另一个人的知情问题仍独立', async () => {
+    const book = await seed(0);
+    const state = emptyState();
+    const text = '老赵问：“开船时间定下来了吗？”安芸没有回答。';
+    const summary = '老赵询问开船时间。';
+    state.scenes.push({ index: 1, source: 'imported', createdAt: 'r1', chars: text.length, summary });
+    state.characters = ['赵岩', '安芸'].map((name, i) => ({ name, traits: '', status: '', aliases: i ? [] : ['老赵'], firstScene: 1, lastScene: 1 }));
+    await book.commit(text, state);
+    const llm = fake({ status: '知道', scene: 1, evidence: text }, '没有交代安芸的情况。', '没有交代票价。');
+    expect(await askBook(book, llm, '赵岩知道开船时间吗？')).toContain('老赵问“开船时间定下来了吗？”');
+    expect(await askBook(book, llm, '安芸知道开船时间吗？')).toBe('没有交代安芸的情况。');
+    expect(await askBook(book, llm, '赵岩知道票价吗？')).toBe('没有交代票价。');
+    expect(llm.calls.every((c) => c.prompt.includes(summary))).toBe(true);
+  });
+
   it('旧书把提问写成确认时，问答和续写共用原文，追问知情才提示查传递途径', async () => {
     const book = await seed(0);
     const state = emptyState();
@@ -642,9 +691,10 @@ describe('对照场次计划验收', () => {
     state.scenes.push({ index: 1, source: 'imported', createdAt: 'r1', chars: text.length, summary });
     state.characters = ['赵岩', '安芸'].map((name) => ({ name, traits: '', status: '', firstScene: 1, lastScene: 1 }));
     await book.commit(text, state);
-    const llm = fake('没有交代。', '三点。', plan, await fixture(), { checks: [] }, ex);
-    await askBook(book, llm, '赵岩怎么知道几点开船？');
+    const llm = fake({ status: '未交代', scene: 0, evidence: '' }, '三点。', '三点，另一问没有交代。', plan, await fixture(), { checks: [] }, ex);
+    expect(await askBook(book, llm, '赵岩怎么知道几点开船？')).toContain('没有足够的依据');
     await askBook(book, llm, '船几点开？');
+    expect(await askBook(book, llm, '赵岩知道几点开船吗？船几点开？')).toBe('三点，另一问没有交代。');
     await writeNextScene(book, llm, { direction: '接着写。' });
     expect(llm.calls[0]?.prompt).toContain('核对信息如何传到本人');
     expect(llm.calls[1]?.prompt).not.toContain('核对信息如何传到本人');

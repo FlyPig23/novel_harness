@@ -79,6 +79,8 @@ export interface Candidate {
   history?: string[];
   /** 两端均保留未截短的引文与修订位置，只有完全相同的证据才能接续。 */
   change?: Change;
+  /** 只取正文中有署名且未获明确答复的末次问话，不从摘要反推说话人。 */
+  unanswered?: { speaker: string; question: string; context: string };
   /** 越大越新 */
   order: number;
 }
@@ -590,7 +592,7 @@ export class Memory {
         }])),
       ...closedHooks.filter((h) => verifiedIds.has(h.key)).map((h) => ({ ...h, line: '第' + h.order + '场已解：' + h.line })),
     ];
-    const excerpts = new Map<number, string>();
+    const excerpts = new Map<number, NonNullable<ReturnType<typeof unansweredExcerpt>>>();
     const passages: Candidate[] = [];
     const quoteLinks = new Map<number, string[]>();
     if (o.passages) {
@@ -636,9 +638,11 @@ export class Memory {
     const keep = nameBigrams([...state.characters.flatMap((c) => [c.name, ...(c.aliases ?? [])]), ...aliases.flat()]);
     const summaries = state.scenes.map((s) => {
       const later = expired.get(s.index);
-      const summary = excerpts.get(s.index) ?? s.summary;
+      const pending = excerpts.get(s.index);
+      const summary = pending?.excerpt ?? s.summary;
       const warning = later ? '（部分结论已在第' + later + '场改变，以新证据为准）' : '';
-      return { key: 'S' + s.index, line: '第 ' + s.index + ' 场' + warning + '：' + summary, text: summary, order: s.index };
+      return { key: 'S' + s.index, line: '第 ' + s.index + ' 场' + warning + '：' + summary, text: summary, order: s.index,
+        ...(pending && { unanswered: pending }) };
     });
     const plotTerms = new Set([...characters, ...hooks, ...facts, ...entities, ...summaries].flatMap((c) => bigrams(c.text, keep)));
     const cfg = await book.config();

@@ -53,7 +53,7 @@ export const UNANSWERED_NOTE = '提问后未见明确答复';
 export function unansweredExcerpt(text: string, summary: string, cast: string[][]) {
   const learned = /^(?:由此|据此|已经|终于|通过提问|从回答中|从答复中){0,2}(?:确认|证实|得知|知道|获悉|弄清|听到(?:了)?答复)(?!是否|一下|一番)/u;
   const silent = /(?:没(?:有)?|并未|未曾|始终未|未|不曾|没有人|无人)(?:当场|立刻|马上|当即|立即|正面|直接|作出|给予)?(?:回答|回应|作答|答复|答话|开口|出声)/u;
-  if (!/确认|证实|得知|知道|获悉|弄清|答复/u.test(summary) || !silent.test(text)) return;
+  if (!silent.test(text)) return;
   const quotes = [...text.matchAll(/[“「『"]([^”」』"\r\n]{1,180})[”」』"]/gu)];
   const q = quotes.at(-1);
   if (!q || !/[？?]$/u.test(q[1]!)) return;
@@ -75,11 +75,14 @@ export function unansweredExcerpt(text: string, summary: string, cast: string[][
   }
   const forms = cast.find((group) => speaker && group.includes(speaker));
   const asserted = (s: string) => forms?.some((name) => s.split(name).slice(1).some((tail) => learned.test(tail)));
-  if (!asserted(summary) || asserted(text)) return;
+  if (!speaker) return;
   const note = '（原文节选，' + UNANSWERED_NOTE + '，旁白不能充当答话）';
   const leading = tailParagraphs(text.slice(text.lastIndexOf('\n', q.index) + 1, q.index), 58);
   const line = (leading + text.slice(q.index)).replace(/[\r\n]+/gu, ' ').trim();
-  return note + clipWhole(line, 160 - note.length);
+  const context = clipWhole(line, 160 - note.length);
+  // 摘要本身准确时也保留本次问话供知情问答核对，不改动摘要。
+  const excerpt = asserted(summary) && !asserted(text) ? note + context : undefined;
+  return { excerpt, speaker, question: q[0], context };
 }
 
 const pairs: Record<string, string> = { '“': '”', '「': '」', '『': '』', '"': '"' };

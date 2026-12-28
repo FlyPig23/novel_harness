@@ -9,6 +9,7 @@ import { currentWorld, factLabel } from './world.js';
 import { selectFacts } from './selector.js';
 import { progressText } from './threads.js';
 import { UNANSWERED_NOTE } from './narration.js';
+import { answerWithEvidence, unansweredQuery } from './knowledge-answer.js';
 import { ChangedScene, emptyState, sceneRevision, type Book, type SceneTarget, type State, type Undone } from './book.js';
 import { LIMITS, Sections, fill, loadPrompt } from './context.js';
 import { checkGenre, genreCheckText, readGenreCheck, summarize as summarizeGenreCheck, genreChanged } from './genre-check.js';
@@ -461,6 +462,15 @@ export async function askBook(book: Book, llm: Llm, question: string, onDelta?: 
   // 问到的词条：作者写定的写法也是回答的依据
   const lore = loreSection(parseLore(await book.controlDoc('lore')).entries, [question], LIMITS.lore);
   s.add('lore', lore.allChars, lore.text);
+  const pending = unansweredQuery(state, mem, s, parts);
+  if (pending) {
+    const scope = '\n4. 核对信息如何传到本人。只按 JSON 返回 status、scene、evidence。区分明确知道、明确不知道和未交代。'
+      + '只提问或没收到答复不能判断知情。旁白和他人的想法没有说给提问者听。'
+      + '若有独立证据，scene 填场号，evidence 从原文连续摘录一句含本人姓名和知情内容的叙述，最多100字。否则填“未交代”、0和空字符串。';
+    const answer = await answerWithEvidence(book, llm, state, s, pending, fill(await loadPrompt(book, 'ask'), { ...s.vars, scope }));
+    onDelta?.(answer);
+    return notice + answer;
+  }
   const rec = await llm.call({
     step: 'ask', prompt: fill(await loadPrompt(book, 'ask'), { ...s.vars, scope: questionScope(state, s, parts) }), temperature: 0.3, maxTokens: 800,
     ...(onDelta ? { onDelta } : {}),
