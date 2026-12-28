@@ -1448,6 +1448,9 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
     const edits = [...constraints, ...suggestions, ...(suggestion ? [suggestion] : [])];
     if (!assist && (problems.length === edits.length || (issues?.length && violations.length === issues.length))) {
       repair = paragraphToRepair(text, [...edits, ...violations]);
+      // 两次机会分别修两段时，先处理唯一的硬性冲突，保留下一次给建议。
+      if (!repair && attempt < cfg.maxRetries && constraints.length === 1 && suggestions.length === 1
+        && problems.length === 2 && !violations.length) repair = paragraphToRepair(text, constraints);
       if (repair && triedRepairs.has(repair.problem)) repair = undefined;
     }
     attempts.push({ blocked, attempt, chars, selfRepeat: rep.selfRepeat, overlapPrev: rep.overlapPrev, copyChars: rep.longestCopy.length, problems, ...(issues ? { issues } : {}), ...(conflicts.length ? { loreConflicts: conflicts } : {}), ...(kept !== undefined ? { kept } : {}), text, score, checked, unusable });

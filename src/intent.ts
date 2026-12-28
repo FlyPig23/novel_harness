@@ -1,12 +1,12 @@
 /** 作者可以自由描述方向。这里只拦有明确原话、数值或正文证据的冲突。 */
-import { clip, normalize, numbersGrounded, numbersNotIn } from './text.js';
+import { clip, monthDays, normalize, numbersGrounded, numbersNotIn } from './text.js';
 import { z } from 'zod';
 import type { Check } from './metrics.js';
 import type { Turn } from './book.js';
 import { quantityConflict } from './bindings.js';
 import { bigrams } from './retrieve.js';
 import { locate, modality, omittedDenial, prospective, relatedActor, unspokenEvidence, type Source } from './world.js';
-import { taggedSpeech, unspokenQuote } from './narration.js';
+import { narrativeSpans, taggedSpeech, unspokenQuote } from './narration.js';
 
 export interface Violation {
   reason: string;
@@ -18,6 +18,50 @@ export interface Violation {
 export function relativeDays(text: string) {
   const days = text.match(/大前天|前天|前日|[昨今明][天日早晨晚夜]|大后天|后天|后日/gu) ?? [];
   return new Set(days.map((s) => s.startsWith('大') ? s : s[0]!));
+}
+
+/** 作者指定物件的相对日期，正文同时给出今天和物件上印的月日。
+ * 只在三处都是叙述、没有跨天、没有第二件物品时核算。人物说法可以有意不实。 */
+function calendarConflict(direction: string, text: string, phrase: string): Violation | undefined {
+  const target = /^(?:[这那][份张本封件])?([\p{Script=Han}]{2,8}?)是(前天|昨天|今天|明天|后天)的[。！]$/u.exec(phrase);
+  if (!target || !text.endsWith(phrase) || /故意|假造|谎|骗|错乱|错印|误印|异常|农历|阴历/u.test(direction)) return;
+  const subject = target[1]!, relative = target[2]!;
+  const dates = monthDays(text);
+  if (dates.length !== 2 || /次日|翌日|第二天|隔天|午夜|零点|跨天|过了[一两几\d]+[天夜]|另一|另外|两[份张本封件]|更正|改口|看错|记错|误印|农历|阴历/u.test(text)) return;
+  const source = { text, index: 1, revision: '', offset: 0, spans: narrativeSpans(text) };
+  const actual = (start: number, evidence: string) => modality(source, {
+    scene: 1, revision: '', start, end: start + evidence.length,
+  }, evidence) === 'world';
+  if (!actual(text.length - phrase.length, phrase) || !dates.every((d) => actual(d.at, d.text))) return;
+  const anchors = dates.filter((d) => /今[天日](?:明明|分明|正好|恰好|就|才|已经)?是\s*$/u.test(text.slice(0, d.at)));
+  if (anchors.length !== 1) return;
+  const today = anchors[0]!;
+  const printed = dates.find((d) => d !== today)!;
+  const lead = text.slice(0, printed.at).trimEnd();
+  const clause = lead.split(/[。！？!?\r\n]/u).at(-1)!;
+  const pos = clause.lastIndexOf(subject);
+  const label = /^(?:日期栏?|落款|刊期)(?:(?:上|是|为|写着|印着|显示)|[^，,。！？；“”]{0,12}[：:—])?[\s：:—]*$/u;
+  // “她看向车票。印刷体的日期是……”只回看紧挨着的一句，不取车票上写的其他日期。
+  if (pos >= 0) {
+    const detail = clause.slice(pos + subject.length).replace(/^(?:上面?|右下角|左下角|边缘|末尾|头版)?的?(?:印着的?|写着的?|标着的?)?/u, '');
+    if (!label.test(detail)) return;
+  } else {
+    if (!label.test(clause.replace(/^(?:印刷体|手写|打印|印上去)的/u, ''))) return;
+    const previous = lead.slice(0, -clause.length).trimEnd().replace(/。$/u, '').split(/[。！？!?\r\n]/u).at(-1)!;
+    if (!previous.includes(subject) || /[和与及、]|还有/u.test(previous) || /[，,]/u.test(previous.split(subject).at(-1)!)) return;
+  }
+  const shift = ['前天', '昨天', '今天', '明天', '后天'].indexOf(relative) - 2;
+  // 正文没写年份，平年和闰年的结果不一致时不判。
+  const possible = new Set<string>();
+  for (const year of [2000, 2001]) {
+    const date = new Date(Date.UTC(year, today.month - 1, today.day));
+    if (date.getUTCDate() !== today.day) continue;
+    date.setUTCDate(date.getUTCDate() + shift);
+    possible.add((date.getUTCMonth() + 1) + '月' + date.getUTCDate() + '日');
+  }
+  if (possible.size !== 1 || possible.has(printed.month + '月' + printed.day + '日')) return;
+  return { at: printed.at, reason: '今天是' + today.text + '，按作者指定的末句“' + phrase + '”计算，' + subject
+    + '的日期应为' + [...possible][0] + '。只改“' + printed.text + '”这处日期，保留其他内容' };
 }
 
 /** “那是……”只允许回指紧挨着的上一句，保留补全后的原文供复查。 */
@@ -506,6 +550,8 @@ export function directionViolations(direction: string, text: string, names: stri
       if (!endsWithSentence(text, phrase)) {
         blocked.push({ reason: '最后一句须逐字写“' + phrase + '”，单独成句，前面不加称呼或其他词，写完停笔', at: Math.max(0, text.trimEnd().length - 1) });
       } else if (before.includes('逐字') && !phrase.includes('逐字')) {
+        const date = calendarConflict(direction, text, phrase);
+        if (date) blocked.push(date);
         // 指令有时被写成旁白，用“逐字写下的话”引出电话里听见的声音。书信、读稿和听写保留原样。
         const at = text.lastIndexOf(phrase);
         const lead = text.slice(Math.max(0, at - 100), at).split(/[。！？\n]/u).at(-1)!;

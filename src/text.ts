@@ -247,6 +247,17 @@ export function quoteFound(quote: string, source: string): boolean {
   return q.length >= 8 && substringDistance(q, src) / q.length <= 0.2;
 }
 
+/** 只取有完整月日的日期。年份未明时保留二月二十九日的可能性。 */
+export function monthDays(text: string) {
+  const dates = /(?<![年零〇一二三四五六七八九十百\d０-９])([零〇一二三四五六七八九十\d０-９]{1,3})月([零〇一二三四五六七八九十\d０-９]{1,3})[日号]/gu;
+  return [...text.matchAll(dates)].flatMap((match) => {
+    const month = Number(sameNumber(match[1]!)), day = Number(sameNumber(match[2]!));
+    const date = new Date(Date.UTC(2000, month - 1, day));
+    if (date.getUTCMonth() + 1 !== month || date.getUTCDate() !== day) return [];
+    return [{ month, day, text: match[0], at: match.index }];
+  });
+}
+
 const DIGIT: Record<string, number> = { 零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
 /** 十百千万亿各是 10 的几次方 */
 const POWER: Record<string, number> = { 十: 1, 百: 2, 千: 3, 万: 4, 亿: 8 };

@@ -445,6 +445,72 @@ describe('作者原话贯穿写作与验收', () => {
 });
 
 describe('同场日期要有两处能对上的证据', () => {
+  const datedEnding = '最后一句逐字写“报纸是昨天的。”，到这里停笔。';
+  const last = '报纸是昨天的。';
+  it.each([
+    ['今天是十月十五日。报纸上的日期是十月六日。', '10月14日'],
+    ['报纸头版的日期为３月３日。今天是３月２日。', '3月1日'],
+    ['报纸日期是十二月三十日。今天是一月一日。', '12月31日'],
+    ['今天是5月1日。她看向报纸。日期栏显示：4月29日。', '4月30日'],
+    ['她看见报纸右下角那行小字。\r\n手写的日期跳入眼帘——十月六日。\r\n今天明明是十月十五日。', '10月14日'],
+  ])('作者指定相对日期，正文出现明确参照日和物件日期 %s', (prefix, right) => {
+    const violations = directionViolations(datedEnding, prefix + last);
+    expect(violations).toHaveLength(1);
+    expect(violations[0]!.reason).toContain(right);
+    expect(directionViolations(datedEnding.replace('报纸', '车票'), (prefix + last).replaceAll('报纸', '车票'))[0]!.reason).toContain(right);
+  });
+
+  it.each([
+    '今天是十月十五日。报纸上的日期是十月十四日。',
+    '今天是三月一日。报纸上的日期为二月二十八日。',
+    '今天是三月一日。报纸上的日期为二月二十九日。',
+    '今天是5月1日。报纸日期是4月30日。',
+    '今天是十月十五日。报纸报道的开庭日期是十月六日。',
+    '今天是十月十五日。她看了报纸，又翻出车票。日期是十月六日。',
+    '今天是十月十五日。她看了报纸和车票。日期是十月六日。',
+    '今天是十月十五日。她看了报纸。又看了收据。日期是十月六日。',
+    '今天是十月十五日。另一份报纸上的日期是十月六日。',
+    '今天是十月十五日。报纸上的日期是十月六日。翌日，',
+    '今天是十月十五日。她梦见报纸上的日期是十月六日。',
+    '“今天是十月十五日。”他说。报纸上的日期是十月六日。',
+    '今天是十月十五日。她说：“报纸上的日期是十月六日。”',
+    '今天是十月十五日。报纸上的日期是十月六日。她发现自己看错了。',
+    '今天是十月十五日。报纸上的日期是十月六日。另一张是七月七日。',
+    '报纸上的日期是十月六日。',
+  ])('日历相符、年份未知、说话人、不同日期和物件均不猜 %s', (prefix) => {
+    expect(directionViolations(datedEnding, prefix + '\n' + last)).toEqual([]);
+  });
+
+  it('末句是台词或作者有意安排矛盾时不替人物判真伪', () => {
+    const prefix = '今天是十月十五日。报纸上的日期是十月六日。';
+    expect(directionViolations(datedEnding, prefix + '周叙说：“' + last + '”')).toEqual([]);
+    expect(directionViolations('故意让日期对不上。' + datedEnding, prefix + last)).toEqual([]);
+    expect(directionViolations('保持原文。', prefix + last)).toEqual([]);
+  });
+
+  it('两次机会先修印错的日期，再补接听时段，保留逐字末句和其他段落', async () => {
+    const book = await seed(2);
+    const start = await fixture();
+    const when = '“分机号6042。”';
+    const fixed = '“分机号6042，只在夜间接听。”';
+    const date = '报纸上的日期是十月六日。';
+    const correct = '报纸上的日期是十月十四日。';
+    const text = [start, when, date, '今天是十月十五日。', last].join('\n');
+    const direction = '周叙说出只在夜间接听的分机号，号码必须是 6042。' + datedEnding;
+    const llm = fake(plan, text, correct, fixed, { checks: [], dates: [] }, ex);
+    await writeNextScene(book, llm, { direction });
+    expect(llm.calls.map((c) => c.step)).toEqual(['plan', 'write-1', 'repair-2', 'repair-3', 'check-3', 'extract']);
+    expect(llm.calls[2]!.prompt).toContain('10月14日');
+    expect((await book.sceneText(1)).trim()).toBe(text.replace(date, correct).replace(when, fixed));
+  });
+
+  it('只有日期与逐字末句冲突的版本时不把错误稿写进正文和状态', async () => {
+    const book = await seed(0);
+    const text = await fixture() + '\n报纸上的日期是十月六日。今天是十月十五日。\n' + last;
+    await expect(writeNextScene(book, fake(plan, text), { direction: datedEnding })).rejects.toThrow('10月14日');
+    expect(await book.state()).toEqual(emptyState());
+  });
+
   const fact = '林晚拿出那张车票，发车日期是前天。';
   const evidence = '车票上的发车日期是昨天。';
   const conflict = { fact, evidence, subject: '车票', verdict: '矛盾', reason: '同一张车票的发车日期不同。' };
