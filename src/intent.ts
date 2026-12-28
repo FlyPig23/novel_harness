@@ -19,20 +19,41 @@ export function relativeDays(text: string) {
   return new Set(days.map((s) => s.startsWith('大') ? s : s[0]!));
 }
 
+/** “那是……”只允许回指紧挨着的上一句，保留补全后的原文供复查。 */
+function datedAntecedent(source: Source, quote: string, subject: string) {
+  const found = locate(source, quote);
+  if (!found || found.evidence.includes(subject)) return found;
+  if (!/^(?:[那这它](?:就|正)?是)/u.test(found.evidence)) return;
+  const before = source.text.slice(0, found.origin.start);
+  const prev = /(?:^|[。！？\n])([^。！？\n]{1,90}。)\s*$/u.exec(before)?.[1];
+  if (!prev || /两[份张个本封件]|另一|还[有放]|[和与及、]|同时/u.test(prev)) return;
+  const [, right, extra] = prev.split(subject);
+  if (extra !== undefined || !/^[上下里外边旁]?。$/u.test(right ?? '')) return;
+  return locate(source, prev + found.evidence);
+}
+
 /** 同场的两处叙述需要独立定位。人物说错、改口或隔夜后变了日期都不足以证明矛盾。 */
-export function datedPair(text: string, pair: Check & { subject: string }): boolean {
+export function datedPair(text: string, pair: Check & { subject: string }): Check | undefined {
   const subject = pair.subject.trim();
-  if (subject.length < 2 || subject.length > 20 || relativeDays(subject).size) return false;
+  if (subject.length < 2 || subject.length > 20 || relativeDays(subject).size) return;
   const source = { text, index: 1, revision: '', offset: 0 };
-  const a = locate(source, pair.fact), b = locate(source, pair.evidence);
-  if (!a || !b || a.origin.end > b.origin.start) return false;
-  for (const { origin, evidence } of [a, b]) {
-    if (!evidence.includes(subject) || relativeDays(evidence).size !== 1 || modality(source, origin, evidence) !== 'world') return false;
+  const a = datedAntecedent(source, pair.fact, subject), b = locate(source, pair.evidence);
+  if (!a || !b || a.origin.end > b.origin.start) return;
+  // 当天的日历日期只交代参照日，不属于物件。保留原引文，单独核对日期所指。
+  const dayOf = (s: string) => s.replace(/^今[天日]是[零〇一二三四五六七八九十\d月]{1,9}[号日]。\s*/u, '');
+  const first = dayOf(a.evidence), last = dayOf(b.evidence);
+  if (!first.includes(subject)) return;
+  if (!last.includes(subject)) {
+    // “旧报纸”后接“那份报纸”可以回指，“新报纸”或另一个物名不行。
+    const noun = subject.replace(/^[新旧]/u, '');
+    if (noun.length < 2 || !/^[这那][张本份件封个]/u.test(last) || !last.slice(2).startsWith(noun)) return;
   }
-  if (relativeDays(a.evidence + ' ' + b.evidence).size !== 2) return false;
+  if (relativeDays(first).size !== 1 || relativeDays(last).size !== 1 || relativeDays(first + ' ' + last).size !== 2) return;
+  if ([a, b].some(({ origin, evidence }) => modality(source, origin, evidence) !== 'world')) return;
   const prefix = text.slice(0, a.origin.start).split(/[。！？\n]/u).at(-1)!;
   const span = prefix + text.slice(a.origin.start, b.origin.end);
-  return !/次日|翌日|第二天|隔天|隔日|过了[一两几\d]+[天夜]|一夜过去|过了午夜|跨过零点|另一|另外|一份是|一张是|改口|口误|记错|看错|更正|说错|并非|不是|原来|其实/u.test(span);
+  if (/次日|翌日|第二天|隔天|隔日|过了[一两几\d]+[天夜]|一夜过去|过了午夜|跨过零点|另一|另外|一份是|一张是|改口|口误|记错|看错|更正|说错|并非|不是|原来|其实/u.test(span)) return;
+  return { ...pair, fact: a.evidence, evidence: b.evidence };
 }
 
 // 计划中改变物品归属、朝向或信息归属的动作，不能只凭同一物件再次出现就算完成。

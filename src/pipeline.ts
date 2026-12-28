@@ -568,8 +568,8 @@ async function checkScenePart(
   const limit = questionLimit(direction);
   const dates = relativeDays(scene).size > 1;
   const scope = [
-    limit ? '作者限制了提问范围“' + limit + '”。另填 topics，逐条摘出受限制人物实际说出的问句 evidence。verdict 填范围内、越界或不确定。reason 说明问的是哪件事。新开话题算越界。作者指定的原句、其他人物的提问、心中所想不算越界。' : '',
-    dates ? '另填 dates 检查本场内的日期矛盾。只有同一件物品或事件的日期前后不可能同时成立才填。subject 填两处共有的物名或事件名，fact、evidence 按顺序各摘一段本场原文，均含该名称和相对日期。reason、verdict 同 checks。跨天、不同物品、不同动作、口误和猜测不算。没有填 []。' : '',
+    limit ? '作者限定“' + limit + '”。另填 topics，逐条摘出该人物说出的问句 evidence。verdict 填范围内、越界或不确定。reason 写所问事项。新话题算越界。作者指定的原句、旁人提问、心中所想不算越界。' : '',
+    dates ? '另填 dates，仅查本场同一物品或事件的日期矛盾。subject 填共有名词，不带修饰。fact、evidence 顺次摘两段原文，各含该名词和一个相对日期，代词须带上邻句。reason、verdict 同 checks。跨天、不同动作、口误和猜测不算。没有填 []。' : '',
   ];
   s.text('scope', scope.filter(Boolean).join('\n'), LIMITS.scope);
   // 裁判引用的“资料”只能来自真正发给它的这几段
@@ -587,10 +587,15 @@ async function checkScenePart(
   // 只有这个单独的字段能以本场前句为据，不把整段成稿当成通用的前文资料。
   if (dates && 'dates' in out) {
     const pairs = DatePairs.parse(out.dates);
-    const valid = pairs.filter((p) => datedPair(scene, p));
+    const valid: Check[] = [];
+    for (const pair of pairs) {
+      const checkedPair = datedPair(scene, pair);
+      if (checkedPair) valid.push(checkedPair);
+      else checked.dropped.push(pair);
+    }
     const local = countIssues(valid, scene, scene);
     for (const issue of local.counted) checked.counted.push({ ...issue, fact: '本场前文“' + issue.fact + '”' });
-    checked.dropped.push(...pairs.filter((p) => !valid.includes(p)), ...local.dropped);
+    checked.dropped.push(...local.dropped);
   }
   return { ...checked, dropped: [...checked.dropped, ...mistakes], sections: s, lore,
     performed: 'performed' in out ? TurnSchema.parse(out.performed) : undefined };
