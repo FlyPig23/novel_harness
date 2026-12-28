@@ -149,13 +149,20 @@ export const TopicSchema = z.array(z.object({
   evidence: z.string(), reason: z.string(), verdict: z.enum(['范围内', '越界', '不确定']),
 })).default([]);
 
-export function topicChecks(direction: string, text: string, topics: z.infer<typeof TopicSchema>): Check[] {
+/** 把隔着叙述或标点的不同问句分开，避免校对时把两次追问合成一句不存在的台词。 */
+export function spokenQuestions(text: string): string[] {
+  return spokenQuotes(text).flatMap((q) => q[1]!.match(/[^。！？!?\n]+[？?]/gu) ?? []).map((s) => s.trim());
+}
+
+export function topicChecks(direction: string, text: string, topics: z.infer<typeof TopicSchema>, shown: string[] = []): Check[] {
   const fact = questionLimit(direction);
   if (!fact) return [];
   const spoken = spokenQuotes(text).map((m) => m[1]!);
   const required = [...direction.matchAll(quoted)].map((m) => m[1]!);
   return topics.flatMap(({ verdict, evidence, reason }) => {
-    const raw = evidence.trim().replace(/^[“「『"]|[”」』"]$/gu, '');
+    const quote = evidence.trim().replace(/^[“「『"]|[”」』"]$/gu, '');
+    const key = /^Q([1-9]\d*)$/u.exec(quote);
+    const raw = key ? shown[Number(key[1]) - 1] ?? '' : quote;
     if (verdict !== '越界' || !reason.trim() || raw.length < 4 || !spoken.some((q) => q.includes(raw))
       || required.some((q) => q.includes(raw) || raw.includes(q))) return [];
     return [{ fact, evidence: raw, reason, verdict: '矛盾' as const }];

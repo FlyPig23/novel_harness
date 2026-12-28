@@ -30,6 +30,7 @@ export const LIMITS = {
   threadsToAdvance: 320,
   held: 400,
   scope: 300,
+  questionList: 560,
   turn: 240,
   before: 500,
   after: 500,

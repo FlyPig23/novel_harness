@@ -380,6 +380,33 @@ describe('对照场次计划验收', () => {
     expect((await book.sceneText(1)).trim()).toBe(fixed);
   });
 
+  it('只认实际列出的问句编号，通用校对和范围核对重复指出同一句只算一次', async () => {
+    const direction = '小月只问失火当晚的登记表';
+    const quote = '他后来去了什么地方？';
+    const scene = '小月问：“当晚谁来过？保安呢？”她忍住了“你家在哪儿？”这句没说出口的话，又问：“' + quote + '”';
+    const issue = { fact: direction, evidence: quote, verdict: '矛盾', reason: '问的是以后的去向。' };
+    const topics = ['Q3', 'Q4', 'Q0', 'Q999'].map((evidence) => ({ evidence, verdict: '越界', reason: issue.reason }));
+    for (const checks of [[issue], []]) {
+      const llm = fake({ checks, topics });
+      const result = await checkScene(await seed(0), llm, emptyState(), scene, 'check', [], undefined, '', direction);
+      expect(result.sections.vars.questionList).toContain('Q1 当晚谁来过？\nQ2 保安呢？\nQ3 ' + quote);
+      expect(result.sections.vars.questionList).not.toContain('你家在哪儿');
+      expect(result.counted).toHaveLength(1);
+      expect(result.counted[0]?.evidence).toBe(quote);
+    }
+  });
+
+  it('问句清单放不下时仍按整句截断，不能猜没列出的编号', async () => {
+    const direction = '许航只问船票。';
+    const question = (i: number) => '为什么第' + i + '条渡船晚点了？';
+    const scene = Array.from({ length: 50 }, (_, i) => '“' + question(i) + '”').join('\n');
+    const llm = fake({ checks: [], topics: [{ evidence: 'Q50', verdict: '越界', reason: '问渡船' }] });
+    const result = await checkScene(await seed(0), llm, emptyState(), scene, 'check', [], undefined, '', direction);
+    expect(result.sections.vars.questionList).toMatch(/晚点了？$/u);
+    expect(result.sections.vars.questionList).not.toContain('Q50');
+    expect(result.counted).toHaveLength(0);
+  });
+
   it('只记真正发给规划的轮换建议，没选的建议不算已计划或已推进', async () => {
     const book = await seed(0);
     const old = emptyState();

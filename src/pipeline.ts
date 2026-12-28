@@ -20,7 +20,7 @@ import { authoredLines, findCharacter, formsOf, mergeCharacters, mergeRelations,
 import { matchRemovedHooks, removedAgain } from './removed.js';
 import { ClaimSchema, FactClaimSchema, archiveDescription, checkFact, ground, relationProof, supportedDescription, supersede, type Source } from './world.js';
 import { ChangeClaimSchema, UpdateSchema, focusTargets, recordChanges, recordUpdates, repeatedHook, retractionReason, threadFocus } from './threads.js';
-import { datedPair, directionViolations, mistakenEndingCheck, paragraphToRepair, performedTurns, questionLimit, relativeDays, speakerSpelling, stopAtEnding, TopicSchema, topicChecks, trimEndingCue } from './intent.js';
+import { datedPair, directionViolations, mistakenEndingCheck, paragraphToRepair, performedTurns, questionLimit, relativeDays, speakerSpelling, spokenQuestions, stopAtEnding, TopicSchema, topicChecks, trimEndingCue } from './intent.js';
 import { changedBinding } from './bindings.js';
 import { selectFacts } from './selector.js';
 import { AliasClaimSchema, recordAliases } from './entities.js';
@@ -576,18 +576,32 @@ async function checkScenePart(
     dates ? '另填 dates，仅查同一物品或事件的日期矛盾。subject 填共有名词，不带修饰。earlier、later 顺次摘本场两段原文，各含该名词和一个相对日期，代词须带上邻句。reason、verdict 同 checks。跨天、不同动作、口误和猜测不算。没有填 []。' : '',
   ];
   s.text('scope', scope.filter(Boolean).join('\n'), LIMITS.scope);
+  const template = await loadPrompt(book, 'check');
+  const questions = limit && template.includes('{{questionList}}') ? spokenQuestions(scene) : [];
+  let shown: string[] = [];
+  if (questions.length) {
+    const guide = '逐句看需要什么信息才能作答。只问某次事件或一份记录，却需要另一时期的经历、另一份材料才能回答，就越界。'
+      + '即便涉及同一个人，也要分清所问事项。'
+      + '以下问句用编号填 evidence，先辨认说话人，再逐条判断。未列出的仍摘原句。';
+    s.list('questionList', [guide, ...questions.map((q, i) => 'Q' + (i + 1) + ' ' + q)], LIMITS.questionList);
+    shown = questions.slice(0, s.vars.questionList!.split('\n').length - 1);
+  }
   // 裁判引用的“资料”只能来自真正发给它的这几段
   const reference = ['rules', 'genre', 'intent', 'direction', 'opening', 'characters', 'relations', 'lore', 'facts', 'entities', 'perspectives', 'outcomes', 'summaries', 'passages'].map((k) => s.vars[k]).join('\n');
   const schema = limit ? TopicCheck : turn ? TurnCheck : JudgeSchema;
   const out = await llm.json(
     // 模型有时把每条理由写得很长，1500 token 会被截断成不合法的 JSON
-    { step, prompt: fill(await loadPrompt(book, 'check'), s.vars), temperature: 0.1, maxTokens: 3000 },
+    { step, prompt: fill(template, s.vars), temperature: 0.1, maxTokens: 3000 },
     dates ? schema.extend({ dates: DatePairs }) : schema,
   );
-  const topics = 'topics' in out ? topicChecks(direction, scene, TopicSchema.parse(out.topics)) : [];
+  const topics = 'topics' in out ? topicChecks(direction, scene, TopicSchema.parse(out.topics), shown) : [];
   // 计划从不作为判断矛盾的资料。成稿取证要和计划分开保存。
   const mistakes = out.checks.filter((c) => mistakenEndingCheck(direction, fullScene, c));
   const checked = countIssues([...out.checks.filter((c) => !mistakes.includes(c)), ...topics], scene, reference);
+  // 通用校对有时引用完整方向，专题校对只引其中的限制。同一条越界台词只扣一次。
+  if (limit && topics.length) checked.counted = checked.counted.filter((issue, _, rows) =>
+    issue.fact !== limit || !rows.some((other) => other !== issue && other.type === issue.type
+      && other.fact.includes(limit) && direction.includes(other.fact) && normalize(other.evidence) === normalize(issue.evidence)));
   // 只有这个单独的字段能以本场前句为据，不把整段成稿当成通用的前文资料。
   if (dates && 'dates' in out) {
     const pairs = DatePairs.parse(out.dates);
@@ -1259,7 +1273,7 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
     const generate = () => llm.call({
       step: `${writeStep}-${attempt}`,
       prompt: fill(writeTemplate, { ...writeSections.vars, ...planVars, ...assistVars, retryNote,
-        scope: scope && earlierIssues.some((issue) => issue.fact === limit)
+        scope: limit && earlierIssues.some((issue) => issue.fact.includes(limit))
           ? scope + '上稿追问越界。跳过计划中引向别的事情的情节点，连同引出它的铺垫一起改。' : scope }),
       maxTokens: Math.ceil((target / CHARS_PER_TOKEN) * 2) + 300,
       onDelta: (d) => emit({ type: 'delta', text: d }),
