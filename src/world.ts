@@ -42,27 +42,33 @@ export function currentWorld(f: Fact): boolean {
 }
 
 export function locate(source: Source, quote: string, occurrence?: number): { origin: Origin; evidence: string } | undefined {
+  const span = quoteSpan(source.text, quote, occurrence);
+  if (!span) return;
+  return {
+    evidence: source.text.slice(span.start, span.end),
+    origin: { scene: source.index, revision: source.revision, start: source.offset + span.start, end: source.offset + span.end },
+  };
+}
+
+export function quoteSpan(text: string, quote: string, occurrence?: number) {
   const needle = quote.trim();
   if (normalize(needle).length < 4 || needle.length > 280) return;
   // 模型会把换行删掉。允许空白有别，但保留标点、数字、正负号和否定词。
   const compact = needle.replace(/\s+/gu, '');
-  const body = source.text.replace(/\s+/gu, '');
+  const body = text.replace(/\s+/gu, '');
   let index = body.indexOf(compact);
   if (occurrence === undefined && index !== body.lastIndexOf(compact)) return;
   for (let n = 0; n < (occurrence ?? 0) && index !== -1; n++) index = body.indexOf(compact, index + compact.length);
   if (index < 0) return;
   let start = -1;
   let n = 0;
-  for (let i = 0; i < source.text.length; i++) {
-    if (/\s/u.test(source.text[i]!)) continue;
+  for (let i = 0; i < text.length; i++) {
+    if (/\s/u.test(text[i]!)) continue;
     if (n === index) start = i;
     if (++n === index + compact.length) {
       const end = i + 1;
       if (end - start > 400) return;
-      return {
-        evidence: source.text.slice(start, end),
-        origin: { scene: source.index, revision: source.revision, start: source.offset + start, end: source.offset + end },
-      };
+      return { start, end };
     }
   }
 }

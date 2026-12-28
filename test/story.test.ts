@@ -489,6 +489,18 @@ describe('伏笔从推进到结案再被推翻', () => {
 });
 
 describe('证据的关联范围', () => {
+  it('悬念答案和核对引文略去换行时，按原稿还原逐字摘录', async () => {
+    const line = '录像拍到投信人是老金，\r\n  邮局的夜班门卫。';
+    const evidence = line.replace(/\s/gu, '');
+    const text = '老金，邮局的夜班门卫';
+    const { next } = await save(await seed(), line, extract({
+      hookUpdates: [{ part: 1, id: 'H1', kind: 'answer', text, evidence }],
+    }), [approve('老金', evidence)]);
+    const answer = activeAnswers(next.hooks[0]!).get(1);
+    expect(answer?.text).toBe('老金，\r\n  邮局的夜班门卫');
+    expect(answer?.evidence).toBe(line);
+  });
+
   it('复核把问题正文抄进编号时忽略这一项，同一批其他正确编号照常处理', async () => {
     const book = await seed();
     const a = '林晚交出了唯一的合同原件';
@@ -986,6 +998,7 @@ describe('因果方向', () => {
     ['周叙对林晚说了谎', '林晚似乎信以为真', false],
     ['周叙对林晚说了谎', '老金猜测林晚信以为真', false],
     ['林晚交出唯一的原件', '她并没有因此失去申诉资格', false],
+    ['林晚交出唯一的原件', '她并未因此失去申诉资格', false],
     ['林晚交出唯一的原件', '因此她失去了诉讼的证据', true],
     ['林晚交出唯一的原件', '因此她打算另找证人', false],
     ['浓雾封锁了航道', '他们只好返回原来的码头', true],
@@ -1002,6 +1015,42 @@ describe('因果方向', () => {
     const effect = '他们只好靠岸';
     const { next } = await save(await seed(), cause + '。' + effect + '。', extract({ changes: [{ cause, effect }] }),
       [approve(effect, effect, 'C0')]);
+    expect(next.scenes.at(-1)!.changes).toBeUndefined();
+  });
+  it.each(['整段', '两端'] as const)('复核引用%s但认定了另一个原因，不把同段的事件串错', async (mode) => {
+    const cause = '暴雨冲毁了公路桥';
+    const real = '手术室突然断电';
+    const effect = '手术因此只好延期';
+    const text = cause + '。' + real + '，' + effect + '。';
+    const evidence = mode === '整段' ? text : cause + '……' + effect;
+    const { next } = await save(await seed(), text, extract({ changes: [{ cause, effect }] }),
+      [approve(real, evidence, 'C0')]);
+    expect(next.scenes.at(-1)!.changes).toBeUndefined();
+  });
+  it('核对引文可省略换行，因果两端仍然指回原稿的准确位置', async () => {
+    const cause = '林晚交出唯一的合同';
+    const effect = '她因此失去了原件';
+    const text = cause + '。\r\n  ' + effect + '。';
+    const evidence = text.replace(/\s/gu, '');
+    const { next } = await save(await seed(), text, extract({ changes: [{ cause, effect }] }),
+      [approve(cause, evidence, 'C0')]);
+    expect(next.scenes.at(-1)!.changes?.[0]?.effectAt.start).toBe(text.indexOf(effect));
+  });
+  it('核对引文只能略去空白，不能跳过否定词', async () => {
+    const cause = '林晚交出唯一的合同';
+    const effect = '她因此失去了原件';
+    const text = cause + '。但并非' + effect + '。';
+    const evidence = cause + '。' + effect + '。';
+    const { next } = await save(await seed(), text, extract({ changes: [{ cause, effect }] }),
+      [approve(cause, evidence, 'C0')]);
+    expect(next.scenes.at(-1)!.changes).toBeUndefined();
+  });
+  it('复核引文有前文的否定，提取出的结果即使字面命中也不能通过', async () => {
+    const cause = '林晚交出唯一的合同';
+    const effect = '她因此失去了原件';
+    const text = cause + '。但并非' + effect + '。';
+    const { next } = await save(await seed(), text, extract({ changes: [{ cause, effect }] }),
+      [approve(cause, text, 'C0')]);
     expect(next.scenes.at(-1)!.changes).toBeUndefined();
   });
 });

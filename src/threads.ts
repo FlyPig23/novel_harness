@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import type { Change, Hook, HookEvent, State, Origin } from './book.js';
 import { clip, normalize } from './text.js';
-import { ground, invalidateDescriptions, locate, modality, type Rejection, type Source } from './world.js';
+import { ground, invalidateDescriptions, locate, modality, quoteSpan, type Rejection, type Source } from './world.js';
 
 export const UpdateSchema = z.object({
   id: z.string(), part: z.number().int(), kind: z.enum(['progress', 'answer', 'retract']),
@@ -145,10 +145,15 @@ export function recordUpdates(
     const previous = activeAnswers(h).get(u.part);
     const answered = !!previous || (!h.events?.length && h.status === 'resolved');
     if (answered !== (u.kind === 'retract')) { reject(answered ? '已有答案，需先给出推翻证据' : '没有可以推翻的答案'); continue; }
-    const text = u.text.trim();
+    let text = u.text.trim();
     if (!text || text.length > 100 || !u.evidence.includes(text)) { reject('变化必须是引文中的原话'); continue; }
     const proof = ground(source, u, '悬念变化', rejected);
     if (!proof) continue;
+    if (!proof.evidence.includes(text)) {
+      const at = quoteSpan(proof.evidence, text);
+      if (!at || at.end - at.start > 100) { reject('无法在所引原文中定位这条答案'); continue; }
+      text = proof.evidence.slice(at.start, at.end);
+    }
     const key = id + '/' + u.part + '/' + u.kind;
     if (changed.has(key)) { reject('同一问的重复变化'); continue; }
     if (!tentative && !verified.has(i)) { reject('没有独立核对通过的证据'); continue; }
@@ -197,6 +202,7 @@ const intended = /为了|以便|以求|好在.{0,16}(?:之前|之后|以前|以�
 const consequence = /所以|因此|因而|因为|由此|正因|导致|使得|从而|以至于?|造成|引发|于是|迫使|逼得|害得|换来|之下只得|不得不|只好|只得|才得以|再也没法|从此无法|结果却|这才|这让|这使|为此|缘故/;
 const deception = /说了?谎|撒了?谎|骗了|欺骗了?|捏造了|谎称|假称/;
 const believed = /信以为真|信了(?:他|她|这|那)|相信了|上了当|受了骗|中计了/;
+const deniedClause = /(?:并非|不是|绝非|而非|未必是)[“「『"]?\s*$/u;
 type Proof = { origin: Origin; evidence: string };
 
 /** 规划里想促成的事、镜头拍到的事，都可能被错读为前一句造成的后果。 */
@@ -209,7 +215,8 @@ function causalEvidence(source: Source, cause: Proof, effect: Proof, earlier: bo
   const reason = (earlier ? '' : prefix(cause)) + a;
   const result = prefix(effect) + b;
   if (intended.test(reason) || intended.test(result)) return false;
-  if (/(?:不是|并非|未必|并不|并没有|没有)(?:是|因为|由于|因此|导致|造成|使得|引发|迫使)|(?:并非|不是)由/.test(reason + result)) return false;
+  if (/(?:不是|并非|未必|并不|没有|未曾|从未|并未|并没|不曾)(?:是|因为|由于|因此|导致|造成|使得|引发|迫使)|(?:并非|不是)由/.test(reason + result)) return false;
+  if (deniedClause.test(prefix(effect)) || (!earlier && deniedClause.test(prefix(cause)))) return false;
   const first = earlier ? 'world' : modality(source, cause.origin, a);
   const last = modality(source, effect.origin, b);
   // 叙述者写明撒谎和误信，是两个已经发生的动作。谎言的内容仍然只属于说话人。

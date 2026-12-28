@@ -4,7 +4,7 @@ import { fill, loadPrompt, type Sections } from './context.js';
 import { extractJson, type ExtractionSlot } from './extraction-cache.js';
 import { LlmError, type Llm } from './llm.js';
 import type { Extract } from './pipeline.js';
-import { currentWorld } from './world.js';
+import { currentWorld, quoteSpan } from './world.js';
 import { activeAnswers, hookQuestions, similarQuestion } from './threads.js';
 import { clip, normalize } from './text.js';
 
@@ -48,7 +48,7 @@ export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extrac
   for (const [i, u] of (ex.hookUpdates ?? []).slice(0, 10).entries()) {
     if (!admission.visibleHooks.has(u.id)) continue;
     const h = state.hooks.find((h) => h.id === u.id);
-    if (!h || !scene.includes(u.evidence.trim()) || !u.evidence.includes(u.text.trim())) continue;
+    if (!h || !quoteSpan(scene, u.evidence) || !u.evidence.includes(u.text.trim())) continue;
     const q = hookQuestions(h)[u.part - 1];
     if (!q) continue;
     const old = activeAnswers(h).get(u.part)?.text;
@@ -86,7 +86,7 @@ export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extrac
       rows.push('C' + i + ' “' + clip(c.effect, 100) + '”确已发生吗？具体由什么造成？');
       continue;
     }
-    if (!c.effect.trim() || !scene.includes(c.effect.trim())) continue;
+    if (!quoteSpan(scene, c.effect)) continue;
     const adjacent = prior.atEnd && !slot?.part && scene.trimStart().startsWith(c.effect.trim());
     if (!adjacent && !refersBack(state, prior.evidence, c.effect)) continue;
     admission.prior.set(i, { origin: prior.origin, evidence: prior.evidence });
@@ -122,8 +122,11 @@ export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extrac
     }
     const counts = new Map<string, number>();
     for (const c of review.checks) counts.set(c.key, 1 + (counts.get(c.key) ?? 0));
-    for (const c of review.checks) {
-      if (!keys.has(c.key) || counts.get(c.key) !== 1 || !c.evidence.trim()) continue;
+    for (const raw of review.checks) {
+      if (!keys.has(raw.key) || counts.get(raw.key) !== 1 || !raw.evidence.trim()) continue;
+      // 与最终入库共用定位规则。模型常会略去段间换行，核对时还原连续原文。
+      const span = scene.includes(raw.evidence.trim()) ? undefined : quoteSpan(scene, raw.evidence);
+      const c = span ? { ...raw, evidence: scene.slice(span.start, span.end) } : raw;
       const i = Number(c.key.slice(1));
       // 两次都读到了同一个动作，但核对者认为还缺证据。只保留连续原句，不把提取的答案写入问题。
       if (c.verdict === 'partial' && c.key.startsWith('H') && c.missing.trim() && scene.includes(c.evidence.trim())) {
@@ -139,7 +142,7 @@ export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extrac
         // 因果的两端本来就分别定位。复核者分开摘录时，两端必须逐字对应、顺序一致。
         const link = c.key.startsWith('C') && ex.changes?.[i];
         const pair = c.evidence.split(/…+|\.{3,}/).map((part) => part.trim());
-        if (link && c.answer.trim() && pair.length === 2 && pair[0]!.includes(link.cause) && pair[1]!.includes(link.effect)
+        if (link && agreesOnCause(link.cause, c.answer) && pair.length === 2 && pair[0]!.includes(link.cause) && pair[1]!.includes(link.effect)
           && pair.every((q) => scene.includes(q))) admission.changes.add(i);
         continue;
       }
@@ -188,10 +191,7 @@ export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extrac
       } else if (c.key.startsWith('C')) {
         const change = ex.changes![i]!;
         const prior = admission.prior.get(i);
-        const cause = normalize(prior?.evidence ?? change.cause);
-        const sharesCause = (!prior && overlaps(change.cause)) || answer.includes(cause)
-          || (answer.length >= 4 && cause.includes(answer));
-        if (overlaps(change.effect) && sharesCause) admission.changes.add(i);
+        if (overlaps(change.effect) && agreesOnCause(prior?.evidence ?? change.cause, c.answer)) admission.changes.add(i);
       }
     }
     for (const [index, first] of repeated) {
@@ -203,6 +203,13 @@ export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extrac
     admission.error = err.message;
   }
   return admission;
+}
+
+/** 引文能包含一整段，复核者实际指出的原因也要与提取者一致。不能把段内别的事接到这个结果上。 */
+function agreesOnCause(cause: string, answer: string) {
+  const clean = (s: string) => s.replace(/\s/gu, '').replace(/[。！？；，,;!?]+$/u, '');
+  const a = clean(cause), b = clean(answer);
+  return normalize(a).length >= 4 && normalize(b).length >= 4 && (a.includes(b) || b.includes(a));
 }
 
 /** 隔了别的事件时，“因此”本身不能证明指代。至少要提到同一事物或动作，光是同名人物也不够。 */
