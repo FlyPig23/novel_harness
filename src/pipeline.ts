@@ -20,7 +20,7 @@ import { authoredLines, findCharacter, formsOf, mergeCharacters, mergeRelations,
 import { matchRemovedHooks, removedAgain } from './removed.js';
 import { ClaimSchema, FactClaimSchema, archiveDescription, checkFact, ground, relationProof, supportedDescription, supersede, type Source } from './world.js';
 import { ChangeClaimSchema, UpdateSchema, focusTargets, recordChanges, recordUpdates, repeatedHook, retractionReason, threadFocus } from './threads.js';
-import { directionViolations, mistakenEndingCheck, paragraphToRepair, performedTurns, questionLimit, speakerSpelling, stopAtEnding, TopicSchema, topicChecks, trimEndingCue } from './intent.js';
+import { datedPair, directionViolations, mistakenEndingCheck, paragraphToRepair, performedTurns, questionLimit, relativeDays, speakerSpelling, stopAtEnding, TopicSchema, topicChecks, trimEndingCue } from './intent.js';
 import { changedBinding } from './bindings.js';
 import { selectFacts } from './selector.js';
 import { AliasClaimSchema, recordAliases } from './entities.js';
@@ -507,6 +507,7 @@ function loreInto(s: Sections, entries: LoreEntry[], sources: string[], replace 
 
 const TurnCheck = JudgeSchema.extend({ performed: TurnSchema.default({ choice: '', cost: '', result: '' }) });
 const TopicCheck = TurnCheck.extend({ topics: TopicSchema });
+const DatePairs = z.array(JudgeSchema.shape.checks.element.extend({ subject: z.string() })).default([]);
 const turnText = (t: Turn) => '选择：' + t.choice + '\n代价：' + t.cost + '\n结果：' + t.result;
 export interface CheckResult { counted: Issue[]; dropped: Check[]; sections: Sections; lore: LoreSection; performed?: Turn }
 
@@ -565,18 +566,32 @@ async function checkScenePart(
   const lore = loreInto(s, parseLore(await book.controlDoc('lore')).entries, [scene, context]);
   s.text('direction', direction, LIMITS.direction).text('turn', turn ? turnText(turn) : '', LIMITS.turn).text('scene', scene, LIMITS.scene);
   const limit = questionLimit(direction);
-  s.text('scope', limit ? '作者限制了提问范围“' + limit + '”。另填 topics，逐条摘出受限制人物实际说出的问句 evidence。verdict 填范围内、越界或不确定。reason 说明问的是哪件事。新开话题算越界。作者指定的原句、其他人物的提问、心中所想不算越界。' : '', LIMITS.scope);
+  const dates = relativeDays(scene).size > 1;
+  const scope = [
+    limit ? '作者限制了提问范围“' + limit + '”。另填 topics，逐条摘出受限制人物实际说出的问句 evidence。verdict 填范围内、越界或不确定。reason 说明问的是哪件事。新开话题算越界。作者指定的原句、其他人物的提问、心中所想不算越界。' : '',
+    dates ? '另填 dates 检查本场内的日期矛盾。只有同一件物品或事件的日期前后不可能同时成立才填。subject 填两处共有的物名或事件名，fact、evidence 按顺序各摘一段本场原文，均含该名称和相对日期。reason、verdict 同 checks。跨天、不同物品、不同动作、口误和猜测不算。没有填 []。' : '',
+  ];
+  s.text('scope', scope.filter(Boolean).join('\n'), LIMITS.scope);
   // 裁判引用的“资料”只能来自真正发给它的这几段
   const reference = ['rules', 'genre', 'intent', 'direction', 'opening', 'characters', 'relations', 'lore', 'facts', 'entities', 'perspectives', 'outcomes', 'summaries', 'passages'].map((k) => s.vars[k]).join('\n');
+  const schema = limit ? TopicCheck : turn ? TurnCheck : JudgeSchema;
   const out = await llm.json(
     // 模型有时把每条理由写得很长，1500 token 会被截断成不合法的 JSON
     { step, prompt: fill(await loadPrompt(book, 'check'), s.vars), temperature: 0.1, maxTokens: 3000 },
-    limit ? TopicCheck : turn ? TurnCheck : JudgeSchema,
+    dates ? schema.extend({ dates: DatePairs }) : schema,
   );
   const topics = 'topics' in out ? topicChecks(direction, scene, TopicSchema.parse(out.topics)) : [];
   // 计划从不作为判断矛盾的资料。成稿取证要和计划分开保存。
   const mistakes = out.checks.filter((c) => mistakenEndingCheck(direction, fullScene, c));
   const checked = countIssues([...out.checks.filter((c) => !mistakes.includes(c)), ...topics], scene, reference);
+  // 只有这个单独的字段能以本场前句为据，不把整段成稿当成通用的前文资料。
+  if (dates && 'dates' in out) {
+    const pairs = DatePairs.parse(out.dates);
+    const valid = pairs.filter((p) => datedPair(scene, p));
+    const local = countIssues(valid, scene, scene);
+    for (const issue of local.counted) checked.counted.push({ ...issue, fact: '本场前文“' + issue.fact + '”' });
+    checked.dropped.push(...pairs.filter((p) => !valid.includes(p)), ...local.dropped);
+  }
   return { ...checked, dropped: [...checked.dropped, ...mistakes], sections: s, lore,
     performed: 'performed' in out ? TurnSchema.parse(out.performed) : undefined };
 }

@@ -13,6 +13,28 @@ export interface Violation {
   at?: number;
 }
 
+/** 只在同一场出现不同的相对日期时，请校对者检查是否说的是同一件事。 */
+export function relativeDays(text: string) {
+  const days = text.match(/大前天|前天|前日|[昨今明][天日早晨晚夜]|大后天|后天|后日/gu) ?? [];
+  return new Set(days.map((s) => s.startsWith('大') ? s : s[0]!));
+}
+
+/** 同场的两处叙述需要独立定位。人物说错、改口或隔夜后变了日期都不足以证明矛盾。 */
+export function datedPair(text: string, pair: Check & { subject: string }): boolean {
+  const subject = pair.subject.trim();
+  if (subject.length < 2 || subject.length > 20 || relativeDays(subject).size) return false;
+  const source = { text, index: 1, revision: '', offset: 0 };
+  const a = locate(source, pair.fact), b = locate(source, pair.evidence);
+  if (!a || !b || a.origin.end > b.origin.start) return false;
+  for (const { origin, evidence } of [a, b]) {
+    if (!evidence.includes(subject) || relativeDays(evidence).size !== 1 || modality(source, origin, evidence) !== 'world') return false;
+  }
+  if (relativeDays(a.evidence + ' ' + b.evidence).size !== 2) return false;
+  const prefix = text.slice(0, a.origin.start).split(/[。！？\n]/u).at(-1)!;
+  const span = prefix + text.slice(a.origin.start, b.origin.end);
+  return !/次日|翌日|第二天|隔天|隔日|过了[一两几\d]+[天夜]|一夜过去|过了午夜|跨过零点|另一|另外|一份是|一张是|改口|口误|记错|看错|更正|说错|并非|不是|原来|其实/u.test(span);
+}
+
 // 计划中改变物品归属、朝向或信息归属的动作，不能只凭同一物件再次出现就算完成。
 const actions = [
   /交出|交给|递给|交到|递到|交付|移交|递出/u,

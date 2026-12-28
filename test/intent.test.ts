@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { Book, emptyState } from '../src/book.js';
 import { changedBinding, quantityConflict } from '../src/bindings.js';
 import { directionViolations, mistakenEndingCheck, paragraphToRepair, performedTurns, questionLimit, speakerSpelling, stopAtEnding, topicChecks, trimEndingCue } from '../src/intent.js';
-import { assistProblems, failedSceneOf, writeNextScene } from '../src/pipeline.js';
+import { assistProblems, checkScene, failedSceneOf, writeNextScene } from '../src/pipeline.js';
 import { cleanup, fake, tempDir } from './helpers/audit-s.js';
 
 afterEach(cleanup);
@@ -196,6 +196,45 @@ describe('作者原话贯穿写作与验收', () => {
     expect(String(error)).toContain('未满足作者');
     expect((await readFile(join(book.dir, failedSceneOf(error)!), 'utf8')).trim()).toBe(before);
     expect(await book.state()).toEqual(emptyState());
+  });
+});
+
+describe('同场日期要有两处能对上的证据', () => {
+  const fact = '林晚拿出那张车票，发车日期是前天。';
+  const evidence = '车票上的发车日期是昨天。';
+  const conflict = { fact, evidence, subject: '车票', verdict: '矛盾', reason: '同一张车票的发车日期不同。' };
+  it('在原有校对里核对，不把新稿当成外部事实，复核标记为建议', async () => {
+    const llm = fake({ checks: [conflict], dates: [conflict, conflict] });
+    const part = await checkScene(await seed(0), llm, emptyState(), fact + '\n' + evidence);
+    expect(llm.calls).toHaveLength(1);
+    expect(llm.calls[0]!.prompt).toContain('另填 dates');
+    expect(part.counted).toEqual([{ type: '矛盾', fact: '本场前文“' + fact + '”', claim: conflict.reason, evidence }]);
+    expect(part.dropped).toHaveLength(2);
+  });
+  it.each([
+    [fact, '另一张车票的发车日期是昨天。'],
+    [fact + '一夜过去。', evidence],
+    [fact, '他改口说，车票上的发车日期是昨天。'],
+    [fact, '那张收据的日期是昨天。'],
+    [fact, '车票的发车日期是前日。'],
+    [fact, '车票上的发车日期似乎是昨天。'],
+    [fact, '她在梦中看到车票上的发车日期是昨天。'],
+  ])('区分故事中的变化、指代、推测和口误 %s%s', async (first, last) => {
+    const text = first + last;
+    const llm = fake({ checks: [], dates: [{ ...conflict, evidence: last }] });
+    const part = await checkScene(await seed(0), llm, emptyState(), text);
+    expect(part.counted).toHaveLength(0);
+  });
+  it('日期部分不能引用不存在的原句、同一处原句或把原句顺序颠倒', async () => {
+    const llm = fake({ checks: [], dates: [
+      { ...conflict, evidence: '车票上的发车日期是明天。' },
+      { ...conflict, evidence: fact },
+      { ...conflict, fact: evidence, evidence: fact },
+      { ...conflict, reason: '前后没有矛盾' },
+    ] });
+    const part = await checkScene(await seed(0), llm, emptyState(), fact + evidence);
+    expect(part.counted).toEqual([]);
+    expect(part.dropped).toHaveLength(4);
   });
 });
 
