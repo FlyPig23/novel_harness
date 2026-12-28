@@ -25,6 +25,7 @@ export interface Admission {
   hooks: Set<number>;
   hookQuotes: Map<number, string>;
   leads: Set<number>;
+  cited: Set<number>;
   facts: Set<number>;
   checkedFacts: Set<number>;
   factQuotes: Map<number, string>;
@@ -41,7 +42,8 @@ export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extrac
   slot?: ExtractionSlot, pendingScenes?: ReadonlyMap<number, string | null>) {
   const shown = (name: string) => s.trace.find((t) => t.name === name)?.picks?.map((p) => p.key) ?? [];
   const admission: Admission = {
-    hooks: new Set(), hookQuotes: new Map(), leads: new Set(), facts: new Set(), factQuotes: new Map(), duplicates: new Map(), checkedFacts: new Set(), changes: new Set(),
+    hooks: new Set(), hookQuotes: new Map(), leads: new Set(), cited: new Set(),
+    facts: new Set(), factQuotes: new Map(), duplicates: new Map(), checkedFacts: new Set(), changes: new Set(),
     prior: new Map(), visibleHooks: new Set([...shown('hooks'), ...shown('closedHooks')]),
     visibleFacts: new Set(shown('previousFacts')),
   };
@@ -149,12 +151,18 @@ export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extrac
       const c = span ? { ...raw, evidence: scene.slice(span.start, span.end) } : raw;
       const i = Number(c.key.slice(1));
       // 两次都读到了同一个动作，但核对者认为还缺证据。只保留连续原句，不把提取的答案写入问题。
-      if (c.verdict === 'partial' && c.key.startsWith('H') && c.missing.trim() && scene.includes(c.evidence.trim())) {
+      if (c.verdict !== 'confirmed' && c.key.startsWith('H') && c.missing.trim() && scene.includes(c.evidence.trim())) {
         const update = ex.hookUpdates![i]!;
         const quote = update.evidence.trim();
         if (update.kind === 'answer' && update.text.trim() && quote.length <= 100 && c.evidence.includes(quote)
           && quote.includes(update.text.trim()) && normalize(quote).length >= normalize(update.text).length + 3) {
-          admission.leads.add(i);
+          if (c.verdict === 'partial') admission.leads.add(i);
+          else if (!c.answer.trim() && c.evidence.trim() === quote) {
+            // 否决了答案，但两次都单独指出同一句。只在另有已入库的原文事实时关联出处。
+            const h = state.hooks.find((h) => h.id === update.id)!;
+            const q = hookQuestions(h)[update.part - 1]!;
+            if (refersBack(state, q, quote.replaceAll(update.text.trim(), ' '))) admission.cited.add(i);
+          }
         }
       }
       if (c.verdict !== 'confirmed' || c.missing.trim()) continue;
@@ -218,6 +226,7 @@ export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extrac
     for (const [index, first] of repeated) {
       if (admission.hooks.has(first)) admission.hooks.add(index);
       if (admission.leads.has(first)) admission.leads.add(index);
+      if (admission.cited.has(first)) admission.cited.add(index);
     }
   } catch (err) {
     if (!(err instanceof LlmError)) throw err;

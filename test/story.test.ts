@@ -432,6 +432,32 @@ describe('伏笔从推进到结案再被推翻', () => {
     expect(next.hooks[0]!.events?.[0]?.kind).toBe('progress');
   });
 
+  it.each([
+    ['老金拾起了门口的匿名信。', 'world', false, true],
+    ['老金拾起了门口的匿名信。', 'world', true, false],
+    ['老金拾起了门口的匿名信。', '无事实', false, false],
+    ['老金拾起了门口的匿名信。', 'claim', false, false],
+    ['老金拾起了门口的雨伞。', 'world', false, false],
+    ['老金梦见自己拾起了匿名信。', 'world', false, false],
+  ] as const)('复核否决答案后，只有已收录的同一件事能附为待核原句 %s %s 删过=%s', async (line, kind, removed, cited) => {
+    const book = await seed();
+    const state = await book.state();
+    const facts = kind === '无事实' ? [] : [{ kind, text: line.slice(0, -1), evidence: line }];
+    if (removed) state.removed = { facts: facts.map((f) => ({ ...f, scene: 2 })), hooks: [] };
+    const update = { id: 'H1', part: 1, kind: 'answer' as const, text: '老金', evidence: line };
+    const llm = fake(extract({ facts, hookUpdates: [update] }), {
+      checks: [{ ...approve('', line), verdict: 'false', missing: '拾到信并不能证明投信人' }],
+    });
+    const { next, rejected } = await extractSceneState(book, llm, state, line, 2, 'imported', { authored: [] });
+    expect(rejected.some((r) => r.kind === '悬念变化')).toBe(true);
+    const h = next.hooks[0]!;
+    expect(h.status).toBe('open');
+    expect(activeAnswers(h).size).toBe(0);
+    if (cited) {
+      expect(h.events).toMatchObject([{ text: line, tentative: true, kind: 'progress', origin: next.facts[0]!.origin }]);
+    } else expect(h.events).toBeUndefined();
+  });
+
   it('进展不能结案；作者指定的线索先出现，久未推进的其他线索轮换', async () => {
     const book = await seed();
     const proof = '录像只拍到了戴手套的左手。';

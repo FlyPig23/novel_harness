@@ -268,6 +268,17 @@ export function applyExtract(
     }
     if (!next.facts.some((x) => x.scene === index && x.text === fact.text && x.holder === fact.holder && x.kind === fact.kind)) next.facts.push(fact);
   }
+  // 结案建议已被否决。若同一原句已按事实规则独立收下，仅将它附作待核线索。
+  // 不能恢复作者删过的事实，也不算完成了本场的推进目标。
+  for (const i of review?.cited ?? []) {
+    const u = updates[i]!;
+    const quote = u.evidence.trim();
+    if (!next.facts.some((f) => f.kind === 'world' && !f.until && f.origin?.scene === index && f.origin.revision === src.revision
+      && f.origin.start >= src.offset && f.evidence === quote && normalize(f.text) === normalize(quote))) continue;
+    const h = next.hooks.find((h) => h.id === u.id);
+    if (h?.events?.some((e) => e.part === u.part && e.origin.scene === index)) continue;
+    recordUpdates(next, src, [u], new Set(), rejected, review?.visibleHooks, new Set([0]));
+  }
   const changes = recordChanges(src, ex.changes ?? [], rejected, review?.changes ?? new Set(), review?.prior);
   let summary = clip(ex.summary.trim(), 160);
   const unsupported = rejected.some((r) => r.kind === '事实' && normalize(r.text).length >= 4 && normalize(summary).includes(normalize(r.text)));
