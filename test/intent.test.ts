@@ -6,6 +6,7 @@ import { changedBinding, quantityConflict } from '../src/bindings.js';
 import { callWindow, directionViolations, mentionsCallWindow, mistakenEndingCheck, paragraphToRepair, performedTurns, phraseCounts, questionLimit, speakerSpelling, stopAtEnding, topicChecks, trimEndingCue } from '../src/intent.js';
 import { assistProblems, checkScene, failedSceneOf, writeNextScene } from '../src/pipeline.js';
 import { askBook } from '../src/session.js';
+import { LlmError } from '../src/llm.js';
 import { cleanup, fake, tempDir } from './helpers/audit-s.js';
 
 afterEach(cleanup);
@@ -681,6 +682,25 @@ describe('对照场次计划验收', () => {
     expect(await askBook(book, llm, '安芸知道开船时间吗？')).toBe('没有交代安芸的情况。');
     expect(await askBook(book, llm, '赵岩知道票价吗？')).toBe('没有交代票价。');
     expect(llm.calls.every((c) => c.prompt.includes(summary))).toBe(true);
+  });
+
+  it('模型没有给出结构化证据时只展示可核对的原话，连接失败仍报错', async () => {
+    const state = emptyState();
+    const book = await seed(0);
+    const text = '顾明问：“轮渡几点开？”门卫没有回答。';
+    const question = '顾明知道轮渡几点开吗？';
+    state.scenes.push({ index: 1, source: 'imported', createdAt: 'r1', chars: text.length, summary: '顾明问起轮渡。' });
+    state.characters = [{ name: '顾明', traits: '', status: '', firstScene: 1, lastScene: 1 }];
+    await book.commit(text, state);
+    const llm = fake('顾明显然知道。');
+    const deltas: string[] = [];
+    const answer = await askBook(book, llm, question, (d) => deltas.push(d));
+    expect(answer).toContain('模型没有返回可核对的记录');
+    expect(answer).toContain('顾明问“轮渡几点开？”');
+    expect(deltas).toEqual([answer]);
+    expect(answer).not.toContain('显然知道');
+    llm.call = async () => { throw new LlmError('连接失败'); };
+    await expect(askBook(book, llm, question)).rejects.toThrow('连接失败');
   });
 
   it('旧书把提问写成确认时，问答和续写共用原文，追问知情才提示查传递途径', async () => {

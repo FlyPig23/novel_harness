@@ -33,6 +33,8 @@ export interface CallRecord {
 }
 
 export class LlmError extends Error {}
+/** 已收到回复，但解析或字段校验失败。与服务不可用、超时和取消分开处理。 */
+export class InvalidModelReply extends LlmError {}
 
 /** 发出请求后等第一个字最多多少秒。book.json 里没写 firstTokenTimeoutSec 时用它 */
 export const DEFAULT_FIRST_TOKEN_TIMEOUT_SEC = 1200;
@@ -355,6 +357,6 @@ export class Llm {
           : `\n\n（上一次的输出不符合要求：${String(e).slice(0, 200)}。请严格按 JSON 格式重新输出。）`;
       }
     }
-    throw new LlmError(`${o.step}：连续 ${retries + 1} 次都没有得到合法的 JSON`);
+    throw new InvalidModelReply(`${o.step}：连续 ${retries + 1} 次都没有得到合法的 JSON`);
   }
 }

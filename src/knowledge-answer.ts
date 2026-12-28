@@ -2,7 +2,7 @@
 import { z } from 'zod';
 import { sameSceneText, sceneRevision, type Book, type State } from './book.js';
 import type { Sections } from './context.js';
-import type { Llm } from './llm.js';
+import { InvalidModelReply, type Llm } from './llm.js';
 import { narrativeSpans } from './narration.js';
 import { findCharacter, formsOf } from './relations.js';
 import { bigrams, type Memory } from './retrieve.js';
@@ -40,7 +40,14 @@ const Answer = z.object({ status: z.enum(['知道', '不知道', '未交代']), 
 export async function answerWithEvidence(book: Book, llm: Llm, state: State, sections: Sections,
   probe: NonNullable<ReturnType<typeof unansweredQuery>>, prompt: string) {
   const { name, speaker, question, scene, terms, cutoff } = probe;
-  const reply = await llm.json({ step: 'ask', prompt, temperature: 0.1, maxTokens: 400 }, Answer, 0);
+  const exchange = '第' + scene + '场，' + speaker + '问' + question + '原文没有写出明确的答复。';
+  let reply: z.infer<typeof Answer>;
+  try {
+    reply = await llm.json({ step: 'ask', prompt, temperature: 0.1, maxTokens: 400 }, Answer, 0);
+  } catch (error) {
+    if (!(error instanceof InvalidModelReply)) throw error;
+    return '模型没有返回可核对的记录。' + exchange;
+  }
   const evidence = reply.evidence.trim();
   const meta = state.scenes.find((s) => s.index === reply.scene && s.index <= cutoff);
   if (reply.status !== '未交代' && meta && evidence.length <= 100 && terms.some((g) => evidence.includes(g))
@@ -57,6 +64,5 @@ export async function answerWithEvidence(book: Book, llm: Llm, state: State, sec
       return name + (kind === 'knows' ? '已知情。' : '当时并不知情。') + '\n第' + meta.index + '场原文“' + proof.evidence + '”';
     }
   }
-  return '资料里没有足够的依据判断' + name + '是否知情。第' + scene + '场，' + speaker + '问' + question
-    + '原文没有写出明确的答复。';
+  return '资料里没有足够的依据判断' + name + '是否知情。' + exchange;
 }
