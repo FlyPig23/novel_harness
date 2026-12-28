@@ -54,6 +54,18 @@ it('重放地址变迁用例只用旧输出，步骤错位或已有记录时明�
   await expect(replay(dir)).rejects.toThrow('调用顺序与记录不符');
 }, 30000);
 
+it('缺少复核回复时停止重放，不以模型留作待答记入结果', async () => {
+  const dir = await tempDir('nh-replay-incomplete-');
+  const out = join(dir, 'results');
+  const ex = { characters: [], summary: '找到了录像。', newHooks: [], facts: [],
+    hookUpdates: [{ id: 'H1', part: 1, kind: 'answer', text: '老金', evidence: '老金的脸清晰可辨' }] };
+  await writeFile(join(dir, 'identity.json'), JSON.stringify({ id: 'identity', outputs: [JSON.stringify(ex)], steps: [{ step: 'extract' }] }));
+  await expect(promisify(execFile)(process.execPath, [
+    '--import', 'tsx', 'scripts/story-check.ts', '--group', 'plot', '--replay', dir, '--out', out,
+  ])).rejects.toThrow('identity 的调用记录缺少 verify-story');
+  await expect(readFile(join(out, 'identity.json'))).rejects.toMatchObject({ code: 'ENOENT' });
+}, 30000);
+
 it('重放即使步骤不变，也逐次核对模型看到的完整提示词', async () => {
   const dir = await tempDir('nh-replay-prompt-');
   const book = await movedBook(join(dir, 'book'));

@@ -49,7 +49,7 @@ const cfg = { model: values.model, baseUrl: values.url };
 const scores = new Map<string, boolean[]>();
 const results = new Map<string, State>();
 const SavedStep = z.object({ step: z.string(), promptHash: z.string().regex(/^[a-f0-9]{64}$/).optional() });
-const recordedSteps = new WeakMap<Llm, z.infer<typeof SavedStep>[]>();
+const recordings = new WeakMap<Llm, { steps: z.infer<typeof SavedStep>[]; requested: number }>();
 const promptHash = (prompt: string) => createHash('sha256').update(prompt).digest('hex');
 let warnedLegacy = false;
 
@@ -61,13 +61,24 @@ async function client(id: string) {
   }).parse(JSON.parse(await readFile(join(values.replay, id + '.json'), 'utf8')));
   if (file.steps.length !== file.outputs.length) throw new Error(id + ' 的调用记录不完整');
   const llm = fake(...file.outputs);
-  recordedSteps.set(llm, file.steps);
+  // 线上允许复核失败后留作待答。重放时缺少回复属于记录不完整，不能算模型选择了待答。
+  // 失败的请求不一定出现在 llm.calls，故还要统计实际发起的请求。
+  const recording = { steps: file.steps, requested: 0 };
+  const call = llm.call.bind(llm);
+  llm.call = async (options) => {
+    const saved = recording.steps[recording.requested++];
+    if (!saved) throw new Error(id + ' 的调用记录缺少 ' + options.step + '，请重新运行模型');
+    if (saved.step !== options.step) throw new Error(id + ' 的调用顺序与记录不符，请重新运行模型');
+    return call(options);
+  };
+  recordings.set(llm, recording);
   return llm;
 }
 
 async function report(category: string, id: string, llm: Llm, ok: boolean, detail: object, note: string) {
-  const steps = recordedSteps.get(llm);
-  if (steps && (steps.length !== llm.calls.length || llm.calls.some((c, i) => c.step !== steps[i]?.step))) {
+  const recording = recordings.get(llm);
+  const steps = recording?.steps;
+  if (steps && (steps.length !== llm.calls.length || recording.requested !== steps.length)) {
     throw new Error(id + ' 的调用顺序与记录不符，请重新运行模型');
   }
   const current = llm.calls.map(({ step, ms, prompt }) => ({ step, ms, promptHash: promptHash(prompt) }));
