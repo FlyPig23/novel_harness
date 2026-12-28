@@ -85,7 +85,7 @@ const HYPOTHETICAL = /如果|假如|倘若|(?<![主需重])要是|假设|(?<![�
 const DREAM = /梦中|梦到|梦见|梦里|梦境|做[了的]?梦|一[场个]梦|幻觉|幻想中/;
 const WAKING = /(?:从|自)(?:睡梦|梦境|噩梦|美梦|梦)[中里](?:一下子|猛地|突然|慢慢地?)?(?:惊醒|醒来|醒了)|梦醒(?:时|后|了)?|醒来|惊醒|回到现实|现实中/;
 const sinceWaking = (s: string) => s.split(WAKING).at(-1)!;
-const DIALOGUE = /[“「『"]|声称|告诉|自称|宣称|(?:说|(?<!知)道|问|喊|答道)[：:，]|说起/;
+const DIALOGUE = /[“「『"]|声称|告诉|自称|宣称|(?:说|(?<![知航轨车街河通隧跑山铁过味管走甬巷盲一])道|问|喊|答道)[：:，]|说起/;
 function dialogue(line: string) {
   // 刻在钥匙上的字母、门牌号码一类带引号的标签，不是人物对白。
   const prose = line.replace(/(?:字母|数字|编号|门牌号?|字样|符号|刻着|写着|标着|印着|口令|密码|暗号|代号|船名|地名|路名|地址)(?:是|为|叫|[：:])?\s*[“「『"][^”」』"。？！\n]{1,30}[”」』"]/gu, '');
@@ -299,6 +299,33 @@ function heldKnowledge(state: State, text: string, evidence: string, owner: stri
   return false;
 }
 
+/** “她却信以为真”“只有某某尚未得知”只交代反应。
+ * 讲的是哪件事也要能在同一段找到，最多带回前三句，不拼接零散原文。 */
+function reactionProof(state: State, source: Source, proof: Proof, names: string[], text: string, verified: boolean) {
+  const subject = (s: string) => normalize(names.reduce((r, name) => r.replaceAll(name, ''), s)
+    .replace(NO_KNOW, '').replace(KNOW, '').replace(/信以为真|相信|信了|以为|觉得|认定|怀疑/, ''))
+    .replace(/^(?:只有|唯独|已经|还|并|尚|却|仍然?|也|竟然?|都|才|了|就|对|是)+/u, '');
+  const topic = subject(text);
+  if (topic.length < 2) return proof;
+  const required = state.characters.filter((c) => formsOf(c).some((n) => topic.includes(n)));
+  const detail = required.flatMap(formsOf).reduce((s, n) => s.replaceAll(n, ' '), topic).trim();
+  const supports = (content: string) => commonPhrase(detail.length >= 2 ? detail : topic, content)
+    && required.every((c) => formsOf(c).some((n) => content.includes(n)));
+  const reaction = subject(proof.evidence);
+  if (supports(reaction)) return proof;
+  // 本句说的是另一件事，不能从前面再找一句碰巧提过的来替代。
+  if (!verified || reaction.length >= 2) return;
+  const at = proof.origin.start - source.offset;
+  const before = source.text.slice(Math.max(0, at - 240), at).split(/[\r\n]/).at(-1)!;
+  const parts = before.match(/[^。！？!?]+(?:[。！？!?][”」』"]?)?/gu) ?? [];
+  let context = '';
+  for (const sentence of parts.slice(-3).reverse()) {
+    context = sentence + context;
+    if (!supports(context)) continue;
+    return locate(source, context + proof.evidence);
+  }
+}
+
 export function checkFact(state: State, source: Source, candidate: FactClaim, rejected: Rejection[], verified = false): Fact | undefined {
   const initial = candidate.evidence.trim();
   if (verified) candidate = withSubject(state, source, candidate);
@@ -353,6 +380,10 @@ export function checkFact(state: State, source: Source, candidate: FactClaim, re
   // 转述可以漏掉引文开头的否定词，例如从“并没有离开码头”中只截“离开码头”。
   if (kind === 'world' && /(?:没有|从未|不曾|不是|并非|没|未|不)$/.test(source.text.slice(Math.max(0, origin.start - source.offset - 5), origin.start - source.offset))
     && !NEGATION.test(text)) return reject('引文前有否定词');
+  if (holderText && ['belief', 'knows', 'unaware'].includes(kind)) {
+    proof = reactionProof(state, source, proof, names, text, verified);
+    if (!proof) return reject('只找到人物的反应，没有找到他相信或知晓的内容');
+  }
   return { text, ...proof, scene: source.index, kind, ...(kind !== 'world' && holderText ? { holder: holder?.name ?? holderText } : {}) };
 }
 

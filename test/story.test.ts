@@ -678,6 +678,38 @@ describe('别名和没有说全的证据', () => {
     expect(rejected.some((r) => r.kind === '变更')).toBe(true);
   });
 
+  it('“信以为真”要带回相信的具体内容，同一段中没有提到的细节不能补造', () => {
+    const state = emptyState();
+    state.characters = ['林晚', '周叙'].map((name) => ({ name, traits: '', status: '', firstScene: 1, lastScene: 1 }));
+    const evidence = '林晚却信以为真';
+    const f = { text: '林晚相信匿名信是周叙投的', evidence, kind: 'belief' as const, holder: '林晚' };
+    const speech = '“是我投的匿名信。”周叙对林晚说了谎。';
+    for (const before of ['', '周叙说自己去了码头。', speech + '\n']) {
+      expect(checkFact(state, origin(before + evidence), f, [], true)).toBeUndefined();
+    }
+    const full = speech + evidence;
+    expect(checkFact(state, origin(full), f, [], true)).toMatchObject({ kind: 'belief', evidence: full });
+    expect(checkFact(state, origin(full), { ...f, text: '林晚相信钥匙在周叙手上' }, [], true)).toBeUndefined();
+  });
+
+  it('不能把顾宁尚未得知的事情换成另一件，允许在同一段补齐指代依据', () => {
+    const state = emptyState();
+    const evidence = '只有顾宁尚未得知';
+    const text = '顾宁的亲生父亲就是林嵩。鉴定结果指向同一个人，' + evidence;
+    const f = { kind: 'unaware' as const, holder: '顾宁', text: '顾宁尚未得知生父是林嵩', evidence };
+    expect(checkFact(state, origin(text), f, [], true)?.evidence).toBe(text);
+    expect(checkFact(state, origin(text), { ...f, text: '顾宁尚未得知铜戒指的位置' }, [], true)).toBeUndefined();
+  });
+
+  it('航道、轨道后的逗号不表示有人讲话，保留真正的转述', () => {
+    for (const [evidence, kind] of [['风暴封住所有航道', 'world'], ['积雪盖住轨道', 'world'], ['船长低声说道', 'claim']] as const) {
+      const fact = checkFact(emptyState(), origin(evidence + '，巡航船正在返回。'), {
+        text: evidence, evidence, kind: 'world',
+      }, []);
+      expect(fact?.kind).toBe(kind);
+    }
+  });
+
   it('两个人在同一句里各做了一件事，不能交换动作，不能拿否定的人名交差', async () => {
     const book = await seed();
     const scene = '林晚收起信封，周叙打开雨伞。';
