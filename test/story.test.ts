@@ -352,6 +352,41 @@ describe('伏笔从推进到结案再被推翻', () => {
     expect(focused.older).toHaveLength(2);
   });
 
+  it('即使规划从不采纳建议，新线索不断出现，30 条旧悬念也能在 15 轮内都获得机会', () => {
+    const s = emptyState();
+    for (let index = 1; index <= 6; index++) {
+      s.scenes.push({ index, source: 'imported', summary: '', chars: 1, createdAt: String(index) });
+    }
+    s.hooks = Array.from({ length: 30 }, (_, i) => ({ ...open, id: 'H' + (i + 1), text: '旧问题' + i }));
+    const initial = s.hooks.map((h) => h.id);
+    const shown: string[] = [];
+    for (let index = 7; index <= 21; index++) {
+      const ids = threadFocus(s, '', '').older.map((h) => h.id);
+      shown.push(...ids);
+      s.scenes.push({ index, source: 'generated', summary: '', chars: 1, createdAt: String(index), suggestedHooks: ids });
+      s.hooks.push({ ...open, id: 'H' + (s.hooks.length + 1), text: '新问题' + index, opened: index });
+    }
+    expect(shown).toEqual(initial);
+    expect(threadFocus(s, '推进主线 H1 旧问题0', '').priority.map((h) => h.id)).toEqual(['H1']);
+  });
+
+  it('删场后轮换建议跟着旧问题改号，删除的主线不会误算成下一条的计划', async () => {
+    const book = await seed();
+    const evidence = '柜子背后发现一只蓝色手套';
+    const clue = { text: '谁把蓝色手套藏在柜子背后？', evidence };
+    const second = extract({ newHooks: [clue] });
+    const { next } = await save(book, evidence, second, []);
+    expect(next.hooks.at(-1)?.id).toBe('H2');
+    next.scenes.push({ index: 3, createdAt: 'r3', source: 'generated', chars: 3, summary: '天黑了',
+      suggestedHooks: ['H2'], plannedHooks: ['H1'] });
+    await book.commit('天黑了。', next);
+    await removeScene(book, async () => fake(second, extract()), { index: 1, revision: '旧书' }, { index: 3, revision: 'r3' });
+    const saved = await book.state();
+    expect(saved.hooks[0]).toMatchObject({ id: 'H1', text: clue.text });
+    expect(saved.scenes.at(-1)?.suggestedHooks).toEqual(['H1']);
+    expect(saved.scenes.at(-1)?.plannedHooks).toBeUndefined();
+  });
+
   it('成稿因果只保留经过核对的两处原文，改动、删场后重新定位', async () => {
     const book = await seed();
     const cause = '林晚把唯一的信封交给了警方';

@@ -963,13 +963,18 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
   if (allowedPairs.length) emit({ type: 'step', text: `${assist ? '原稿、要求' : '方向'}或当前重点里把${conflictSummary(allowedPairs)}写在了一起：这一场不查这几处词条冲突` });
   const offLore = (text: string) => loreConflicts(lore.entries, text).filter((c) => !allowedPairs.some((a) => a.name === c.name && a.term === c.term));
   const threads = threadFocus(state, focusDoc, usedDirection);
+  const planTemplate = await loadPrompt(book, 'plan');
+  const hasSuggestions = planTemplate.includes('{{threadsToAdvance}}');
+  // 简短的轮换建议有自己的位置，无需再挤掉相关的悬念。部分答案和推翻记录仍须连同问题一起读。
+  const withHistory = threads.older.filter((h) =>
+    h.events?.length || h.text.length > 120 || !hasSuggestions);
   const selectedFacts = await selectFacts(book, cfg, mem, usedDirection || (assist ? assist.draft : focusDoc), llm, (text) => emit({ type: 'step', text }));
   if (selectedFacts.length) emit({ type: 'step', text: '按作者要求补选了 ' + selectedFacts.length + ' 条已有记录。' });
   const planSections = await baseSections(book, state, cfg, recent, mem, {
     query: mem.query([{ text: direction, weight: 3 }, { text: focusDoc, weight: 1 }, { text: recentTail, weight: 1 }]),
     chars: namesIn(state, direction, focusDoc, recentTail),
-    hooks: [...threads.priority, ...threads.older].map((h) => h.id),
-    oldestHooks: 2,
+    hooks: [...threads.priority, ...withHistory].map((h) => h.id),
+    oldestHooks: 3,
     facts: selectedFacts,
     // 规划也要看得到较早的原文：人物的来历、物件的细节常常只在原文里（没被记成事实），
     // 规划看不到就自己编一个，写作再照着规划写错（评测里“许平是爷爷教语文时的学生”9 本书都写错了）
@@ -977,13 +982,13 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
   });
   // 方向、当前重点、最近原文的结尾里提到的词条优先，其次是规划提示词里别的地方提到的：
   // 规划常常自己把前文、事实里的专业词拿来安排情节，只按方向找的话多数词条它看不到
+  const suggestions = threads.older.map((h) => ({ id: h.id, line: '可考虑推进 ' + h.id + '：' + clip(h.text, 120) }));
   planSections.list('threadsToAdvance', [
     ...threads.priority.map((h) => (threads.held.has(h.id) ? '暂不揭晓 ' : '作者提到 ') + h.id + '：' + h.text),
-    ...threads.older.filter((h) => !threads.held.has(h.id)).map((h) => '可考虑推进 ' + h.id + '：' + h.text),
+    ...suggestions.map((s) => s.line),
   ], LIMITS.threadsToAdvance);
   const planSources = [direction, focusDoc, recentTail, Object.values(planSections.vars).join('\n')];
   const planLore = loreInto(planSections, lore.entries, planSources);
-  const planTemplate = await loadPrompt(book, 'plan');
   // 辅助创作不规划：写什么作者已经定了。下面照常走，只是这份“规划”不是模型写的
   const assistPlan: Plan | undefined = assist && {
     goal: assist.mode === 'polish' ? '润色作者写的这一场' : '把作者写的框架扩写成一场',
@@ -1002,6 +1007,12 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
     PlanResponse,
   ));
   let rawPlan = await callPlan('plan', '');
+  // 自定义模板可能没有这个段落，作者指定的重点也可能占满它。只有发给规划模型的建议才算轮到。
+  const planPrompt = llm.calls.slice(firstCall).find((c) => c.step === 'plan')?.prompt;
+  const suggested = suggestions.flatMap(({ line, id }) => {
+    const sent = hasSuggestions ? line : mem.hooks.items.find((h) => h.key === id)?.line;
+    return sent && planPrompt?.includes(sent) ? [id] : [];
+  });
   let { plan, rejected: planRejected } = sanitizePlan(rawPlan, state);
   const planBody = (p: Plan) => [p.goal, ...p.beats, ...Object.values(p.turn ?? {}), p.ending].join('\n');
   // 规划和词条冲突：带着那条词条重新规划一次。写作是照着规划写的，规划错了再靠重写改回来要贵得多。
@@ -1379,6 +1390,7 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
       if (missing.length) emit({ type: 'step', text: '计划里的' + missing.join('、') + '未找到成稿证据，可在本场阅读器中核对。' });
     }
   }
+  if (suggested.length) next.scenes.at(-1)!.suggestedHooks = suggested;
   if (plan.advanceHooks.length) {
     next.scenes.at(-1)!.plannedHooks = plan.advanceHooks;
     const missed = plan.advanceHooks.filter((id) => !next.hooks.find((h) => h.id === id)?.events?.some((e) => !e.tentative && e.origin.scene === index));

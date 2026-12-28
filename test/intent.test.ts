@@ -150,6 +150,29 @@ describe('对照场次计划验收', () => {
     expect(await book.state()).toEqual(emptyState());
   });
 
+  it('只记真正发给规划的轮换建议，没选的建议不算已计划或已推进', async () => {
+    const book = await seed(0);
+    const old = emptyState();
+    old.nextHookId = 4;
+    for (const id of ['H1', 'H2', 'H3']) {
+      old.hooks.push({ id, text: '街口发生了什么' + id.slice(1) + '？', opened: 1, status: 'open' });
+    }
+    for (let index = 1; index <= 6; index++) {
+      old.scenes.push({ index, source: 'imported', summary: '街角', chars: 5, createdAt: 'r' + index });
+      await book.commit('街角起风。', old);
+    }
+    const llm = fake(plan, await fixture(), { checks: [] }, ex);
+    await writeNextScene(book, llm);
+    const prompt = llm.calls.find((c) => c.step === 'plan')!.prompt;
+    expect(prompt).toContain('可考虑推进 H1');
+    expect(prompt).toContain('可考虑推进 H2');
+    expect(prompt).not.toContain('可考虑推进 H3');
+    const saved = await book.state();
+    expect(saved.scenes.at(-1)?.suggestedHooks).toEqual(['H1', 'H2']);
+    expect(saved.scenes.at(-1)?.plannedHooks).toBeUndefined();
+    expect(saved.hooks).toEqual(old.hooks);
+  });
+
   it('暂不揭晓的主线可以推进，但不能直接把答案写进正文', async () => {
     const book = await seed(0);
     const old = emptyState();

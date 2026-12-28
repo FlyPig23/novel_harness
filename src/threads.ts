@@ -255,16 +255,18 @@ export function threadFocus(state: State, focus: string, direction: string) {
   const last = state.scenes.at(-1)?.index ?? 0;
   const due = open.filter((h) => !priority.includes(h) && last - (h.events?.findLast((e) => !e.tentative)?.origin.scene ?? h.opened) >= 5);
   const lastShown = new Map<string, number>();
-  for (const s of state.scenes) for (const id of s.plannedHooks ?? []) lastShown.set(id, s.index);
+  for (const s of state.scenes) {
+    for (const id of s.plannedHooks ?? []) lastShown.set(id, s.index);
+    for (const id of s.suggestedHooks ?? []) lastShown.set(id, s.index);
+  }
   due.sort((a, b) => (lastShown.get(a.id) ?? a.opened) - (lastShown.get(b.id) ?? b.opened));
-  const older = due.length ? [due[0]!, due[last % due.length]!].filter((h, i, xs) => xs.indexOf(h) === i) : [];
   const held = new Set<string>();
   for (const line of (focus + '\n' + direction).split(/\r?\n/)) {
     if (!/暂不揭晓|暂不揭开|先别揭开|本场不揭晓|禁止揭晓/.test(line)) continue;
     const ids = new Set(line.match(/H\d+/g) ?? []);
     for (const h of open) if ((h.text.length >= 4 && line.includes(h.text)) || ids.has(h.id)) held.add(h.id);
   }
-  return { priority: priority.slice(0, 4), older, held };
+  return { priority: priority.slice(0, 4), older: due.filter((h) => !held.has(h.id)).slice(0, 2), held };
 }
 
 /** 历史记录保留原样。阅读器和写作时共用同一份更正，避免旧摘要或因果又把推翻的结论带回来。 */

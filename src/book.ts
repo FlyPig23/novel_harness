@@ -108,6 +108,8 @@ export const SceneMetaSchema = z.object({
   performed: z.array(TurnProofSchema).optional(),
   changes: z.array(ChangeSchema).optional(),
   plannedHooks: z.array(z.string()).optional(),
+  /** 规划提示里轮到的旧线索。模型可以不选，轮换时仍给别的线索机会。 */
+  suggestedHooks: z.array(z.string()).optional(),
   /** 作者可主动确认采纳。换稿或改动正文后重新确认。 */
   acceptedAt: z.string().optional(),
   /** 初稿的生成耗时和作者手改记录，重建记忆时不和旧稿的质量分数一起清除。 */

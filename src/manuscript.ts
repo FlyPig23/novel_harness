@@ -87,7 +87,8 @@ async function startingState(book: Book, current: State, position: number) {
 
 /** pins：固定放进提取提示词的悬念编号（见 changeManuscript） */
 async function replayScene(book: Book, llm: Llm, before: State, original: SceneMeta, index: number, raw: string,
-    relations: Awaited<ReturnType<typeof relationOptions>>, preserveMeta: boolean, sameText: boolean, pins: string[], planned: string[],
+    relations: Awaited<ReturnType<typeof relationOptions>>, preserveMeta: boolean, sameText: boolean, pins: string[],
+    priorPlan: Pick<SceneMeta, 'plannedHooks' | 'suggestedHooks'>,
     pendingScenes: ReadonlyMap<number, string | null>): Promise<State> {
   const { next } = await extractSceneState(book, llm, before, raw, index, original.source, relations, undefined, pins, {
     revision: preserveMeta ? sceneRevision(original) : undefined, replay: true, pendingScenes,
@@ -102,7 +103,7 @@ async function replayScene(book: Book, llm: Llm, before: State, original: SceneM
     if (sameText && original.performed) meta.performed = original.performed.flatMap((proof) =>
       raw.slice(proof.origin.start, proof.origin.end) === proof.evidence
         ? [{ ...proof, origin: { ...proof.origin, scene: index, revision: sceneRevision(meta) } }] : []);
-    if (planned.length) meta.plannedHooks = planned;
+    Object.assign(meta, priorPlan);
     // 编辑点以后的场次也会换版本，但段落没动时作者对原文的采纳依然有效。
     if (sameText && original.acceptedAt) meta.acceptedAt = original.acceptedAt;
     if (original.generationMs !== undefined) meta.generationMs = original.generationMs;
@@ -174,9 +175,16 @@ async function changeManuscript(book: Book, makeLlm: () => Promise<Llm>, target:
       const pins = state.hooks
         .filter((h) => answered.some((r) => r.opened === h.opened && sameHookReextracted(r, h)))
         .map((h) => h.id);
-      const planned = state.hooks.filter((h) => answered.some((r) => original.plannedHooks?.includes(r.id)
-        && r.opened === h.opened && sameHookReextracted(r, h))).map((h) => h.id);
-      state = await replayScene(locked, llm, state, original, index, text, relations, i < pos, i !== pos, pins, planned, scenes);
+      // 轮换建议只用于下一次排队，不给本场提取额外的暗示。旧编号若已换给别的线索就不能直接沿用。
+      const priorPlan: Pick<SceneMeta, 'plannedHooks' | 'suggestedHooks'> = {};
+      for (const field of ['plannedHooks', 'suggestedHooks'] as const) {
+        const ids = original[field];
+        if (!ids?.length) continue;
+        const old = current.hooks.filter((h) => ids.includes(h.id));
+        const kept = state.hooks.filter((h) => old.some((r) => moveScene(r.opened) === h.opened && sameHookReextracted(r, h)));
+        if (kept.length) priorPlan[field] = kept.map((h) => h.id);
+      }
+      state = await replayScene(locked, llm, state, original, index, text, relations, i < pos, i !== pos, pins, priorPlan, scenes);
       if (change.kind === 'edit' && i === pos) {
         const { original: prior, replacement, focusMs } = change.paragraph;
         recordParagraphEdit(state.scenes.at(-1)!, prior, replacement, focusMs);
