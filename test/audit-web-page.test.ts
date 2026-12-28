@@ -2106,7 +2106,8 @@ describe('剧情记录的出处和当前重点', () => {
         hooks: [{ id: 'H3', status: 'open', opened: 1, text: '谁拿了钥匙', origin: a, events: [
           { kind: 'answer', part: 1, origin: b, evidence: '老周取了钥匙' }, { kind: 'retract', part: 1, ...correction },
         ] }],
-        relations: [{ a: '周志明', b: '小林', relation: '邻居', since: 1, until: 3, evidence: '老周是小林的邻居', origin: a }],
+        relations: [{ a: '周志明', b: '小林', relation: '邻居，同事', since: 1, until: 3, evidence: '老周是小林的邻居', origin: a,
+          otherProofs: [{ origin: { ...a, start: 10, end: 18 }, evidence: '老周还是小林的同事' }] }],
       },
     };
     const first = ctx.plotRows(info, 1);
@@ -2114,6 +2115,8 @@ describe('剧情记录的出处和当前重点', () => {
     const old = ctx.plotRows(info, 2);
     expect(JSON.stringify(old)).not.toMatch(/伪造|已推翻|周志明|第 3 场|失效|记住了|已经回家/);
     expect(old.some((r: Loose) => r.past)).toBe(false);
+    expect(old.find((r: Loose) => r.label === '人物关系').links.map((p: Loose) => p.evidence))
+      .toEqual(['老周是小林的邻居', '老周还是小林的同事']);
     expect(old.map((r: Loose) => r.label)).toEqual(expect.arrayContaining(['当时状态', '提出 · 已解', '回答', '不知情', '人物关系']));
     const now = ctx.plotRows(info);
     expect(now.filter((r: Loose) => r.past)).toHaveLength(5);

@@ -94,6 +94,8 @@ export const RelationSchema = z.object({
   /** 原文里能找到的依据 */
   evidence: z.string().optional(),
   origin: OriginSchema.optional(),
+  /** 同一场另有一条关系时也保留那句原文，不将两条证据拼接。 */
+  otherProofs: z.array(ProofSchema).optional(),
 });
 export const SceneMetaSchema = z.object({
   index: z.number().int().min(1),

@@ -1,6 +1,6 @@
 import { writeFile } from 'node:fs/promises';
 import { afterEach, describe, expect, it } from 'vitest';
-import { Book, emptyState, sceneRevision, type Hook, type State } from '../src/book.js';
+import { Book, emptyState, sceneRevision, StateSchema, type Hook, type State } from '../src/book.js';
 import { applyExtract, extractSceneState, focusProgress, keepText, type Extract } from '../src/pipeline.js';
 import { Memory } from '../src/retrieve.js';
 import { activeAnswers, completedAnswer, focusTargets, hookQuestions, storyCorrections, threadFocus } from '../src/threads.js';
@@ -1202,6 +1202,83 @@ describe('人物卡与正文共用同一份依据', () => {
       const { next } = applyExtract(emptyState(), extract({ characters }), text, 1, 'imported');
       expect(next.characters[0]!.status).toBe('');
       expect(next.characters[0]!.statusProof).toBeUndefined();
+    }
+  });
+});
+
+describe('把意向、实际状态和关系分别核对', () => {
+  const characters = ['邵清', '孟平', '苏兰', '裴川'].map((name) => ({ name, aliases: [], status: '', traits: '' }));
+  const cast = () => ({ ...emptyState(), characters: characters.map((c) => ({ ...c, firstScene: 1, lastScene: 1 })) });
+  it.each([
+    ['邵清本想坐船回家。', '坐船回家', false],
+    ['邵清希望去北京读书。', '去北京读书', false],
+    ['邵清计划明年移居北方。', '移居北方', false],
+    ['邵清差一点摔断右腿。', '摔断右腿', false],
+    ['邵清差点摔断右腿。', '差点摔断右腿', true],
+    ['邵清打算去看孟平，却在门口摔断了右腿。', '摔断右腿', true],
+    ['邵清跟孟平道过谢，便回了家。', '回家', true],
+    ['邵清让孟平道过谢，便回了家。', '回家', false],
+    ['邵清与孟平一起进城，摔断了腿。', '摔断腿', false],
+    ['邵清打算报警。', '打算报警', true],
+    ['孟平是邵清的姐姐。', '姐姐', false],
+  ] as const)('人物卡不能把未遂或别人的动作记成当前状态 %s %s', (line, status, ok) => {
+    const ex = extract({ characters: [{ ...characters[0]!, status, traits: status }] });
+    const p = applyExtract(cast(), ex, line, 2, 'imported').next.characters[0]!;
+    expect(!!p.statusProof).toBe(ok);
+    expect(p.status).toBe(ok ? status : '');
+    if (!ok) expect(p.traits).toBe('');
+  });
+
+  it.each([
+    ['邵清本来打算搬到一起，家具已经买好。', '邵清搬到一起', 'world', false],
+    ['邵清打算去医院，邵清在门口摔断了腿。', '邵清摔断了腿', 'world', true],
+    ['邵清即将知道秘密。', '邵清知道秘密', 'knows', false],
+    ['邵清差点听清了保险柜的密码。', '邵清听清了保险柜的密码', 'knows', false],
+    ['邵清知道孟平打算回家。', '邵清知道孟平回家', 'knows', false],
+    ['邵清知道孟平打算回家。', '邵清知道孟平打算回家', 'knows', true],
+    ['邵清本想离开，却听清了密码。', '邵清听清了密码', 'knows', true],
+    ['孟平是邵清的姐姐。', '邵清是孟平的姐姐', 'world', false],
+    ['孟平的姐姐就是邵清。', '邵清是孟平的姐姐', 'world', true],
+  ] as const)('同一个限制也适用于复核过的知情记录与事实 %s %s', (line, text, kind, ok) => {
+    const candidate = { text, holder: kind === 'knows' ? '邵清' : '', kind, evidence: line };
+    expect(!!checkFact(cast(), origin(line), candidate, [], true)).toBe(ok);
+  });
+
+  const claim = (relation: string, evidence: string) => ({ a: '邵清', b: '孟平', relation, evidence });
+  it.each([
+    ['孟平是邵清的姐姐。', '姐姐', false],
+    ['邵清的姐姐是孟平。', '姐姐', false],
+    ['邵清是孟平的亲姐姐。', '姐姐', true],
+    ['孟平的姐姐叫邵清。', '姐姐', true],
+    ['邵清是苏兰的姐姐，孟平是裴川的邻居。', '姐姐', false],
+    ['邵清是苏兰的姐姐。孟平站在门口。', '姐姐', false],
+    ['邵清见到了孟平的姐姐。', '姐姐', false],
+    ['孟平的姐姐给了邵清一把钥匙。', '姐姐', false],
+    ['邵清不是孟平的姐姐。', '姐姐', false],
+    ['邵清是孟平的女朋友。', '朋友', false],
+    ['邵清是孟平的前女友。', '女友', false],
+    ['邵清是孟平的前女友。', '前女友', true],
+    ['孟平是邵清的邻居。', '邻居', true],
+    ['邵清和孟平是同事。', '同事', true],
+  ] as const)('关系取证分清方向、过去与现在 %s %s', (line, relation, ok) => {
+    const ex = extract({ relations: [claim(relation, line)] });
+    expect(applyExtract(cast(), ex, line, 2, 'imported').next.relations.length).toBe(ok ? 1 : 0);
+  });
+
+  it('同一场两条关系合并后保留两处证据。即便原句超出建议长度也能原样定位', () => {
+    const first = '她在窗口等了很久，'.repeat(8) + '邵清是孟平的姐姐。';
+    const second = '邵清还是孟平的上司。';
+    const line = '🏠' + first + '\r\n' + second;
+    const ex = extract({ relations: [claim('姐姐', first), claim('上司', second)] });
+    const state = StateSchema.parse(applyExtract(cast(), ex, line, 2, 'imported', undefined, undefined, undefined,
+      { offset: 12, revision: 'r2' }).next);
+    const r = state.relations[0]!;
+    expect(r.relation).toBe('姐姐，上司');
+    const claims = [r, ...(r.otherProofs ?? [])];
+    expect(claims.map((p) => p.evidence)).toEqual([first, second]);
+    for (const p of claims) {
+      expect(p.origin).toMatchObject({ scene: 2, revision: 'r2' });
+      expect(line.slice(p.origin!.start - 12, p.origin!.end - 12)).toBe(p.evidence);
     }
   });
 });

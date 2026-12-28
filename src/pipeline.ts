@@ -163,11 +163,6 @@ export function applyExtract(
       return [];
     });
     mergeRelations(next, supported, sceneText, index, relations.authored, rejected, guard);
-    for (const relation of next.relations) {
-      if (relation.since !== index || relation.origin) continue;
-      const raw = supported.find((r) => r.evidence === relation.evidence);
-      if (raw) relation.origin = raw.origin;
-    }
   } else {
     for (const c of characters) {
       const name = c.name.trim();

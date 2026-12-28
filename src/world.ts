@@ -1,7 +1,7 @@
 /** 正文才是证据。模型交来的是候选，每一次重放都要重新定位、核对。 */
 import { z } from 'zod';
 import type { Character, Fact, Origin, State } from './book.js';
-import { cleanRelation, findCharacter, formsOf, type RelationClaim } from './relations.js';
+import { cleanRelation, findCharacter, formsOf, sameRelation, type RelationClaim } from './relations.js';
 import { clip, normalize, numbersGrounded } from './text.js';
 import { changedBinding, quantityConflict } from './bindings.js';
 
@@ -140,7 +140,12 @@ const KNOW = /(?:知道|知情|知晓|明白|听[清到见]|看[清到见]|得�
 const NEGATION = /避免|没有|并无|没能|从未|未曾|否认|根本没|从来没|否定|不曾|不可能|并非|不是|不在|不知|毫无|无(?!论|意|比|数|穷|非|疑|奈|声|形|锡|限|聊)|未能|没(?!有)|未(?!来|婚)|不(?!(?:得不|由|禁|久|约而同|但|仅|过|料))/;
 
 /** “将被封闭”和“将门封闭”里的“将”作用不同。只拦有明确意向、未遂或将来标记的动作。 */
-export const prospective = /打算|本想|原想|正准备|计划(?:要|将|于)|试图|企图|差点|险些|即将|将会|将被(?!子|单|褥|告|害人)|将于|恐将|有望|面临[^，。！？\n]{0,12}(?:风险|危险)/u;
+export const prospective = /打算|本想|原想|正准备|计划(?:要|将|于|明[天早晚年月日]|下个?[周月季年])|试图|企图|差一?点|险些|即将|将会|将被(?!子|单|褥|告|害人)|将于|恐将|有望|面临[^，。！？\n]{0,12}(?:风险|危险)/u;
+
+/** 这些词在行动前面表示意向。它们也可能是原句的重点，如“想要报警”，此时须原样保留。 */
+function pending(line: string) {
+  return prospective.test(line) || /(?:想要|希望|准备)(?:能|可以|尽快|再)?(?:去|来|回|离|搬|找|拿|见|看|听|知|弄清|告|问|让|把|成为|得到|进入|带|交|送|结婚|报警)/u.test(line);
+}
 /** 摘录从动作中间开始时，否定词和修饰语可能全部落到了引文外。 */
 export const omittedDenial = /(?:没有|从未|不曾|不是|并非|没|未|(?<!不得|不能|无)不|未能|没能|未曾)(?:再|真的|真正|亲自|亲手|当场|立即|立刻|悄悄|独自|直接|顺利|如期|按时|成功|地){0,3}\s*$/u;
 
@@ -243,6 +248,16 @@ function entityMismatch(state: State, text: string, evidence: string, verified: 
     } else if (line) clauses.push(line);
   }
   if (oppositeHandoff(text, clauses, cast)) return true;
+  // 关系也会被重复提取为普通事实，两个入口要核对同一方向。
+  if (who && !evidence.includes(text) && text.startsWith(who + '是')) {
+    const right = text.slice(who.length + 1).replace(/[。！？]$/u, '');
+    const owner = cast.find((n) => right.startsWith(n + '的'));
+    if (owner && owner !== who) {
+      const relation = right.slice(owner.length + 1);
+      if (relation && relation.length <= 12 && evidence.includes(relation)
+        && !statesRelation(evidence, relation, formsOf(findCharacter(state.characters, who)!), formsOf(findCharacter(state.characters, owner)!))) return true;
+    }
+  }
   if (who && clauses.length > 1 && clauses.some((line) => !line.includes(who) && cast.some((n) => line.includes(n)))) {
     const mine = clauses.filter((line, i) => {
       if (line.includes(who)) return true;
@@ -361,6 +376,8 @@ function heldKnowledge(state: State, text: string, evidence: string, owner: stri
     const other = clauses.filter((m) => m !== match && (KNOW.test(m[0]) || NO_KNOW.test(m[0]))).map((m) => m[0]);
     if (detailElsewhere(topic, [line], other)) continue;
     const before = line.slice(0, verb.index);
+    // “差点听清”不能置为知情。“知道某人打算回家”也不能省略“打算”。
+    if (pending(before + verb[0]) || (pending(line) && !pending(text))) continue;
     const names = cast.filter((n) => before.includes(n)).sort((a, b) => before.lastIndexOf(b) - before.lastIndexOf(a) || b.length - a.length);
     if (!names.length) {
       const earlier = evidence.slice(0, match.index);
@@ -480,8 +497,13 @@ export function checkFact(state: State, source: Source, candidate: FactClaim, re
     const left = source.text.slice(Math.max(0, scoped.start - source.offset - 24), scoped.start - source.offset)
       .split(/[。，,；;！？!?\r\n]/u).at(-1)!;
     if (omittedDenial.test(left) && !NEGATION.test(text)) return reject('引文前有否定词');
-    if (!prospective.test(text) && prospective.test(left + initial) && !/[。！？!?，,；;\n]/u.test(initial.slice(0, -1))) {
-      return reject('计划或风险不能写成已经发生的事实');
+    if (!pending(text) && pending(left + initial)) {
+      const clauses = (left + initial).split(/[。！？!?，,；;\n]/u).filter(Boolean);
+      const detail = state.characters.flatMap(formsOf).reduce((s, n) => s.replaceAll(n, ' '), text);
+      const actual = clauses.filter((s) => !pending(s));
+      if (!actual.length || detailElsewhere(detail, actual, clauses.filter(pending))) {
+        return reject('计划或风险不能写成已经发生的事实');
+      }
     }
   }
   if (holderText && ['belief', 'knows', 'unaware'].includes(kind)) {
@@ -617,6 +639,19 @@ export function invalidateDescriptions(state: State, invalid: Origin, correction
   }
 }
 
+/** 逗号后承接原主语时，前一分句的宾语不接管动作。遇到并列主语、使役或新的指代就不猜。 */
+function continuedAction(phrase: string, name: string, names: string[], detail: string) {
+  const parts = phrase.split(/[，,]/u);
+  if (parts.length !== 2 || !parts[0]!.trim().startsWith(name) || !parts[1]!.includes(detail)
+    || /[他她其]/u.test(parts[1]!)) return false;
+  const others = names.filter((n) => n !== name && phrase.replaceAll(name, '').includes(n));
+  if (others.length !== 1 || parts[1]!.includes(others[0]!)) return false;
+  const [verb, rest, extra] = parts[0]!.slice(parts[0]!.indexOf(name) + name.length).split(others[0]!);
+  if (rest === undefined || extra !== undefined || /[叫让使请被]/u.test(verb!)) return false;
+  return /(?:去看|拜访|探望|看望|拜别|告别|送走|谢过|见到|找过|放下|安顿好|离开)了?$/u.test(verb!) && !rest
+    || /(?:向|跟|对)$/u.test(verb!) && /^(?:道过谢|道了谢|打过招呼|告别|道别)$/u.test(rest);
+}
+
 /** 只能用包含当前人物和变化的叙述作证。必要时向前多取一句明确代词的指代。 */
 export function supportedDescription(value: string, source: Source, name: string, names: string[]) {
   const claim = value.replaceAll(name, '').trim();
@@ -628,6 +663,10 @@ export function supportedDescription(value: string, source: Source, name: string
   for (const match of source.text.matchAll(/[^。！？!?\r\n]+/gu)) {
     const phrase = match[0];
     if (!compact(phrase).includes(needle) || quantityConflict(claim, phrase)) continue;
+    const clause = phrase.split(/[，,；;]/u).find((s) => compact(s).includes(needle)) ?? phrase;
+    if (pending(clause) && !pending(claim)) continue;
+    // “甲是乙的姐姐”不可把“姐姐”写到乙的资料里。
+    if (clause.includes(name + '的' + claim) && other(clause) && !mutual.test(claim)) continue;
     const before = source.text.slice(Math.max(0, match.index - 95), match.index);
     const prev = antecedent(before, phrase);
     const pronoun = /^[他她其]/.test(phrase.trim()) && prev.includes(name) && !other(prev);
@@ -639,13 +678,14 @@ export function supportedDescription(value: string, source: Source, name: string
     if (other(phrase)) {
       const where = compact(phrase).indexOf(needle);
       const prefix = compact(phrase).slice(0, where);
-      if ((!prefix.includes(name) && !pronoun) || other(prefix.slice(prefix.lastIndexOf(compact(name)) + 1))) continue;
+      if ((!prefix.includes(name) && !pronoun) || (other(prefix.slice(prefix.lastIndexOf(compact(name)) + 1))
+        && !continuedAction(phrase, name, names, clause))) continue;
     }
     const at = source.offset + match.index;
     const evidence = pronoun ? prev + phrase : phrase;
     if (evidence.length > 280) continue;
     const origin = { scene: source.index, revision: source.revision, start: at, end: at + phrase.length };
-    if (modality(source, origin, phrase) === 'world' && NEGATION.test(claim) === NEGATION.test(phrase)) {
+    if (modality(source, origin, phrase) === 'world' && NEGATION.test(claim) === NEGATION.test(clause)) {
       return { value, evidence, origin: { ...origin, start: origin.end - evidence.length } };
     }
   }
@@ -662,7 +702,46 @@ export function legacyKind(f: Fact): FactKind | undefined {
   return undefined;
 }
 
-/** 两人都出现在本场还不够，关系本身也得在叙述里出现。 */
+const mutual = /^(?:老|好|新|前|旧|亲密|多年)?(?:朋友|好友|同学|同事|同乡|同门|校友|邻居|邻里|搭档|伙伴|同伴|队友|战友|室友|同桌|亲戚|亲属|发小|恋人|夫妻|爱人|伴侣|对手|仇人|敌人|合伙人)$/u;
+
+const copula = /^(?:也|就|正|便|原来|其实|确实|一直|还|如今|已经|早已|现在|仍然?|恰好|才|竟|居然|本来|原本|只|却|又|都){0,4}(?:是|为|乃|系|身为|作为|成为|成了|担任|做了?|当了|任)$/u;
+
+/** “甲是乙的姐姐”“乙的姐姐是甲”中，乙都在“的”前面。第三人见到这位姐姐并不说明身份。 */
+function relationIn(line: string, relation: string, a: string[], b: string[]) {
+  const at = line.indexOf(relation);
+  if (at < 0 || at !== line.lastIndexOf(relation)) return false;
+  const left = line.slice(0, at).split(/[，,]/u).at(-1)!;
+  if (/不(?:再)?是|从未|并非|不算|没有|未曾|不可能/.test(left) || pending(left + relation)) return false;
+  if (/曾经?是|过去是|以前是|曾任/.test(left) && !/^(?:前|原|旧|曾)/u.test(relation)) return false;
+  const right = line.slice(at + relation.length).split(/[，,]/u)[0]!;
+  const of = left.lastIndexOf('的');
+  const owner = of < 0 ? '' : left.slice(0, of);
+  const other = b.find((n) => owner.endsWith(n));
+  if (!other) {
+    // “甲与乙是同事”“乙是甲母亲的同事”不可混用。
+    return a.some((n) => left.includes(n)) && b.some((n) => left.includes(n))
+      && /(?:是|成为|成了|系|做了|当了|作为|原为|担任)$/u.test(left);
+  }
+  // “前女友”不能省略“前”，“亲姐姐”与“姐姐”则是同一关系。
+  if (!sameRelation(left.slice(of + 1) + relation, relation)) return false;
+  const before = owner.slice(0, -other.length);
+  if (a.some((n) => before.includes(n) && copula.test(before.slice(before.lastIndexOf(n) + n.length)))) return true;
+  for (const name of a) {
+    if (!right.includes(name)) continue;
+    const link = right.slice(0, right.indexOf(name));
+    if (copula.test(link) || /^(?:叫|名叫|名为)?$/u.test(link)) return true;
+  }
+  // 并列身份，“甲是搜救队长，乙的丈夫”。
+  const prior = line.slice(0, at - left.length).split(/[，,]/u).at(-2) ?? '';
+  return !before && a.some((n) => prior.includes(n + '是') || prior.endsWith(n));
+}
+
+function statesRelation(evidence: string, relation: string, a: string[], b: string[]) {
+  return evidence.replace(/\s+/gu, '').split(/[。；;！？!?]/u).some((line) =>
+    relationIn(line, relation, a, b) || (mutual.test(relation) && relationIn(line, relation, b, a)));
+}
+
+/** 两人都出现在本场还不够，关系本身也得在同一句叙述里出现。 */
 export function relationProof(state: State, src: Source, r: RelationClaim) {
   const proof = locate(src, r.evidence);
   if (!proof || modality(src, proof.origin, proof.evidence) !== 'world') return;
@@ -670,8 +749,6 @@ export function relationProof(state: State, src: Source, r: RelationClaim) {
   const a = findCharacter(state.characters, r.a);
   const b = findCharacter(state.characters, r.b);
   if (!a || !b || !relation || !proof.evidence.includes(relation)) return;
-  if (![a, b].every((person) => formsOf(person).some((n) => proof.evidence.includes(n)))) return;
-  const left = proof.evidence.split(relation)[0]!.split(/[，。；！？]/).at(-1)!;
-  if (/不(?:再)?是|从未|并非|不算|没有|未曾|不可能/.test(left)) return;
+  if (!statesRelation(proof.evidence, relation, formsOf(a), formsOf(b))) return;
   return proof;
 }

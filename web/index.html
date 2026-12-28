@@ -576,7 +576,7 @@ function plotRows(info, through = Infinity) {
     const names = !historical || (r.evidence.includes(r.a) && r.evidence.includes(r.b));
     rows.push({ kind: '事实', scene: r.since, label: past ? '关系已变 · 第 ' + r.until + ' 场' : '人物关系', past,
       title: names ? r.a + '是' + r.b + '的' + r.relation : r.relation,
-      links: [{ origin: r.origin, evidence: r.evidence, label: '原文' }] });
+      links: [{ origin: r.origin, evidence: r.evidence, label: '原文' }, ...(r.otherProofs ?? []).map((p) => ({ ...p, label: '另见' }))] });
   }
   const description = (name, field, value, proof, until) => {
     if (!proof || !value || proof.origin.scene > through) return;
@@ -996,7 +996,8 @@ function relationsPane() {
             : el('button', { type: 'button', class: 'small', onclick: () => addToRelations(line) }, '写定')),
       el('div', { class: 'text' }, r.relation),
       ...history.map((x) => el('div', { class: 'sub' }, `之前：${x.relation}（第 ${x.since}–${x.until - 1} 场）`)),
-      r.origin ? evidenceLink(r.origin, r.evidence) : r.evidence ? el('div', { class: 'sub' }, `原文：“${r.evidence}”`) : null));
+      r.origin ? evidenceLink(r.origin, r.evidence) : r.evidence ? el('div', { class: 'sub' }, `原文：“${r.evidence}”`) : null,
+      ...(r.otherProofs ?? []).map((p) => evidenceLink(p.origin, p.evidence, '另见'))));
   }
   return out;
 }

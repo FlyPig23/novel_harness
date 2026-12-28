@@ -12,7 +12,7 @@
  * 被记成了两个人物，“二婶”记下了，“周岚”这个名字却没记；写作时看到“沈立言”，未必知道他就是二叔。
  * 所以人物多记一份称呼，按名字找人物时称呼也算；模型说某个称呼就是另一个已知人物时，把两条合成一条。
  */
-import type { Character, Relation, State } from './book.js';
+import type { Character, Origin, Relation, State } from './book.js';
 import { parseTerm } from './kin.js';
 import { clip, quoteFound } from './text.js';
 
@@ -405,7 +405,7 @@ function sameKinTerm(had: string, now: string): boolean {
  * - check 给出原因的不记：亲属关系和已经记下的对不上（address.ts 的 kinGuard）。原来那条关系也不关掉。
  */
 export function mergeRelations(
-  next: State, claims: RelationClaim[], sceneText: string, index: number, authored: string[], rejected: RelationReject[],
+  next: State, claims: (RelationClaim & { origin?: Origin })[], sceneText: string, index: number, authored: string[], rejected: RelationReject[],
   check?: (a: string, b: string, relation: string) => string | undefined,
 ): void {
   for (const c of claims.slice(0, 8)) {
@@ -433,7 +433,8 @@ export function mergeRelations(
       if (!line.includes(relation)) rejected.push({ kind: '人物关系', text, reason: `作者写过这两人的关系（“${clip(line, 40)}”），以作者写的为准` });
       continue;
     }
-    const evidence = clip(c.evidence.trim(), 60);
+    // 经过定位的原文保留完整区间。截短后既可能丢掉关系本身，也不能从网页准确跳回原句。
+    const evidence = c.origin ? c.evidence : clip(c.evidence.trim(), 60);
     const cur = currentRelation(next.relations, a, b);
     // 一个包含另一个、多出来的字只是修饰，就算没变（“姐姐”“亲姐姐”）；反过来的方向字完全一样也算（“同事”“邻居”）
     if (cur && sameRelation(cur.relation, relation)) continue;
@@ -445,10 +446,13 @@ export function mergeRelations(
     if (cur && cur.since === index) {
       // 同一场里的第二条：合成一条
       cur.relation = clip(`${cur.relation}，${relation}`, RELATION_MAX * 2);
+      if (c.origin && evidence !== cur.evidence && !cur.otherProofs?.some((p) => p.evidence === evidence)) {
+        (cur.otherProofs ??= []).push({ origin: c.origin, evidence });
+      }
       continue;
     }
     if (cur) cur.until = index;
-    next.relations.push({ a, b, relation, since: index, evidence });
+    next.relations.push({ a, b, relation, since: index, evidence, ...(c.origin ? { origin: c.origin } : {}) });
   }
 }
 
