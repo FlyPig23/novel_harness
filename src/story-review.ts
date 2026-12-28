@@ -43,6 +43,8 @@ export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extrac
     visibleFacts: new Set(shown('previousFacts')),
   };
   const rows: string[] = [];
+  const firstQuestions = new Map<string, number>();
+  const repeated = new Map<number, number>();
   for (const [i, u] of (ex.hookUpdates ?? []).slice(0, 10).entries()) {
     if (!admission.visibleHooks.has(u.id)) continue;
     const h = state.hooks.find((h) => h.id === u.id);
@@ -50,6 +52,18 @@ export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extrac
     const q = hookQuestions(h)[u.part - 1];
     if (!q) continue;
     const old = activeAnswers(h).get(u.part)?.text;
+    // 同一场可能既问“谁做的”，又问“谁做的、为什么”。重复发问容易把两问的答案混在一起。
+    // 只合并同场开出、题面相同且两份提取逐字一致的第一问。后续各问的指代取决于前文，仍须分别核对。
+    if (u.kind === 'answer' && u.part === 1 && !old && h.status === 'open') {
+      const question = q.trim().replace(/[？?]$/u, '').replace(/(?:究竟|到底)(?=是?谁|为何|为什么|何时|在哪里|哪[个天里])/gu, '');
+      const signature = JSON.stringify([h.opened, question, u.text.trim(), u.evidence.trim()]);
+      const prior = firstQuestions.get(signature);
+      if (prior !== undefined) {
+        repeated.set(i, prior);
+        continue;
+      }
+      firstQuestions.set(signature, i);
+    }
     const action = u.kind === 'retract'
       ? '是否明确推翻原答案' + (old ? '“' + old + '”' : '（旧书，只记录了已解）')
       : u.kind === 'progress' ? '是否新增了线索“' + clip(u.text, 50) + '”，具体推进了' : '是否明确回答';
@@ -179,6 +193,10 @@ export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extrac
           || (answer.length >= 4 && cause.includes(answer));
         if (overlaps(change.effect) && sharesCause) admission.changes.add(i);
       }
+    }
+    for (const [index, first] of repeated) {
+      if (admission.hooks.has(first)) admission.hooks.add(index);
+      if (admission.leads.has(first)) admission.leads.add(index);
     }
   } catch (err) {
     if (!(err instanceof LlmError)) throw err;

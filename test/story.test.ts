@@ -253,6 +253,28 @@ describe('伏笔从推进到结案再被推翻', () => {
   const answer = (part: number, text: string, evidence: string, kind: 'progress' | 'answer' | 'retract' = 'answer') =>
     extract({ hookUpdates: [{ id: 'H1', kind, part, text, evidence }] });
 
+  it('同场的单问和复合问题可共用完全相同的身份取证，动机、他人行动和另一个昨晚不能跟着结案', async () => {
+    const book = await seed();
+    const state = await book.state();
+    state.hooks.push(
+      { ...open, id: 'H2', text: '昨晚究竟谁把匿名信投进信箱？' },
+      { ...open, id: 'H3', text: '昨晚谁把匿名信写好？' },
+      { ...open, id: 'H4', text: '昨晚谁把匿名信投进信箱？', opened: 2 },
+    );
+    state.nextHookId = 5;
+    state.scenes.push({ index: 2, createdAt: 'r2', source: 'imported', chars: 4, summary: '又过一天' });
+    await book.commit('又过一天。', state);
+    const data = extract({ hookUpdates: state.hooks.map(({ id }) =>
+      ({ id, kind: 'answer', part: 1, text: '老金', evidence: who })) });
+    const unconfirmed = await save(book, who, data, []);
+    expect(unconfirmed.next.hooks.every((h) => !h.events?.length)).toBe(true);
+    const { next, llm } = await save(book, who, data, [approve('老金', who)]);
+    const prompt = llm.calls.find((c) => c.step === 'verify-story')!.prompt;
+    expect(prompt.match(/^H\d+ 是否明确回答/gm)).toHaveLength(3);
+    expect(next.hooks.map((h) => h.status)).toEqual(['open', 'resolved', 'open', 'open']);
+    expect(next.hooks.map((h) => [...activeAnswers(h).keys()])).toEqual([[1], [1], [], []]);
+  });
+
   it('分两场回答复合悬念，撤销一问保留另一问；撤回、删除、放回都能恢复证据', async () => {
     const book = await seed();
     expect(hookQuestions(open)).toHaveLength(2);
