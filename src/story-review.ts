@@ -148,12 +148,16 @@ export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extrac
   // 把本批真实编号给结构化解码器。旧服务仍可能在编号后面跟上整句说明，
   // 这种结果只忽略该项，不能用它作数组下标，也不能让整份核对失效。
   const keys = new Set(rows.map((row) => row.slice(0, row.indexOf(' '))));
-  const response = ReviewSchema.extend({
-    checks: z.array(ReviewSchema.shape.checks.element.extend({ key: z.string().meta({ enum: [...keys] }) })),
-  });
   const proposals = ex.newHooks.slice(0, 5).map((h, i) => 'N' + i + ' ' + clip(h.text, 100));
   const dedupe = proposals.length && admission.visibleHooks.size
     ? [...proposals, s.vars.hooks, s.vars.closedHooks].join('\n') : '';
+  // 有的模型会循环复述最后一项，直到把整批 JSON 截断。解码时只给每项留一个位置。
+  // 不把上限用于本地解析，兼容不支持结构化解码的服务，下面仍逐一排除冲突。
+  const response = ReviewSchema.extend({
+    duplicates: ReviewSchema.shape.duplicates.meta({ maxItems: Math.max(1, proposals.length) }),
+    checks: z.array(ReviewSchema.shape.checks.element.extend({ key: z.string().meta({ enum: [...keys] }) }))
+      .meta({ maxItems: keys.size }),
+  });
   try {
     const review = await extractJson(book, llm, slot, {
       step: 'verify-story', temperature: 0, maxTokens: 2600,

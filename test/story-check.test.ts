@@ -48,6 +48,8 @@ it('重放地址变迁用例只用旧输出，步骤错位或已有记录时明�
   const record = await readFile(file, 'utf8');
   expect(JSON.parse(record)).toMatchObject({ ok: true, replay: true, output: moved });
   expect(JSON.parse(record).steps[0]).not.toHaveProperty('promptHash');
+  expect(JSON.parse(record).steps[0]).not.toHaveProperty('stopReason');
+  expect(JSON.parse(record).steps[0]).not.toHaveProperty('requestHash');
   await expect(replay(dir, '--out', out)).rejects.toThrow('已有记录 moved');
   expect(await readFile(file, 'utf8')).toBe(record);
   await save('moved', moved, 'extract');
@@ -90,4 +92,35 @@ it('重放即使步骤不变，也逐次核对模型看到的完整提示词', a
   saved.steps[0].promptHash = '0'.repeat(64);
   await writeFile(path, JSON.stringify(saved));
   await expect(replay(out)).rejects.toThrow('original 的 ask 提示词与记录不符');
+  delete saved.steps[0].promptHash;
+  saved.steps[0].requestHash = '0'.repeat(64);
+  await writeFile(path, JSON.stringify(saved));
+  await expect(replay(out)).rejects.toThrow('original 的 ask 请求参数与记录不符');
+}, 30000);
+
+it('重放按长度截断处理示例 JSON，复核两次都失败不能靠留空通过反例', async () => {
+  const dir = await tempDir('nh-replay-truncated-');
+  const out = join(dir, 'results');
+  const clipped = '例如 {"checks":[]}，完整输出如下';
+  for (const [id, cause, effect, sep] of [
+    ['choice', '林晚把唯一的原件交给了警方', '因此她手里再没有可以交给法院的凭证', '。'],
+    ['cost', '暴雨冲毁了唯一的木桥', '救援队只好绕道北岸', '，'],
+    ['purpose', '沈姨把车开到楼下', '人还没有出来', ''],
+    ['coincidence', '江川打开了门', '城南最后一班车驶离车站', ''],
+  ]) {
+    const ex = { characters: [], summary: cause, newHooks: [], facts: [], changes: [{ cause, effect }] };
+    const checks = sep ? [{ key: 'C0', verdict: 'confirmed', answer: cause, evidence: cause + sep + effect, missing: '' }] : [];
+    const outputs = [JSON.stringify(ex), clipped, id === 'coincidence' ? clipped : JSON.stringify({ checks })];
+    const steps = ['extract', 'verify-story', 'verify-story-retry1'].map((step, i) =>
+      ({ step, stopReason: outputs[i] === clipped ? 'length' : 'stop' }));
+    await writeFile(join(dir, id + '.json'), JSON.stringify({ id, outputs, steps }));
+  }
+  const run = promisify(execFile)(process.execPath, [
+    '--import', 'tsx', 'scripts/story-check.ts', '--group', 'causes', '--replay', dir, '--out', out,
+  ]);
+  await expect(run).rejects.toMatchObject({ code: 1, stdout: expect.stringContaining('causes 3/4') });
+  const row = JSON.parse(await readFile(join(out, 'coincidence.json'), 'utf8'));
+  expect(row).toMatchObject({ ok: false, changes: [] });
+  expect(row.steps.map((s: { stopReason: string }) => s.stopReason)).toEqual(['stop', 'length', 'length']);
+  expect(row.rejected).toContainEqual(expect.objectContaining({ kind: '证据核对' }));
 }, 30000);

@@ -722,6 +722,26 @@ describe('证据的关联范围', () => {
     expect(now.outcomes.items.map((i) => i.key)).toEqual(['C2-1']);
   });
 
+  it('结构化复核给每个编号留一个位置，防止反复生成最后一项直到截断', async () => {
+    const book = await seed();
+    const text = '暴雨冲毁了唯一的木桥，救援队只好绕道北岸。';
+    const llm = fake(extract({
+      facts: [{ text: '木桥已毁', kind: 'world', evidence: '暴雨冲毁了唯一的木桥' }],
+      changes: [{ cause: '暴雨冲毁了唯一的木桥', effect: '救援队只好绕道北岸' }],
+    }), { checks: [] });
+    const call = llm.call.bind(llm);
+    let schema;
+    llm.call = async (req) => {
+      if (req.step === 'verify-story') schema = req.json?.schema;
+      return call(req);
+    };
+    await extractSceneState(book, llm, await book.state(), text, 2, 'imported', { authored: [] });
+    expect(schema).toMatchObject({ properties: {
+      checks: { maxItems: 2, items: { properties: { key: { enum: ['F0', 'C0'] } } } },
+      duplicates: { maxItems: 1 },
+    } });
+  });
+
   it.each([false, true])('核对重复输出整批结论时只读一次，局部冲突只拒绝对应那项 %s', async (conflict) => {
     const a = '监控拍到老金把匿名信投进了信箱。';
     const b = '老金的雨伞挂在门口。';

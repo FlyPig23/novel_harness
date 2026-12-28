@@ -19,7 +19,7 @@ import { extractSceneState, relationOptions, writeNextScene } from '../src/pipel
 import { askBook } from '../src/session.js';
 import { countChars, normalize } from '../src/text.js';
 import { activeAnswers } from '../src/threads.js';
-import { currentWorld } from '../src/world.js';
+import { currentWorld, type Rejection } from '../src/world.js';
 import { fake } from '../test/helpers/audit-s.js';
 import { dreamVisit, movedBook, movedQuery, moves, twinBook, twins, visitBook, visitQuery, visits } from '../test/helpers/twins.js';
 
@@ -49,50 +49,72 @@ const samples = z.object({
 const cfg = { model: values.model, baseUrl: values.url };
 const scores = new Map<string, boolean[]>();
 const results = new Map<string, State>();
-const SavedStep = z.object({ step: z.string(), promptHash: z.string().regex(/^[a-f0-9]{64}$/).optional() });
-const recordings = new WeakMap<Llm, { steps: z.infer<typeof SavedStep>[]; requested: number }>();
-const promptHash = (prompt: string) => createHash('sha256').update(prompt).digest('hex');
+const digest = z.string().regex(/^[a-f0-9]{64}$/);
+const SavedStep = z.object({
+  step: z.string(), promptHash: digest.optional(), requestHash: digest.optional(),
+  stopReason: z.string().min(1).optional(),
+});
+const recordings = new WeakMap<Llm, { steps?: z.infer<typeof SavedStep>[]; requests: string[] }>();
+const hash = (input: string) => createHash('sha256').update(input).digest('hex');
 let warnedLegacy = false;
+
+async function loadRecording(dir: string, id: string) {
+  const file = z.object({
+    id: z.literal(id), outputs: z.array(z.string()), steps: z.array(SavedStep),
+  }).parse(JSON.parse(await readFile(join(dir, id + '.json'), 'utf8')));
+  if (file.steps.length !== file.outputs.length) throw new Error(id + ' 的调用记录不完整');
+  return file;
+}
 
 async function client(id: string) {
   if (values.out && existsSync(join(values.out, id + '.json'))) throw new Error('已有记录 ' + id + '，请换一个输出目录');
-  if (!values.replay) return Llm.fromConfig({ ...DEFAULT_CONFIG, ...cfg, title: '合成样本' });
-  const file = z.object({
-    id: z.literal(id), outputs: z.array(z.string()), steps: z.array(SavedStep),
-  }).parse(JSON.parse(await readFile(join(values.replay, id + '.json'), 'utf8')));
-  if (file.steps.length !== file.outputs.length) throw new Error(id + ' 的调用记录不完整');
-  const llm = fake(...file.outputs);
-  // 线上允许复核失败后留作待答。重放时缺少回复属于记录不完整，不能算模型选择了待答。
+  const file = values.replay ? await loadRecording(values.replay, id) : undefined;
+  const llm = file ? fake(...file.outputs) : await Llm.fromConfig({ ...DEFAULT_CONFIG, ...cfg, title: '合成样本' });
   // 失败的请求不一定出现在 llm.calls，故还要统计实际发起的请求。
-  const recording = { steps: file.steps, requested: 0 };
+  const requests: string[] = [];
   const call = llm.call.bind(llm);
   llm.call = async (options) => {
-    const saved = recording.steps[recording.requested++];
-    if (!saved) throw new Error(id + ' 的调用记录缺少 ' + options.step + '，请重新运行模型');
-    if (saved.step !== options.step) throw new Error(id + ' 的调用顺序与记录不符，请重新运行模型');
-    return call(options);
+    const { step, prompt, system, json, maxTokens, temperature } = options;
+    const saved = file?.steps[requests.length];
+    requests.push(hash(JSON.stringify({ step, prompt, system, json, maxTokens, temperature })));
+    if (file && !saved) throw new Error(id + ' 的调用记录缺少 ' + step + '，请重新运行模型');
+    if (saved && saved.step !== step) throw new Error(id + ' 的调用顺序与记录不符，请重新运行模型');
+    const reply = await call(options);
+    // 达到长度上限和普通语法错误会触发不同的解析、重试和选稿逻辑。
+    if (saved?.stopReason) reply.stopReason = saved.stopReason;
+    return reply;
   };
-  recordings.set(llm, recording);
+  recordings.set(llm, { steps: file?.steps, requests });
   return llm;
 }
 
-async function report(category: string, id: string, llm: Llm, ok: boolean, detail: object, note: string) {
-  const recording = recordings.get(llm);
-  const steps = recording?.steps;
-  if (steps && (steps.length !== llm.calls.length || recording.requested !== steps.length)) {
+async function report(category: string, id: string, llm: Llm, ok: boolean,
+  detail: { rejected?: Rejection[]; [key: string]: unknown }, note: string) {
+  const { steps, requests } = recordings.get(llm)!;
+  if (requests.length !== llm.calls.length || (steps && steps.length !== requests.length)) {
     throw new Error(id + ' 的调用顺序与记录不符，请重新运行模型');
   }
-  const current = llm.calls.map(({ step, ms, prompt }) => ({ step, ms, promptHash: promptHash(prompt) }));
+  const current = llm.calls.map(({ step, ms, prompt, stopReason }, i) =>
+    ({ step, ms, stopReason, promptHash: hash(prompt), requestHash: requests[i] }));
   if (steps) {
     for (const [i, saved] of steps.entries()) {
       if (saved.promptHash && saved.promptHash !== current[i]!.promptHash) {
         throw new Error(id + ' 的 ' + saved.step + ' 提示词与记录不符，请重新运行模型');
+      }
+      if (saved.requestHash && saved.requestHash !== current[i]!.requestHash) {
+        throw new Error(id + ' 的 ' + saved.step + ' 请求参数与记录不符，请重新运行模型');
       }
       if (!saved.promptHash && !warnedLegacy) {
         console.warn('部分旧记录未保存提示词校验值，只能核对调用顺序。');
         warnedLegacy = true;
       }
     }
+  }
+  // 线上复核失败时保留待答，验收不能把这种待答当作模型答对了反例。
+  const failed = detail.rejected?.find((r) => r.kind === '证据核对');
+  if (failed) {
+    ok = false;
+    note += '，证据核对失败，' + failed.reason;
   }
   const scoresForGroup = scores.get(category) ?? [];
   scoresForGroup.push(ok);
@@ -101,8 +123,8 @@ async function report(category: string, id: string, llm: Llm, ok: boolean, detai
   if (values.out) {
     const record = { category, id, ok, model: values.replay ? undefined : cfg.model, replay: !!values.replay,
       ...detail, outputs: llm.calls.map((c) => c.output),
-      // 从旧回复算出的新提示词不一定是当初模型看到的，不能给它补签校验值。
-      steps: current.map((c, i) => steps && !steps[i]!.promptHash ? { step: c.step, ms: c.ms } : c) };
+      // 旧记录没有保存的参数和停止原因不能由重放补签。
+      steps: steps ? steps.map((saved, i) => ({ ...saved, ms: current[i]!.ms })) : current };
     await writeFile(join(values.out, id + '.json'), JSON.stringify(record, null, 2) + '\n', { flag: 'wx' });
   }
 }
