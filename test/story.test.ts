@@ -331,6 +331,32 @@ describe('记忆的原文、人物视角和有效期', () => {
   });
 
   it.each([
+    ['林晚说：“我记得那晚是你签的字。”', '林晚', '周叙承认那晚是他签的字', false],
+    ['“我记得那晚是你签的字。”林晚说。', '小晚', '周队亲口承认那晚是他签的字', false],
+    ['林晚说：“周叙，监控显示你三点刚进大厅。”', '林晚', '周叙声称三点刚进大厅', false],
+    ['林晚说：“周叙，监控显示你三点刚进大厅。”', '周叙', '周叙声称三点刚进大厅', false],
+    ['“周叙，刚才是你签的字。”林晚说。', '周队', '周叙承认刚才是他签的字', false],
+    ['林晚说：“周叙没有承认那晚是他签的字。”', '林晚', '周叙承认那晚是他签的字', false],
+    ['林晚说：“周队亲口承认那晚是他签的字。”', '林晚', '周叙承认那晚是他签的字', true],
+    ['林晚说：“周叙三点刚进大厅。”', '林晚', '周叙三点刚进大厅', true],
+    ['林晚说：“我记得那晚是你签的字。”', '小晚', '林晚说那晚是周叙签的字', true],
+    ['周队说：“那晚确实是我签的字。”', '周叙', '周叙承认那晚是他签的字', true],
+  ] as const)('说话人、被谈到的人和嵌套转述分别核对 %s / %s / %s', (evidence, holder, text, valid) => {
+    const state = emptyState();
+    state.characters = ['林晚', '周叙'].map((name, i) => ({ name, aliases: [i ? '周队' : '小晚'],
+      firstScene: 1, lastScene: 1, traits: '', status: '' }));
+    const rejected: { kind: string; text: string; reason: string; evidence?: string }[] = [];
+    const f = checkFact(state, { ...origin('雨停了。' + evidence), offset: 80 }, { text, evidence, kind: 'claim', holder }, rejected, true);
+    if (valid) {
+      expect(f).toMatchObject({ kind: 'claim', holder: holder === '周叙' ? '周叙' : '林晚', text, evidence });
+      expect(rejected).toEqual([]);
+    } else {
+      expect(f).toBeUndefined();
+      expect(rejected).toContainEqual(expect.objectContaining({ text, evidence, reason: expect.stringContaining('说的') }));
+    }
+  });
+
+  it.each([
     ['叶鸣低声说：“今天不再发船。”', '叶鸣', '今天不再发船。'],
     ['“今天不再发船。”叶鸣答道。', '叶鸣', '今天不再发船。'],
     ['“今天不再发船。”', undefined, '今天不再发船。'],

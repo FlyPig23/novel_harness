@@ -366,17 +366,43 @@ export function quoteWithSubject(cast: Cast, scene: string, quote: string, subje
   return prefix + quote;
 }
 
+const dialogueQuotes = /“[^”\n]{1,280}”|「[^」\n]{1,280}」|『[^』\n]{1,280}』|"[^"\n]{1,280}"/gu;
+
 /** 对白里的姓名可能是称呼或被谈论的人。只认引号外紧邻的说话标记。 */
 function speechProof(source: Source, proof: { evidence: string; origin: Origin }, names: string[]) {
   const start = proof.origin.start - source.offset;
   const end = proof.origin.end - source.offset;
-  for (const m of source.text.matchAll(/“[^”\n]{1,280}”|「[^」\n]{1,280}」|『[^』\n]{1,280}』|"[^"\n]{1,280}"/gu)) {
+  for (const m of source.text.matchAll(dialogueQuotes)) {
     const right = m.index + m[0].length;
     if (m.index > start || right < end) continue;
     const line = taggedSpeech(source.text, m.index, right, names)?.line;
     // 无法确定说话人时只保留逐字台词，不能保留模型加上的主语或推断。
     return { attributed: line ? locate(source, line) : undefined };
   }
+}
+
+/** “我记得是你签的”只证明说话人这么说过，不能改述成对方承认。
+ * 明确转述另一人的发言时，引文里还要有那个人和相应的发言动作。 */
+function unsupportedSpeaker(state: State, source: Source, proof: Proof, text: string, owner: string[]) {
+  const cast = [...new Set([...state.characters.flatMap(formsOf), ...owner])].sort((a, b) => b.length - a.length);
+  const speaker = cast.find((name) => text.startsWith(name));
+  const report = /^(?:曾经?|已经|亲口|明确|当场|亲自|公开|又|也|才|终于){0,3}(承认|坦承|供认|自称|声称|宣称|坚称|否认|回答|承诺|表示|答复|坦白|告诉|说(?!明书|服|法|辞))/u;
+  const verb = speaker && report.exec(text.slice(speaker.length))?.[1];
+  if (speaker && verb && !owner.includes(speaker)) {
+    const person = findCharacter(state.characters, speaker);
+    const names = person ? formsOf(person) : [speaker];
+    if (!names.some((n) => proof.evidence.split(n).slice(1).some((rest) => report.exec(rest)?.[1] === verb))) return true;
+  }
+  if (!owner.length) return false;
+  // 包含署名的整句引文也要查。称呼“周叙”或提到周叙不等于他在发言。
+  const outside = proof.evidence.replace(dialogueQuotes, ' ');
+  if (owner.some((n) => outside.includes(n))) return false;
+  const lines = [...proof.evidence.matchAll(dialogueQuotes)];
+  return lines.length > 0 && lines.every((m) => {
+    const start = proof.origin.start - source.offset + m.index;
+    const tag = taggedSpeech(source.text, start, start + m[0].length, cast);
+    return !!tag && !owner.includes(tag.name);
+  });
 }
 
 // “甲从乙的录音里听清”里，乙是消息来源。只去掉明确的介词结构，保留原句作证。
@@ -525,6 +551,10 @@ export function checkFact(state: State, source: Source, candidate: FactClaim, re
     const stated = text.match(cognition)?.[0];
     if (!holderText || !about || scope !== 'world' || (stated && NO_KNOW.test(stated) !== (kind === 'unaware'))) return reject('缺少该人物知情或不知情的明确证据');
   } else if (scope === 'dream') kind = 'dream';
+  if (kind === 'claim' && unsupportedSpeaker(state, source, proof, text, names)) {
+    rejected.push({ kind: '事实', text, evidence, reason: '引文不能证明这句话是所写的人说的，不能将他人的说法记成本人承认' });
+    return;
+  }
   const relevant = evidence.split(/[。！？!?，,；;\n]/).filter((s) => normalize(s).length >= 4 && normalize(s).includes(normalize(text)));
   if (kind === 'world') {
     const clause = relevant.length === 1 ? relevant[0]! : (verified && !NEGATION.test(text) && positiveAlternative(text, evidence)) || evidence;
