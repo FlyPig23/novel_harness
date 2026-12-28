@@ -5,7 +5,8 @@ import type { Check } from './metrics.js';
 import type { Turn } from './book.js';
 import { quantityConflict } from './bindings.js';
 import { bigrams } from './retrieve.js';
-import { locate, modality, omittedDenial, prospective, unspokenQuote, type Source } from './world.js';
+import { locate, modality, omittedDenial, prospective, type Source } from './world.js';
+import { unspokenQuote } from './narration.js';
 
 export interface Violation {
   reason: string;

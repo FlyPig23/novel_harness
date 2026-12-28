@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { Book, emptyState, sceneRevision, StateSchema, type Hook, type State } from '../src/book.js';
 import { applyExtract, extractSceneState, focusProgress, keepText, type Extract } from '../src/pipeline.js';
 import { Memory } from '../src/retrieve.js';
+import { splitAtSentences } from '../src/text.js';
 import { activeAnswers, completedAnswer, focusTargets, hookQuestions, storyCorrections, threadFocus } from '../src/threads.js';
 import { checkFact, claimProof, currentWorld, locate, modality, supersede } from '../src/world.js';
 import { putBackFact, putBackHook, reanchorRemoved, removeFact, removeHook } from '../src/removed.js';
@@ -1203,6 +1204,79 @@ describe('人物卡与正文共用同一份依据', () => {
       expect(next.characters[0]!.status).toBe('');
       expect(next.characters[0]!.statusProof).toBeUndefined();
     }
+  });
+});
+
+describe('整场里的梦境和引语', () => {
+  const pad = '炉子里的火灭了。窗外一片漆黑。\r\n'.repeat(420);
+  const move = '沈杉搬进了长汀街的公寓';
+  const cause = '桥头落下巨石';
+  const effect = '因此全镇断了粮';
+  const answer = '老金把匿名信投进了信箱';
+  const central = move + '。' + cause + '，' + effect + '。' + answer + '。';
+
+  it.each([
+    ['沈杉梦见自己登上了船。有人喊：“醒来！”', '沈杉猛地从梦中醒来。', 'dream', '梦境'],
+    ['沈杉说：“我告诉你当时发生了什么。', '谁也没有想到。”', 'claim', '引语'],
+    ['沈杉说：“我告诉你当时发生了什么。\r\n　“第二件事说来话长。', '“谁也没有想到。”', 'claim', '引语'],
+    ['沈杉梦见屋里下起雨来。她醒来后起身出门。', '她拎着篮子。', 'world', ''],
+    ['沈杉昨晚没有梦见那条船。', '后来她在夜里醒来。', 'world', ''],
+    ['沈杉说：“我梦见一条船。”', '她在电话铃声中醒来。', 'world', ''],
+  ] as const)('即使模型只看到中间六千字也要按整场取证 %s', async (opening, ending, kind, note) => {
+    const book = await seed();
+    const text = '  🏡' + opening + '\r\n' + pad + central + '\r\n' + pad + ending;
+    const chunks = splitAtSentences(text.trim(), 6000);
+    expect(chunks).toHaveLength(3);
+    expect(chunks[1]).toContain(central);
+    const claim = { text: move, evidence: move, kind: 'world' as const };
+    const interior = extract({
+      summary: move,
+      characters: [{ name: '沈杉', traits: '', status: '搬进了长汀街的公寓', aliases: [] }],
+      facts: [claim], changes: [{ cause, effect }],
+      hookUpdates: [{ id: 'H1', part: 1, text: '老金', evidence: answer, kind: 'answer' }],
+    });
+    const llm = fake(extract(), interior, { checks: [approve('老金', answer), approve(cause, central, 'C0')] }, extract());
+    const { next } = await extractSceneState(book, llm, await book.state(), text, 2, 'imported', { authored: [] });
+    const real = kind === 'world';
+    const fact = next.facts[0]!;
+    expect(fact.kind).toBe(kind);
+    expect(text.slice(fact.origin!.start, fact.origin!.end)).toBe(move);
+    expect(next.characters[0]!.status).toBe(real ? '搬进了长汀街的公寓' : '');
+    expect(next.scenes.at(-1)?.changes?.length ?? 0).toBe(real ? 1 : 0);
+    expect(activeAnswers(next.hooks[0]!).has(1)).toBe(real);
+    await book.commit(text, next);
+    const mem = await Memory.load(book, await book.state(), { passages: true });
+    expect(mem.facts.items.some((item) => item.text.includes(move))).toBe(real);
+    const chunk = mem.passages.items.find((item) => item.text.includes(move))!;
+    expect(chunk.text).not.toMatch(/承接梦境|承接引语/);
+    if (real) expect(chunk.line).not.toMatch(/承接梦境|承接引语/);
+    else {
+      expect(chunk.line).toContain('承接' + note);
+      expect(mem.summaries.items.at(-1)!.line).toContain('（' + note + '）');
+    }
+  });
+
+  it('没有梦醒边界时不把同场余下的叙事全部当成梦，跨段默念不算说出口', () => {
+    const long = '沈杉提起昨天梦见的老街。' + pad + move;
+    expect(checkFact(emptyState(), origin(long), { text: move, evidence: move }, [])?.kind).toBe('world');
+    const thought = '沈杉心想：“' + pad + move + pad + '”';
+    expect(checkFact(emptyState(), origin(thought), { text: move, kind: 'claim', evidence: move }, [])).toBeUndefined();
+  });
+
+  it.each([
+    ['沈杉没有梦见那座桥。', '。', 'world'],
+    ['沈杉说：“我梦见一只猫。”', '。', 'world'],
+    ['梦里她搬到了岛上，醒来后', '。', 'world'],
+    ['沈杉梦见了奶奶，闹钟一响她就醒了。', '。', 'world'],
+    ['沈杉梦见的那座桥竟然真的存在。', '。', 'world'],
+    ['沈杉回到家。', '，夜里她做了一个梦。', 'world'],
+    ['沈杉梦见了奶奶，', '，还把钥匙给了大家。', 'dream'],
+    ['梦里有个声音大喊：“醒来！”', '。她从梦里惊醒。', 'dream'],
+    ['林欢梦见', '。醒来时她发现自己还在旅店。', 'dream'],
+    ['', '，这只是一场梦。', 'dream'],
+  ])('同一句的梦与现实划界 %s …… %s', (before, after, kind) => {
+    const src = origin(before + move + after);
+    expect(modality(src, locate(src, move)!.origin, move)).toBe(kind);
   });
 });
 

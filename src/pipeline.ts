@@ -22,6 +22,7 @@ import { ClaimSchema, FactClaimSchema, archiveDescription, checkFact, ground, re
 import { ChangeClaimSchema, UpdateSchema, focusTargets, recordChanges, recordUpdates, repeatedHook, retractionReason, threadFocus } from './threads.js';
 import { datedPair, directionViolations, mistakenEndingCheck, paragraphToRepair, performedTurns, questionLimit, QuestionReview, relativeDays, reviewedTopics, speakerSpelling, spokenQuestions, stopAtEnding, TopicSchema, topicChecks, trimEndingCue } from './intent.js';
 import { changedBinding } from './bindings.js';
+import { narrativeSpans, summaryNote, type Span } from './narration.js';
 import { selectFacts } from './selector.js';
 import { AliasClaimSchema, recordAliases } from './entities.js';
 import { extractJson, type ExtractionSlot } from './extraction-cache.js';
@@ -135,12 +136,14 @@ export function applyExtract(
   /** 记人物关系时，作者在 relations.md 里写定的行；null 表示不记人物关系 */
   relations: { authored: string[] } | null = { authored: [] },
   removedHook = matchRemovedHooks(state.removed, index),
-  options: { revision?: string; offset?: number; review?: Admission } = {},
+  options: { revision?: string; offset?: number; review?: Admission; spans?: Span[] } = {},
 ): { next: State; rejected: Rejected[]; merged: MergeNote[] } {
   const next: State = structuredClone(state);
   const rejected: Rejected[] = [];
   const merged: MergeNote[] = [];
-  const src: Source = { text: sceneText, index, revision: options.revision ?? randomUUID(), offset: options.offset ?? 0 };
+  const offset = options.offset ?? 0;
+  const spans = options.spans ?? narrativeSpans(sceneText, offset);
+  const src: Source = { text: sceneText, index, revision: options.revision ?? randomUUID(), offset, spans };
   const { review } = options;
   if (review?.error) rejected.push({ kind: '证据核对', text: '第 ' + index + ' 场', reason: review.error });
   const names = [...new Set([...state.characters, ...ex.characters].map((c) => c.name).filter(Boolean))];
@@ -282,6 +285,8 @@ export function applyExtract(
     // 原样收下的稿子可能是 CRLF 换行：留着 \r 的话，终端里打印这一行会回到行首把前面盖掉
     summary = `（未通过核对）${clip(sceneText.replace(/\r\n?|\n/g, ' '), 100)}`;
   }
+  const note = summaryNote(spans, offset, sceneText, summary);
+  if (note) summary = note + clipWhole(summary, 160 - note.length);
   next.scenes.push({
     index, source, chars: countChars(sceneText), summary, createdAt: new Date().toISOString(), revision: src.revision,
     ...(changes.length ? { changes } : {}),
@@ -733,14 +738,15 @@ export async function extractSceneState(
   const rejected: Rejected[] = [];
   const merged: MergeNote[] = [];
   const chunks = splitAtSentences(text.trim(), LIMITS.scene);
+  const spans = narrativeSpans(text);
   const removedHook = matchRemovedHooks(before.removed, index);
   const changes: NonNullable<State['scenes'][number]['changes']> = [];
   let offset = text.length - text.trimStart().length;
   let next = before;
   for (const [i, chunk] of chunks.entries()) {
     const part = await extract(book, llm, next, chunk, i === 0 ? mem : undefined, advanceHooks, { index, part: i, replay }, pendingScenes);
-    const applied = applyExtract(next, part.ex, chunk, index, source, undefined, relations, removedHook, { offset, revision, review: part.review });
-    await reviewNarratedReasons(book, llm, applied.next, part.ex, part.review, { text: chunk, index, offset, revision },
+    const applied = applyExtract(next, part.ex, chunk, index, source, undefined, relations, removedHook, { offset, revision, spans, review: part.review });
+    await reviewNarratedReasons(book, llm, applied.next, part.ex, part.review, { text: chunk, index, offset, revision, spans },
       { index, part: i, replay }, applied.rejected);
     offset += chunk.length;
     changes.push(...(applied.next.scenes.at(-1)!.changes ?? []));

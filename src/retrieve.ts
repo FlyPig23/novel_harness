@@ -9,6 +9,7 @@ import { ChangedScene, sameSceneText, sceneRevision, type Book, type Change, typ
 import { authoredLines, formsOf, relationItems, relationPins, type RelationItem } from './relations.js';
 import { aliasGroups, withAliases } from './entities.js';
 import { currentWorld, factLabel, replacedFacts } from './world.js';
+import { continuationNotes } from './narration.js';
 import { progressText, storyCorrections, type Correction } from './threads.js';
 import { clip, splitAtSentences } from './text.js';
 
@@ -587,6 +588,7 @@ export class Memory {
         const raw = await book.sceneText(s.index);
         if (!sameSceneText(s, raw)) throw new ChangedScene(s.index);
         const chunks = chunkParagraphs(raw.trim());
+        const continued = continuationNotes(raw, chunks);
         const rows = byScene.get(s.index);
         const updates = corrections.get(s.index);
         const warnings = rows || updates
@@ -598,7 +600,7 @@ export class Memory {
           const key = 'P' + s.index + '-' + (k + 1);
           const update = warnings?.get(key);
           const note = update ? '（本段有记录在第' + update.at + '场' + (update.retracted ? '被推翻' : '已变更') + '）' : '';
-          passages.push({ key, line: '第 ' + s.index + ' 场：' + note + chunk, text: chunk, order: s.index * 10_000 + k });
+          passages.push({ key, line: '第 ' + s.index + ' 场：' + note + (continued[k] ?? '') + chunk, text: chunk, order: s.index * 10_000 + k });
         });
       }
     }

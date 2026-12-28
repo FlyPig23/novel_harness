@@ -1,5 +1,6 @@
 /** 正文才是证据。模型交来的是候选，每一次重放都要重新定位、核对。 */
 import { z } from 'zod';
+import { DREAM, WAKING, enclosing, localDream, unspokenQuote, type Span } from './narration.js';
 import type { Character, Fact, Origin, State } from './book.js';
 import { cleanRelation, findCharacter, formsOf, sameRelation, type RelationClaim } from './relations.js';
 import { clip, normalize, numbersGrounded } from './text.js';
@@ -23,6 +24,8 @@ export interface Source {
   revision: string;
   /** 分块在未裁剪原稿里的起点 */
   offset: number;
+  /** 跨分段时仍按整场的原文位置判断梦境与引语。 */
+  spans?: Span[];
 }
 
 export const factLabels: Record<FactKind, string> = {
@@ -88,27 +91,11 @@ export function ground(source: Source, claim: { text: string; evidence: string }
 const UNTRUE = /说了?谎|撒了?谎|谎称|假称|捏造|编造|信以为真|传言|传闻|谣言|听说|据说|未经证实|无法证实|无人证实|没有.{0,5}证实/;
 const MAYBE = /(?<![录图画肖摄影头塑偶雕])像是|看起来像|猜测?|怀疑|似乎|好像|仿佛|也许|或许|(?<![不无])可能|说不定|以为|推断|推测|推想|认定|觉得|相信/;
 const HYPOTHETICAL = /如果|假如|倘若|(?<![主需重])要是|假设|(?<![十百千])万一|要不是|设想中|试想/;
-const DREAM = /梦中|梦到|梦见|梦里|梦境|做[了的]?梦|一[场个]梦|幻觉|幻想中/;
-const WAKING = /(?:从|自)(?:睡梦|梦境|噩梦|美梦|梦)[中里](?:一下子|猛地|突然|慢慢地?)?(?:惊醒|醒来|醒了)|梦醒(?:时|后|了)?|醒来|惊醒|回到现实|现实中/;
-const sinceWaking = (s: string) => s.split(WAKING).at(-1)!;
 const DIALOGUE = /[“「『"]|声称|告诉|自称|宣称|(?:说|(?<![知航轨车街河通隧跑山铁过味管走甬巷盲一])道|问|喊|答道)[：:，]|说起/;
-
-/** 引号也会框住心里的话。只看这对引号附近的引导语，不能豁免同段的下一次开口。 */
-export function unspokenQuote(text: string, start: number, end: number) {
-  const left = text.slice(Math.max(0, start - 48), start).trimEnd().split(/[。！？；\n”」』"]/u).at(-1)!;
-  const cue = left.replace(/[，,：:]\s*$/u, '').split(/[，,：:]/u).at(-1)!;
-  if (/(?:心想|暗想|心中暗道|默念|想起|回忆|想说|没(?:有)?说出口|写在[^，。！？]{0,10})(?:了|着|过|的|那句|一句|那句话|几个字){0,3}$/u.test(cue)
-    || /(?:差一?点|险些)(?:就|脱口|直接|忍不住){0,2}(?:问|说|喊)(?:出|出口|他|她|了|一句|那句){0,3}$/u.test(cue)
-    || /(?:压下|压住|吞下|咽下|忍住|收回|强压住)[^，。！？]{0,14}(?:句|句话|一声|几个字)$/u.test(cue)) return true;
-  const right = text.slice(end, end + 36).trimStart();
-  if (/^(?:这句(?:话)?|那句(?:话)?|这几个字|这番话)?(?:还|并|最终|始终|终究)?(?:没(?:有|能)?|未曾|未)说出口/u.test(right)) return true;
-  if (/(?:没|未|不)(?:有|曾|能|肯)?(?:把|将)[^，。！？]*$/u.test(cue)) return false;
-  if (/^[，,]?(?:又|最终|还是)?(?:把|将)(?:这句话|那句话|这几个字)(?:吞|咽|憋)了?回(?:去|肚里|肚子里)/u.test(right)) return true;
-  return /^[，,]?(?:这句话|那句话|这几个字|到了嘴边|被[他她]|又|最终|终于|还是|硬生生地?|生生地?|硬是|重新|悄悄地?){0,5}(?:吞|咽|憋|收)了?回(?:去|肚里|肚子里)/u.test(right);
-}
 
 /** 按原文区间辨认这一次引语。相同的话后来真说出口时有另一个位置。 */
 export function unspokenEvidence(source: Source, origin: Origin, detail: string) {
+  if (enclosing(source, origin)?.unspoken) return true;
   const start = origin.start - source.offset, end = origin.end - source.offset;
   const from = Math.max(0, start - 282);
   const scope = source.text.slice(from, end + 282);
@@ -151,16 +138,16 @@ export const omittedDenial = /(?:没有|从未|不曾|不是|并非|没|未|(?<!
 
 /** 引文之外的叙述可以把一句话降为说法或梦境，不能据此把它升级为事实。 */
 export function modality(source: Source, origin: Origin, evidence: string): FactKind {
+  const span = enclosing(source, origin);
+  if (span?.kind === 'dream') return 'dream';
+  if (span?.unspoken) return 'uncertain';
   const at = origin.start - source.offset;
   const before = source.text.slice(Math.max(0, at - 110), at);
   const after = source.text.slice(origin.end - source.offset, origin.end - source.offset + 120);
   const left = before.split(/[。！？!?\r\n]/).at(-1) ?? '';
   const line = left + evidence + (/[。！？!?]$/.test(evidence) ? '' : after.split(/[。！？!?\r\n]/)[0] ?? '');
-  // “从梦中醒来”是现实中的动作。只有引文自身跨过醒来的分界，才可以结束前文的梦境。
-  const wakes = WAKING.test(evidence) && !DREAM.test(evidence.replace(WAKING, ''));
-  if ((!wakes && (DREAM.test(sinceWaking(before)) || DREAM.test(line.replace(WAKING, ''))))
-    || /(?:原来|这[一切都只]*|全都|不过|只是|只发生在).{0,12}(?:梦里|梦境|一[场个]梦|幻觉)/.test(after)) return 'dream';
-  if (UNTRUE.test(line) || (/假认|说了?谎|撒了?谎|信以为真|只是.{0,8}传闻/.test(after) && /[”」』"]/.test(evidence + after))) return 'claim';
+  if (localDream(before, evidence, after)) return 'dream';
+  if (span?.kind === 'claim' || UNTRUE.test(line) || (/假认|说了?谎|撒了?谎|信以为真|只是.{0,8}传闻/.test(after) && /[”」』"]/.test(evidence + after))) return 'claim';
   const prose = narrativeText(line);
   const outside = prose === line ? before : before.slice(0, before.length - left.length);
   if (DIALOGUE.test(prose) || /[“「『][^”」』]*$/.test(outside)
