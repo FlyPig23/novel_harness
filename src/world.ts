@@ -1,5 +1,6 @@
 /** 正文才是证据。模型交来的是候选，每一次重放都要重新定位、核对。 */
 import { z } from 'zod';
+import { parseTerm } from './kin.js';
 import { DREAM, WAKING, enclosing, localDream, unspokenQuote, type Span } from './narration.js';
 import type { Character, Fact, Origin, State } from './book.js';
 import { cleanRelation, findCharacter, formsOf, sameRelation, type RelationClaim } from './relations.js';
@@ -122,8 +123,10 @@ function narrativeText(line: string) {
     return term;
   });
 }
-const NO_KNOW = /(?:不|未|没|无法|并非|尚未|没有|从未)(?:能|曾|有|会|太|得以|能夠|能够)?(?:知道|知情|知晓|明白|清楚|听[清到见]|看[清到见]|得知|认出|获悉|了解|察觉|注意到|注意过)|毫不知情|一无所知|蒙在鼓里|毫无头绪|并不知|无从得知|没听清|不知晓|一无所获/;
 const KNOW = /(?:知道|知情|知晓|明白|听[清到见]|看[清到见]|得知|认出|获悉|了解|察觉|读到|听懂|记住|看懂|亲眼目睹|发现)/;
+const NO_KNOW = new RegExp('(?:不|未|没|无法|并非|尚未|没有|从未)(?:能|曾|有|会|太|得以|能夠|能够)?(?:'
+  + KNOW.source + '|清楚|注意到|注意过|记得)|毫不知情|一无所知|蒙在鼓里|毫无头绪|并不知|无从得知|一无所获|听不[清见到懂]|看不[清见到懂]|认不出', 'u');
+const cognition = new RegExp(NO_KNOW.source + '|' + KNOW.source, 'gu');
 const NEGATION = /避免|没有|并无|没能|从未|未曾|否认|根本没|从来没|否定|不曾|不可能|并非|不是|不在|不知|毫无|无(?!论|意|比|数|穷|非|疑|奈|声|形|锡|限|聊)|未能|没(?!有)|未(?!来|婚)|不(?!(?:得不|由|禁|久|约而同|但|仅|过|料))/;
 
 /** “将被封闭”和“将门封闭”里的“将”作用不同。只拦有明确意向、未遂或将来标记的动作。 */
@@ -203,10 +206,39 @@ function oppositeHandoff(claim: string, clauses: string[], cast: string[]) {
     && !seen.some((p) => p?.from === pair.from && p.to === pair.to);
 }
 
+/** “甲的妹妹”“甲身旁的人”里的主语不是甲。关系不清时，不据此合并任何人物。 */
+export function relatedActor(tail: string) {
+  const prefix = /^(?:的(?!确)|(?:身边|身旁|身后|身前|旁边|面前|对面|附近|[^，。！？]{1,6}(?:来|走|回|去|着|过|见|救下))的)/u.exec(tail);
+  if (!prefix) return;
+  const noun = tail.slice(prefix[0].length);
+  for (let n = Math.min(4, noun.length); n > 0; n--) {
+    const term = noun.slice(0, n);
+    if (parseTerm(term)) return term;
+  }
+  return noun.match(/^(?:亲属|家属|父母|孩子|兄弟|姐妹|亲人|邻居|同伴|同事|同学|朋友|助手|助理|秘书|司机|保镖|老师|学生|下属|领导|上司|老板|记者|律师|医生|病人|徒弟|师父|男友|女友|伴侣|人(?!生|物|格|品|缘|情|名))/u)?.[0];
+}
+
+function actionOfAnother(who: string, detail: string, evidence: string) {
+  const compact = (s: string) => normalize(s).replace(/[了的着]/gu, '');
+  if (detail.startsWith('的') || compact(detail).length < 2) return false;
+  const matches = evidence.split(/[，,。！？；;\r\n]/u).filter((s) => s.includes(who) && compact(s).includes(compact(detail)));
+  return matches.length > 0 && matches.every((s) => {
+    const rest = s.slice(s.lastIndexOf(who) + who.length);
+    return !!relatedActor(rest) && !compact(rest).startsWith(compact(detail));
+  });
+}
+
 function entityMismatch(state: State, text: string, evidence: string, verified: boolean): boolean {
   const cast = state.characters.flatMap(formsOf);
   if (changedBinding(text, evidence, cast) && /[，,。！？\n]/.test(evidence.trim().slice(0, -1))) return true;
   const who = cast.find((name) => text.startsWith(name));
+  if (who && !evidence.includes(text)) {
+    const detail = text.slice(who.length);
+    if (actionOfAnother(who, detail, evidence)) return true;
+    const sense = detail.match(cognition)?.[0];
+    if (sense && detail.startsWith(sense) && (KNOW.test(evidence) || NO_KNOW.test(evidence))
+      && !heldKnowledge(state, text, evidence, formsOf(findCharacter(state.characters, who)!), verified, NO_KNOW.test(sense))) return true;
+  }
   const removeNames = (line: string) => cast.reduce((s, n) => s.replaceAll(n, ' '), line).replace(/^(?:\s|的|是|曾经|原来|现在|已经)+/, '');
   if (who && !evidence.includes(text) && !text.includes(evidence)) {
     const rest = removeNames(text);
@@ -351,34 +383,62 @@ function speechProof(source: Source, proof: { evidence: string; origin: Origin }
   }
 }
 
-/** 按认知动作之前的主语来分配知情状态。“林晚在场，周叙听清了”不能让两人都听清。 */
+// “甲从乙的录音里听清”里，乙是消息来源。只去掉明确的介词结构，保留原句作证。
+function withoutChannel(prefix: string) {
+  return prefix.replace(/(?:从|透过|借助|通过|在)[^，。！？；\r\n]{1,32}(?:里|中|上|那儿|那里|身旁|身边)(?:才|也|终于|已经)?$/u, '');
+}
+
+function jointSubject(before: string, names: string[], owner: string[]) {
+  const last = names[0]!;
+  const at = before.lastIndexOf(last);
+  if (!/^(?:两人|二人|两个人|他们|她们)?(?:都|均|一起|一同|同时|全都)(?:还|已|已经|终于|才)?$/u.test(before.slice(at + last.length))) return false;
+  const prefix = before.slice(0, at);
+  return names.some((n) => n !== last && (owner.includes(n) || owner.includes(last))
+    && ['与', '和', '同', '跟', '、', '及'].some((join) => prefix.endsWith(n + join)));
+}
+
+/** 每个认知动作单独找主语。“甲发现乙听清了口令”能说明乙听清，不能让甲也知道口令。 */
 function heldKnowledge(state: State, text: string, evidence: string, owner: string[], verified: boolean, unaware: boolean) {
   const cast = [...new Set([...state.characters.flatMap(formsOf), ...owner])].filter(Boolean);
   const clauses = [...evidence.matchAll(/[^。！？!?，,；;\r\n]+/gu)];
   const topic = owner.reduce((s, name) => s.replaceAll(name, ' '), text);
-  for (const match of clauses) {
+  for (const [k, match] of clauses.entries()) {
     const line = match[0];
-    const verb = line.match(unaware ? NO_KNOW : KNOW);
-    if (!verb || (!unaware && NO_KNOW.test(line))) continue;
+    const verbs = [...line.matchAll(cognition)];
+    if (!verbs.length || (pending(line) && !pending(text))) continue;
     const other = clauses.filter((m) => m !== match && (KNOW.test(m[0]) || NO_KNOW.test(m[0]))).map((m) => m[0]);
     if (detailElsewhere(topic, [line], other)) continue;
-    const before = line.slice(0, verb.index);
-    // “差点听清”不能置为知情。“知道某人打算回家”也不能省略“打算”。
-    if (pending(before + verb[0]) || (pending(line) && !pending(text))) continue;
-    const names = cast.filter((n) => before.includes(n)).sort((a, b) => before.lastIndexOf(b) - before.lastIndexOf(a) || b.length - a.length);
-    if (!names.length) {
-      const earlier = evidence.slice(0, match.index);
-      const previous = subjectPrefix(earlier, line);
-      const omitted = /[，,]$/.test(earlier) && /^(?:但|却|才|终于|仍然?|也|还|始终|并|没有|从未|完全){0,4}(?:对[^，。]{1,30})?$/.test(before);
-      if (verified && (omitted || subjectPronoun.test(before)) && owner.some((name) => previous.includes(name))
-        && !cast.some((n) => !owner.includes(n) && previous.includes(n))) return true;
-      continue;
+    for (const [i, verb] of verbs.entries()) {
+      if (NO_KNOW.test(verb[0]) !== unaware) continue;
+      const prior = verbs[i - 1], next = verbs[i + 1];
+      if (prior && (!verified || NO_KNOW.test(prior[0]))) continue;
+      const before = withoutChannel(line.slice(prior ? prior.index + prior[0].length : 0, verb.index));
+      const after = line.slice(verb.index + verb[0].length, next?.index);
+      if (pending(before + verb[0]) || /是否|有没有|能否|究竟|到底|会不会/u.test(before) || /(?:没有|了吗|了没)$/u.test(after)) continue;
+      // 外层判断只在结论保留了“谁得知了什么”的情况下成立，不能把内层省掉。
+      if (next && !text.includes(after + next[0]) && !/^了?自己$/u.test(after)) continue;
+      if (/^的?(?:并非|并不是|不是|不再是)/u.test(after)) {
+        const actual = clauses[k + 1]?.[0].match(/^而是(.+)/u)?.[1];
+        const detail = topic.replace(cognition, '');
+        if (!actual || !commonPhrase(detail, actual) || detailElsewhere(detail, [actual], [after])) continue;
+      }
+      const names = cast.filter((n) => before.includes(n)).sort((a, b) => before.lastIndexOf(b) - before.lastIndexOf(a) || b.length - a.length);
+      if (!names.length) {
+        if (prior) continue;
+        const earlier = evidence.slice(0, match.index);
+        const previous = subjectPrefix(earlier, line);
+        const omitted = /[，,]$/.test(earlier) && /^(?:但|却|才|终于|仍然?|也|还|始终|并|没有|从未|完全){0,4}(?:对[^，。]{1,30})?$/.test(before);
+        if (verified && (omitted || subjectPronoun.test(before)) && owner.some((name) => previous.includes(name))
+          && !cast.some((n) => !owner.includes(n) && previous.includes(n))) return true;
+        continue;
+      }
+      const subject = names[0]!;
+      const rest = before.slice(before.lastIndexOf(subject) + subject.length);
+      if (relatedActor(rest) || /^的(?!确|双?[眼耳])/.test(rest) || /以为|让|告诉|提醒|看着|对着|并不确定/.test(rest)) continue;
+      if (verified && jointSubject(before, names, owner)) return true;
+      if (!owner.includes(subject) || /(?:对|让|告诉|问|向|瞒着|背着|替|和)\s*$/.test(before.slice(0, before.lastIndexOf(subject)))) continue;
+      return true;
     }
-    const subject = names[0]!;
-    const rest = before.slice(before.lastIndexOf(subject) + subject.length);
-    if (!owner.includes(subject) || /以为|让|告诉|提醒|看着|对着|并不确定/.test(rest)) continue;
-    if (/(?:对|让|告诉|问|向|瞒着|背着|替|和)\s*$/.test(before.slice(0, before.lastIndexOf(subject)))) continue;
-    return true;
   }
   return false;
 }
@@ -466,8 +526,8 @@ export function checkFact(state: State, source: Source, candidate: FactClaim, re
   if (kind === 'knows' || kind === 'unaware') {
     const owner = holder ? formsOf(holder) : [holderText ?? ''];
     const about = heldKnowledge(state, text, evidence, owner, verified, kind === 'unaware');
-    if (!holderText || !about || scope !== 'world' || (kind === 'knows' ? NO_KNOW.test(text)
-      : KNOW.test(text) && !NO_KNOW.test(text))) return reject('缺少该人物知情或不知情的明确证据');
+    const stated = text.match(cognition)?.[0];
+    if (!holderText || !about || scope !== 'world' || (stated && NO_KNOW.test(stated) !== (kind === 'unaware'))) return reject('缺少该人物知情或不知情的明确证据');
   } else if (scope === 'dream') kind = 'dream';
   const relevant = evidence.split(/[。！？!?，,；;\n]/).filter((s) => normalize(s).length >= 4 && normalize(s).includes(normalize(text)));
   if (kind === 'world') {
@@ -515,6 +575,10 @@ export function supersede(prev: Fact, fact: Fact, state: State): boolean {
   const subject = (text: string) => state.characters.find((c) => formsOf(c).some((n) => text.startsWith(n)));
   const was = subject(prev.text);
   const now = subject(fact.text);
+  if (was && was === now) {
+    const role = (s: string) => relatedActor(s.slice(formsOf(was).find((n) => s.startsWith(n))!.length));
+    if (role(prev.text) !== role(fact.text)) return false;
+  }
   if (was && now && was !== now && !/移交|交给|转交|转让|转给|接过|接手|夺走|抢走|易主/.test(fact.evidence)) return false;
   // 同一人的反证已用完全相同的原句撤销了悬念答案。可另存经复核的反证，保留原撤销记录。
   if (was && was === now && prev.until && prev.until.start === fact.origin.start && prev.until.end === fact.origin.end
@@ -651,7 +715,7 @@ export function supportedDescription(value: string, source: Source, name: string
     const phrase = match[0];
     if (!compact(phrase).includes(needle) || quantityConflict(claim, phrase)) continue;
     const clause = phrase.split(/[，,；;]/u).find((s) => compact(s).includes(needle)) ?? phrase;
-    if (pending(clause) && !pending(claim)) continue;
+    if ((pending(clause) && !pending(claim)) || actionOfAnother(name, claim, clause)) continue;
     // “甲是乙的姐姐”不可把“姐姐”写到乙的资料里。
     if (clause.includes(name + '的' + claim) && other(clause) && !mutual.test(claim)) continue;
     const before = source.text.slice(Math.max(0, match.index - 95), match.index);

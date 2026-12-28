@@ -5,7 +5,7 @@ import type { Check } from './metrics.js';
 import type { Turn } from './book.js';
 import { quantityConflict } from './bindings.js';
 import { bigrams } from './retrieve.js';
-import { locate, modality, omittedDenial, prospective, type Source } from './world.js';
+import { locate, modality, omittedDenial, prospective, relatedActor, type Source } from './world.js';
 import { unspokenQuote } from './narration.js';
 
 export interface Violation {
@@ -93,6 +93,7 @@ export function performedTurns(src: Source, turn: Turn, records: Turn[], cast: s
       const clause = (left + evidence).trim().replace(/^(?:于是|因此|后来|随即|随后|这时|最终|但是|然而|最后)/u, '');
       const subject = names.find((n) => clause.startsWith(n));
       if (who && subject && who !== subject && !aliases.some((a) => a.includes(who) && a.includes(subject))) continue;
+      if (who && subject && relatedActor(goal.slice(who.length)) !== relatedActor(clause.slice(subject.length))) continue;
       if (omittedDenial.test(left) || prospective.test(left) || /(?:想要|准备)(?:再|真的|立刻|亲自)?$/u.test(left)) continue;
       if (!speech.test(goal) && /(?:命令|吩咐|要求|劝说|嘱咐|请求|责令)/u.test(clause)) continue;
       if (/拒绝|不肯|不答应/.test(goal) && /同意|答应|接受/.test(evidence) && !/拒绝|不肯|不答应/.test(evidence)) continue;

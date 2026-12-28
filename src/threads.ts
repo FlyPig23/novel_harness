@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { Change, Hook, HookEvent, State, Origin } from './book.js';
 import { clip, normalize } from './text.js';
 import { formsOf } from './relations.js';
-import { claimProof, ground, invalidateDescriptions, locate, modality, omittedDenial, prospective, quoteSpan, unspokenEvidence, type Rejection, type Source } from './world.js';
+import { claimProof, ground, invalidateDescriptions, locate, modality, omittedDenial, prospective, quoteSpan, relatedActor, unspokenEvidence, type Rejection, type Source } from './world.js';
 
 export const UpdateSchema = z.object({
   id: z.string(), part: z.number().int(), kind: z.enum(['progress', 'answer', 'retract']),
@@ -139,6 +139,7 @@ export function completedAnswer(question: string, text: string, proof: { origin:
   if (/谁|何人|身份/.test(question)) {
     if (/(?:并非|不是|不可能是|排除|排除了|不会是|从来不是|绝非|并非是|不可能就是)\s*$/.test(left)
       || /^(?:不是|并非|不可能|排除)/.test(text)) return false;
+    if (!/(?:谁|何人)的/u.test(question) && relatedActor(right)) return false;
     const disputed = contradictedActor(question, text, evidence, people);
     if (disputed) return false;
     if (disputed === undefined && !deniedAction.test(question) && !/(?:谁|何人)(?:没|未|不)/.test(question)

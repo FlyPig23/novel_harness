@@ -39,6 +39,81 @@ async function save(book: Book, text: string, raw: Extract, checks: ReturnType<t
 
 describe('记忆的原文、人物视角和有效期', () => {
   it.each([
+    ['林晚的妹妹听清了船库口令', '', ''],
+    ['林晚身旁的人听清了船库口令', '', ''],
+    ['林晚带来的记者听清了船库口令', '', ''],
+    ['林晚的妹妹没有听清船库口令', '', ''],
+    ['林晚发现周叙听清了船库口令', '周叙', ''],
+    ['周叙发现林晚听清了船库口令', '林晚', ''],
+    ['林晚的确听清了船库口令', '林晚', ''],
+    ['林晚和周叙都听清了船库口令', '林晚周叙', ''],
+    ['林晚与周叙都还没听清船库口令', '', '林晚周叙'],
+    ['林晚知道周叙还没听清船库口令', '', '周叙'],
+    ['林晚不知道周叙是否听清了船库口令', '', ''],
+    ['林晚让司机听清了船库口令', '', ''],
+    ['林晚听清的不是船库口令，而是屋外车声', '', ''],
+    ['林晚听清的不是屋外车声，而是船库口令', '林晚', ''],
+    ['林晚听不清船库口令', '', '林晚'],
+    ['林晚问周叙是否听清了船库口令', '', ''],
+    ['林晚问周叙听清船库口令没有', '', ''],
+    ['林晚站在旁边，周叙没听清船库口令', '', '周叙'],
+    ['林晚终于从周叙的录音里听清了船库口令', '林晚', ''],
+    ['周叙从林晚手里拿走的录音机里听清了船库口令', '周叙', ''],
+  ])('按认知动作分清当事人、旁观者和消息来源 %s', (evidence, heard, missed) => {
+    const state = emptyState();
+    state.characters = ['林晚', '周叙'].map((name) => ({ name, traits: '', status: '', firstScene: 1, lastScene: 1 }));
+    for (const { name: holder } of state.characters) {
+      for (const [kind, group] of [['knows', heard], ['unaware', missed]] as const) {
+        const text = holder + (kind === 'knows' ? '听清了' : '没听清') + '船库口令';
+        const record = checkFact(state, origin(evidence), { holder, text, evidence, kind }, [], true);
+        expect(!!record, text).toBe(group.includes(holder));
+      }
+    }
+  });
+
+  it('知道别人没有听清，不代表自己知道口令。两个层次保留在同一处证据里', () => {
+    const state = emptyState();
+    state.characters = ['林晚', '周叙'].map((name) => ({ name, traits: '', status: '', firstScene: 1, lastScene: 1 }));
+    const evidence = '林晚知道周叙没听清口令';
+    const claim = { kind: 'knows' as const, holder: '林晚', text: evidence, evidence };
+    expect(checkFact(state, origin(evidence), claim, [], true)?.text).toBe(evidence);
+    expect(checkFact(state, origin(evidence), { ...claim, text: '林晚知道口令' }, [], true)).toBeUndefined();
+  });
+
+  it('名字后的亲属不能替本人搬家或受伤，也不能据此关闭投信人的悬念', () => {
+    const who = '林晚';
+    const start = '林晚住在青榕路六号';
+    const move = '林晚的母亲搬到了月桥街九号';
+    const person = { name: who, status: '', traits: '', aliases: [] };
+    const s = applyExtract(emptyState(), extract({
+      characters: [person], facts: [{ text: start, evidence: start, kind: 'world' }],
+    }), start, 1, 'imported').next;
+    const source = { ...origin(move), index: 2, revision: 'r2' };
+    const actual = checkFact(s, source, { text: move, evidence: move, kind: 'world' }, [], true)!;
+    expect(supersede(s.facts[0]!, actual, s)).toBe(false);
+    expect(s.facts[0]?.until).toBeUndefined();
+    for (const [evidence, status, ok] of [
+      ['林晚的母亲摔断了腿', '摔断了腿', false],
+      ['林晚的腿受伤了', '受伤了', true],
+      ['林晚的确摔断了腿', '摔断了腿', true],
+      ['林晚在回家的路上摔断了腿', '摔断了腿', true],
+      ['林晚的司机住在旧城', '住在旧城', false],
+      ['林晚的父亲听清了口令', '听清了口令', false],
+    ] as const) {
+      const ex = extract({ characters: [{ ...person, status }], facts: [{ text: who + status, evidence, kind: 'world' }] });
+      const next = applyExtract(s, ex, evidence, 2, 'imported').next;
+      expect(next.characters[0]?.status, evidence).toBe(ok ? status : '');
+      expect(next.facts.length, evidence).toBe(ok ? 2 : 1);
+    }
+    const text = '林晚的妹妹投了匿名信';
+    const src = origin(text);
+    const answered = (q: string, name: string) => completedAnswer(q, name, locate(src, text)!, src, s.characters);
+    expect(answered('谁投了匿名信？', who)).toBe(false);
+    expect(answered('谁的妹妹投了匿名信？', who)).toBe(true);
+    expect(answered('谁投了匿名信？', '林晚的妹妹')).toBe(true);
+  });
+
+  it.each([
     ['两声长鸣是“停船”与“收网”的信号。', '“停船”与“收网”的信号', 'world'],
     ['她的口令是“雨过天青”。', '雨过天青', 'world'],
     ['所谓的“烟雾”只是水汽。', '所谓的“烟雾”只是水汽', 'world'],
