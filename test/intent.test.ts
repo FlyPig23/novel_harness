@@ -5,6 +5,7 @@ import { Book, emptyState } from '../src/book.js';
 import { changedBinding, quantityConflict } from '../src/bindings.js';
 import { callWindow, directionViolations, mentionsCallWindow, mistakenEndingCheck, paragraphToRepair, performedTurns, phraseCounts, questionLimit, speakerSpelling, stopAtEnding, topicChecks, trimEndingCue } from '../src/intent.js';
 import { assistProblems, checkScene, failedSceneOf, writeNextScene } from '../src/pipeline.js';
+import { askBook } from '../src/session.js';
 import { cleanup, fake, tempDir } from './helpers/audit-s.js';
 
 afterEach(cleanup);
@@ -148,6 +149,9 @@ describe('作者原话贯穿写作与验收', () => {
     ['林晚交出合同原件', '小晚交出合同原件。', '小晚交出合同原件', true],
     ['林晚拒绝签字', '林晚答应签字。', '林晚答应签字', false],
     ['林晚拒绝签字', '林晚拒绝签字。', '林晚拒绝签字', true],
+    ['林晚询问值班记录，周叙拒绝查档', '林晚询问值班记录。', '林晚询问值班记录。', false],
+    ['林晚催周叙交出原件，周叙交出原件', '林晚催周叙交出原件。', '林晚催周叙交出原件。', false],
+    ['林晚询问值班记录，周叙拒绝查档', '林晚询问值班记录。周叙拒绝查档。', '林晚询问值班记录。周叙拒绝查档。', true],
   ] as const)('计划中的行动要由本人完成 %s / %s / %s', (result, text, quote, ok) => {
     const src = { text, index: 1, offset: 0, revision: '定稿' };
     const goal = { choice: '', cost: '', result };
@@ -529,6 +533,27 @@ describe('数字的归属和引号内的否定', () => {
 });
 
 describe('对照场次计划验收', () => {
+  it.each(['林晚在雨声中执行了指令。', '通话结束时，林晚沉默不语。'])('不能靠摘要提前写出下一场的动作 %s', async (summary) => {
+    const book = await seed(0);
+    const last = '“你把照片倒过来。”';
+    const draft = await fixture() + '\n' + last;
+    const llm = fake(plan, draft, { checks: [] }, { ...ex, summary });
+    const scene = await writeNextScene(book, llm, { direction: ending });
+    expect(scene.rejected).toContainEqual(expect.objectContaining({ kind: '摘要', text: summary }));
+    const stored = (await book.state()).scenes[0]!.summary;
+    expect(stored).toContain(last);
+    expect(stored.length).toBeLessThanOrEqual(160);
+    expect((await book.sceneText(1)).trim()).toBe(draft);
+    const follow = fake('还没有。', plan, await readFile('test/fixtures/opening.txt', 'utf8'), { checks: [] }, ex);
+    await askBook(book, follow, '林晚做了什么？');
+    await writeNextScene(book, follow, { direction: '接着写。' });
+    for (const step of ['ask', 'plan', 'write-1', 'check-1']) {
+      const full = follow.calls.find((call) => call.step === step)!.prompt;
+      expect(full).not.toContain(summary);
+      expect(full).toContain(stored);
+    }
+  });
+
   it('末句完整时按指定位置停笔，裁判说后面还有文字也要回到原稿核实', async () => {
     const book = await seed(0);
     const final = (await fixture()) + '\n“你把照片倒过来。”';

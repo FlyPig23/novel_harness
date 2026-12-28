@@ -1,5 +1,5 @@
 /** 作者可以自由描述方向。这里只拦有明确原话、数值或正文证据的冲突。 */
-import { clip, numbersGrounded, numbersNotIn } from './text.js';
+import { clip, normalize, numbersGrounded, numbersNotIn } from './text.js';
 import { z } from 'zod';
 import type { Check } from './metrics.js';
 import type { Turn } from './book.js';
@@ -70,6 +70,20 @@ const actions = [
   /记下|抄下|记录|写下|写在|写上|记在|记到|记住/u,
 ];
 
+/** 一份引文里的同一段文字不能同时证明“甲催乙交出原件”和“乙交出原件”。 */
+function separateActions(parts: string[], evidence: string) {
+  if (parts.length < 2) return true;
+  const line = normalize(evidence);
+  let start = 0;
+  for (const part of parts) {
+    const detail = normalize(part);
+    const at = line.indexOf(detail, start);
+    if (at < 0) return false;
+    start = at + detail.length;
+  }
+  return true;
+}
+
 /** 计划和证据要指向同一个动作或事物。人在场、发出命令、担心某件事都不证明后果已发生。 */
 export function performedTurns(src: Source, turn: Turn, records: Turn[], cast: string[], aliases: string[][] = []) {
   const names = [...new Set(cast)].filter((n) => n.length >= 2).sort((a, b) => b.length - a.length);
@@ -84,10 +98,14 @@ export function performedTurns(src: Source, turn: Turn, records: Turn[], cast: s
     const dialogue = speech.test(action);
     const who = names.find((n) => goal.startsWith(n));
     const terms = new Set(content(goal));
+    // 规划有时把两个人先后做的事塞在同一格。只摘到前一个人的话不能给整格打勾。
+    const parts = goal.split(/[，,；;。！!？?]/u).map((s) => s.trim()).filter((s) =>
+      names.some((n) => s.startsWith(n) && s.length >= n.length + 2));
     for (const record of records) {
       const proof = locate(src, record[field]);
       if (!proof) continue;
       const { origin, evidence } = proof;
+      if (!separateActions(parts, evidence)) continue;
       const mode = modality(src, origin, evidence);
       if (mode === 'dream' || mode === 'uncertain' || mode === 'belief') continue;
       // 摘录可能恰好略去了主语、“没有”、“要求某人”等词。把当前分句开头带回来核对。
@@ -187,6 +205,32 @@ const utterance = /(?:逐字(?:写|保留|照抄|说出)|原样(?:写[下出]?|�
 const keepLine = /(?:不要|不许|不得|不能|禁止|别)(?:让[^，。！？\n]{1,10})?(?:提前|中途|先|就此)?(?:挂(?:断|掉|了)?(?:电话|听筒)|挂断(?=[，。！？\n]|$)|结束通话)|(?:电话|通话)(?:始终|一直|仍然?|要|保持|必须|最后|还|得|都|是|继续)*(?:通着|接通状态|保持接通|没有挂断|不能断)|整场留在电话中/;
 const ended = /(?:挂断|挂掉|挂了)(?:了|这通|手里的)?(?:电话|手机|听筒)?|(?:电话|通话|线路)(?:突然|已经|就|被)?(?:中断|结束|断了|切断|挂了)|(?:只剩下?|传来|响起|[一二两三几数]声|变成了?)[^。！？”\n]{0,10}忙音(?!般|似的|一样|一样的)|(?:电话|听筒|耳边)[^。！？”\n]{0,9}忙音(?!般|似的|一样)/gu;
 const disclaim = /(?:没|没有|还没|未|并未|不曾|不敢|不会|不要|不许|不能|想|要|别|差点|差一点|险些|正要|等他|如果|上次|昨天|才没有|拒绝|阻止|以为)(?:就|去|再|把|真|立刻|直接|让他|让她|听到|听见|传来|响起|等到|任何|一声){0,4}$/;
+
+/** 摘要可能把“我先挂了”写成通话已结束，把一句命令写成对方已经照做。
+ * 这类会改变下一场起点的结果需要在叙述里另有依据。证据不足时交回原文。 */
+export function unsupportedOutcome(summary: string, source: Source, cast: string[][]) {
+  const comply = /照(?:着)?[办做]|依言|执行[了过]?(?:他|她|对方)?的?(?:命令|指令|指示)|服从了?(?:命令|指示)/gu;
+  const close = /挂断(?:了)?(?:电话|手机|听筒)?|挂[了掉](?:了)?(?:电话|手机|听筒)|(?:通话|电话)(?:突然|已|已经|就此|随即)?(?:中断|结束|断了|挂了|被切断)|结束了?通话/gu;
+  const prefix = (text: string, i: number) => text.slice(Math.max(0, i - 36), i).split(/[，,。！？!?\n“”]/u).at(-1)!;
+  const asserted = (text: string, pattern: RegExp) => [...text.matchAll(pattern)].filter((m) => {
+    const left = prefix(text, m.index);
+    return !disclaim.test(left) && !omittedDenial.test(left) && !prospective.test(left)
+      && !/(?:要求|命令|希望|请求|让|能否|是否|答应|拒绝|假装|催促|如果|问|等着|准备|以为|自称|说要)[^后]{0,10}$/u.test(left)
+      && !/^(?:前|之前|吗|[?？]|的话|的打算|的念头)/u.test(text.slice(m.index + m[0].length));
+  });
+  const actor = (text: string, i: number) => {
+    const left = prefix(text, i);
+    return cast.find((forms) => forms.some((name) => left.startsWith(name) && !relatedActor(left.slice(name.length))));
+  };
+  const happened = (pattern: RegExp, owner?: string[]) => asserted(source.text, pattern).some((m) => {
+    if (owner && actor(source.text, m.index) !== owner) return false;
+    const start = source.offset + m.index;
+    const at = { scene: source.index, revision: source.revision, start, end: start + m[0].length };
+    return modality(source, at, m[0]) === 'world';
+  });
+  if (asserted(summary, close).length && !happened(close) && !happened(/忙音(?!般|似的|一样)/gu)) return '通话已经结束';
+  if (asserted(summary, comply).some((m) => !happened(comply, actor(summary, m.index)))) return '人物已经照做';
+}
 
 /** 只在作者限制了询问范围时，请检查者逐句核对实际问了什么。 */
 export const questionLimit = (direction: string) => direction.match(/(?<![不别])只(?:能|许|可|准)?(?:追问|询问|问及|问|打听)[^，。！？；\n]{2,50}/u)?.[0];

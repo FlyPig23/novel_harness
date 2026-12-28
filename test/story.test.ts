@@ -235,6 +235,34 @@ describe('记忆的原文、人物视角和有效期', () => {
     expect(next.scenes[0]!.summary).toContain('未通过核对');
   });
 
+  it.each([
+    ['“你把照片倒过来。”', '林晚在雨声中执行指令。', false],
+    ['“好，我照做。”林晚没有动。', '林晚照做了。', false],
+    ['周叙要求林晚照做。', '林晚照做。', false],
+    ['周叙照做了。', '林晚照做。', false],
+    ['林晚只是答应照做。', '林晚执行了命令。', false],
+    ['林晚没有照做。', '林晚执行了指示。', false],
+    ['周叙说：“去开门。”林晚没有动。', '周叙要求她照做。', true],
+    ['“请你开门。”\n小晚依言开了门。', '林晚照做了。', true],
+    ['林晚执行了命令。', '林晚听到命令后照做了。', true],
+    ['他只是握着手机。', '通话结束时她在门口。', false],
+    ['“我先挂了。”她没有挂断电话。', '电话挂了。', false],
+    ['“别挂断电话。”他叮嘱她。', '林晚挂断了电话。', false],
+    ['她正准备挂断电话。', '林晚挂断了电话。', false],
+    ['林晚梦见通话结束了。', '通话结束了。', false],
+    ['手机里传来轻微的呼吸声。', '林晚没有挂断电话。', true],
+    ['他握着手机。', '她要求他挂断电话。', true],
+    ['听筒里传来短促的忙音。', '通话结束了。', true],
+    ['“再见。”\n周叙挂掉了手机。', '通话结束了。', true],
+  ] as const)('摘要里的结果要有完成的动作，分清意图、口头答应和执行人 %s', (text, summary, ok) => {
+    const state = emptyState();
+    state.characters = ['林晚', '周叙'].map((name, i) => ({ name, aliases: i ? [] : ['小晚'],
+      firstScene: 1, lastScene: 1, traits: '', status: '' }));
+    const { next, rejected } = applyExtract(state, extract({ summary }), text, 1, 'imported', undefined, undefined, undefined, { offset: 27 });
+    expect(next.scenes[0]!.summary).toBe(ok ? summary : '（原文节选）' + text.replace('\n', ' '));
+    expect(rejected.filter((e) => e.kind === '摘要')).toHaveLength(ok ? 0 : 1);
+  });
+
   it('以原稿的 UTF-16 区间定位，不能模糊匹配、拼接或漏掉负号', () => {
     const s = origin('🧷  写着：-15℃。\r\n  字迹已经褪色。');
     const p = locate(s, '写着：-15℃。字迹已经褪色。')!;
