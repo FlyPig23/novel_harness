@@ -44,6 +44,8 @@ bin/nh export ./my-book -o manuscript.txt
 <details>
 <summary>Optional settings and model servers</summary>
 
+For books created with an earlier version, run `bin/nh rebuild-memory ./my-book` to have the model reread each scene. This keeps your prose intact and backs up the old notes and undo history in `trash/`.
+
 Set `retrievalModel` in the book’s `book.json` to have a model on the same server pick relevant facts. Leave it blank for the default search. Set `extractionCache` to `false` to turn off the editing cache.
 
 The default server is Ollama on your machine. In `book.json`, `baseUrl` sets the server address and `apiKeyEnv` names the environment variable that holds your API key. For addresses outside `127.0.0.1`, `localhost` and `[::1]`, list the servers you trust in `NH_ALLOW_REMOTE`.

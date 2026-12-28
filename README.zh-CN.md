@@ -42,6 +42,8 @@ bin/nh export ./my-book -o 灯塔.txt
 <details>
 <summary>可选设置和模型服务</summary>
 
+旧版本建的书，可以用 `bin/nh rebuild-memory ./my-book` 让模型逐场重读。正文原样保留，旧记忆和撤回快照会备份到 `trash/`。
+
 要让同一服务上的另一个模型帮忙找旧线索，在书目录的 `book.json` 里把 `retrievalModel` 设成模型名。留空就用默认检索。`extractionCache` 设为 `false` 可以关闭改稿缓存。
 
 默认连接本机 Ollama。`book.json` 里的 `baseUrl` 是服务地址，`apiKeyEnv` 是存放密钥的环境变量名。连接 `127.0.0.1`、`localhost`、`[::1]` 以外的地址，需要用 `NH_ALLOW_REMOTE` 指定你信任的服务器。

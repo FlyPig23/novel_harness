@@ -11,6 +11,7 @@ import { NothingToStartFrom, failedSceneOf, importText, writeNextScene, type Pip
 import { checkGenre, genreCheckText } from './genre-check.js';
 import { KEPT_IS_YOURS, describeAction, parseInput, parseRange, runAction, statusText, withDraft, type Action, type ChatEvent } from './session.js';
 import { serve } from './server.js';
+import { rebuildMemory } from './manuscript.js';
 import { writeReport } from './report.js';
 import { countChars, repetition } from './text.js';
 
@@ -19,6 +20,7 @@ const HELP = `novel-harness：给本地小模型用的长篇写作工具
   init   <书的文件夹> --title 书名 [--from 旧稿.txt] [--model 模型]   新建一本书；给了旧稿就先导入
   import <书的文件夹> <旧稿.txt>                                      导入已有正文（调用模型提取人物、悬念、事实）
                                                                       中途出错的话，修好以后原样再运行一次，会从断的地方接着导
+  rebuild-memory <书的文件夹> [--model 模型]                          重读全书，更新记忆和撤回快照。正文不变，旧记忆备份到 trash/
   next   <书的文件夹> [-d 剧情方向] [-n 字数] [-k 场数] [--model 模型] 续写下一场（或连续 k 场；-d 的方向用于这 k 场中的每一场）
   polish <书的文件夹> <你写的.txt> [-d 要求] [--model 模型]            你自己写了下一场：照原稿润色，只改文字，不改内容
   expand <书的文件夹> <框架.txt> [-d 要求] [-n 字数] [--model 模型]     你写了下一场的框架：扩写成完整的一场，不加框架里没有的情节
@@ -222,6 +224,17 @@ async function main(argv: string[]): Promise<number> {
       if (!extra) { err('缺少要导入的 .txt 文件'); return 1; }
       const llm = await llmFor(book, v.model);
       err(importDone(await importText(book, llm, await readUserText(extra, v.encoding), printer())));
+      return 0;
+    }
+    case 'rebuild-memory': {
+      if (extra !== undefined || Object.keys(v).some((k) => k !== 'model')) {
+        err('用法：bin/nh rebuild-memory <书的文件夹> [--model 模型]');
+        return 1;
+      }
+      const count = await rebuildMemory(book, () => llmFor(book, v.model), (i, last) => {
+        err(`正在重读第 ${i} 场（全书至第 ${last} 场）`);
+      });
+      err(count ? `已重建 ${count} 场的记忆和撤回快照。正文未改，旧记忆在 trash/manuscript-*/ 里。` : '还没有正文，无需重建。');
       return 0;
     }
     case 'next': {

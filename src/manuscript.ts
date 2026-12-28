@@ -1,5 +1,5 @@
-import { readFile } from 'node:fs/promises';
-import { basename } from 'node:path';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { basename, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { recordParagraphEdit, syncAcceptance } from './acceptance.js';
 import { Book, emptyState, sceneRevision, StateSchema, type SceneMeta, type SceneTarget, type State } from './book.js';
@@ -17,6 +17,7 @@ export interface ParagraphChange {
 
 type ManuscriptChange =
   | { kind: 'edit'; paragraph: ParagraphChange }
+  | { kind: 'rebuild'; staging: string }
   | { kind: 'remove' | 'truncate'; expectedLast: SceneTarget };
 
 type RebuildProgress = (index: number, lastIndex: number) => void;
@@ -89,16 +90,21 @@ async function startingState(book: Book, current: State, position: number) {
 async function replayScene(book: Book, llm: Llm, before: State, original: SceneMeta, index: number, raw: string,
     relations: Awaited<ReturnType<typeof relationOptions>>, preserveMeta: boolean, sameText: boolean, pins: string[],
     priorPlan: Pick<SceneMeta, 'plannedHooks' | 'suggestedHooks'>,
-    pendingScenes: ReadonlyMap<number, string | null>): Promise<State> {
-  const { next } = await extractSceneState(book, llm, before, raw, index, original.source, relations, undefined, pins, {
+    pendingScenes: ReadonlyMap<number, string | null>, rebuild: boolean): Promise<State> {
+  const { next, rejected } = await extractSceneState(book, llm, before, raw, index, original.source, relations, undefined, pins, {
     revision: preserveMeta ? sceneRevision(original) : undefined, replay: true, pendingScenes,
   });
+  if (rebuild) {
+    const failed = rejected.find((r) => r.kind === '证据核对');
+    if (failed) throw new Error(`第 ${index} 场证据核对失败，保留旧记忆。${failed.reason}`);
+  }
   // 重放缺快照的前缀时，那里已经发布的场次没有改动；从编辑点起则生成新版本。
   const meta = next.scenes.at(-1)!;
   if (preserveMeta) next.scenes[next.scenes.length - 1] = original;
   else {
     meta.createdAt = original.createdAt;
     meta.direction = original.direction;
+    if (rebuild && original.metrics) meta.metrics = original.metrics;
     if (original.turn) meta.turn = original.turn;
     if (sameText && original.performed) meta.performed = original.performed.flatMap((proof) =>
       raw.slice(proof.origin.start, proof.origin.end) === proof.evidence
@@ -115,6 +121,12 @@ async function replayScene(book: Book, llm: Llm, before: State, original: SceneM
   return next;
 }
 
+async function stageHistory(dir: string, index: number, state: State) {
+  const path = join(dir, index + '.json');
+  await writeFile(path, JSON.stringify(state), { flag: 'wx', mode: 0o600 });
+  return async () => JSON.parse(await readFile(path, 'utf8')) as State;
+}
+
 async function changeManuscript(book: Book, makeLlm: () => Promise<Llm>, target: SceneTarget, change: ManuscriptChange, onRebuild?: RebuildProgress): Promise<void> {
   await book.withWriteLock(async (locked) => {
     const current = await locked.state();
@@ -123,13 +135,14 @@ async function changeManuscript(book: Book, makeLlm: () => Promise<Llm>, target:
     if (sceneRevision(current.scenes[pos]!) !== target.revision) fail(409, '这场正文已变化，请刷新后再试。');
     const last = current.scenes.at(-1)!;
     const scenes = new Map<number, string | null>();
-    const history = new Map<number, State | null>();
+    const originals = new Map<number, string>();
+    const history = new Map<number, State | null | (() => Promise<State>)>();
     if (change.kind === 'edit') {
       const raw = await sceneTextOf(locked, target.index);
       const edited = replaceParagraph(raw, change.paragraph);
       if (edited === raw) return;
       scenes.set(target.index, edited);
-    } else {
+    } else if (change.kind !== 'rebuild') {
       if (last.index !== change.expectedLast.index || sceneRevision(last) !== change.expectedLast.revision) {
         fail(409, '书稿结尾已变化，请刷新后重新选择删除范围。');
       }
@@ -137,10 +150,10 @@ async function changeManuscript(book: Book, makeLlm: () => Promise<Llm>, target:
       for (const s of removed) { scenes.set(s.index, null); history.set(s.index, null); }
     }
 
-    const base = await startingState(locked, current, pos);
+    const base = change.kind === 'rebuild' ? { position: 0, state: emptyState() } : await startingState(locked, current, pos);
     /** 这次改动以后，原来的第 scene 场是第几场；那一场不在了返回 null */
     const moveScene = (scene: number): number | null => {
-      if (change.kind === 'edit') return scene;
+      if (change.kind === 'edit' || change.kind === 'rebuild') return scene;
       if (change.kind === 'truncate') return scene < target.index ? scene : null;
       if (scene === target.index) return null;
       const at = current.scenes.findIndex((s) => s.index === scene);
@@ -148,7 +161,7 @@ async function changeManuscript(book: Book, makeLlm: () => Promise<Llm>, target:
     };
     // 快照里没有作者后来删掉、放回去的事实和悬念：换成现在的删除记录，场次号按这次改动挪好。
     // 要重新提取的场次，它们的删除记录留着：从同一句原文再提取出来的那一条不收（见 removed.ts 的 removedAgain）
-    const gone = change.kind === 'edit' ? current.removed : moveRemoved(current.removed, moveScene);
+    const gone = change.kind === 'edit' || change.kind === 'rebuild' ? current.removed : moveRemoved(current.removed, moveScene);
     let state = rebase(base.state, gone, current.scenes[base.position]!.index, true);
     const end = change.kind === 'truncate' ? pos : current.scenes.length;
     const keptCount = change.kind === 'remove' ? end - 1 : end;
@@ -161,8 +174,9 @@ async function changeManuscript(book: Book, makeLlm: () => Promise<Llm>, target:
       const moved = change.kind === 'remove' && i > pos;
       const index = moved ? current.scenes[i - 1]!.index : original.index;
       const text = change.kind === 'edit' && i === pos ? scenes.get(index)! : await sceneTextOf(locked, original.index);
+      if (change.kind === 'rebuild') originals.set(index, text);
       if (moved) scenes.set(index, text);
-      history.set(index, state);
+      history.set(index, change.kind === 'rebuild' ? await stageHistory(change.staging, index, state) : state);
       llm ??= await makeLlm();
       if (relations === undefined) relations = await relationOptions(locked, await locked.config());
       onRebuild?.(index, finalIndex);
@@ -184,13 +198,39 @@ async function changeManuscript(book: Book, makeLlm: () => Promise<Llm>, target:
         const kept = state.hooks.filter((h) => old.some((r) => moveScene(r.opened) === h.opened && sameHookReextracted(r, h)));
         if (kept.length) priorPlan[field] = kept.map((h) => h.id);
       }
-      state = await replayScene(locked, llm, state, original, index, text, relations, i < pos, i !== pos, pins, priorPlan, scenes);
+      state = await replayScene(locked, llm, state, original, index, text, relations, i < pos,
+        i !== pos || change.kind === 'rebuild', pins, priorPlan, scenes, change.kind === 'rebuild');
       if (change.kind === 'edit' && i === pos) {
         const { original: prior, replacement, focusMs } = change.paragraph;
         recordParagraphEdit(state.scenes.at(-1)!, prior, replacement, focusMs);
       }
     }
+    if (change.kind === 'rebuild') {
+      // 写锁拦不住外部编辑器。全书重读可能花很久，发布前再确认引文仍能在原稿中找到。
+      if (!isDeepStrictEqual(current, await locked.state())) fail(409, '重建期间书的状态发生了变化，未覆盖已有记忆。');
+      for (const [index, original] of originals) {
+        if (await sceneTextOf(locked, index) !== original) fail(409, `重建期间第 ${index} 场的原文发生了变化，未覆盖已有记忆。`);
+      }
+    }
     await locked.replaceManuscript({ scenes, history, state });
+  });
+}
+
+/** 只替换记忆和撤回快照。正文文件不参与写入，完整验证以后才通过改稿事务发布。 */
+export function rebuildMemory(book: Book, makeLlm: () => Promise<Llm>, onRebuild?: RebuildProgress): Promise<number> {
+  return book.withWriteLock(async (locked) => {
+    const { scenes } = await locked.state();
+    const first = scenes[0];
+    if (!first) return 0;
+    await locked.assertControlDocsReadable();
+    const staging = await mkdtemp(join(locked.dir, '.nh-rebuild-'));
+    try {
+      const target = { index: first.index, revision: sceneRevision(first) };
+      await changeManuscript(locked, makeLlm, target, { kind: 'rebuild', staging }, onRebuild);
+      return scenes.length;
+    } finally {
+      await rm(staging, { recursive: true, force: true });
+    }
   });
 }
 

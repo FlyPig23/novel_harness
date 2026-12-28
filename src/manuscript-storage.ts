@@ -160,7 +160,7 @@ export async function recoverManuscript(dir: string): Promise<void> {
 }
 
 /** changes 按正文、撤回快照、完整状态的顺序排列。发布和恢复都只碰这些文件。 */
-export async function publishManuscript(dir: string, changes: Map<string, string | null>): Promise<void> {
+export async function publishManuscript(dir: string, changes: ReadonlyMap<string, string | null | (() => Promise<string>)>): Promise<void> {
   const id = randomUUID();
   const archive = archivePath(dir, id);
   await setPhase(dir, id, 'preparing');
@@ -191,7 +191,7 @@ export async function publishManuscript(dir: string, changes: Map<string, string
         await rm(target, { force: true });
       } else {
         await mkdir(dirname(target), { recursive: true });
-        await writeAtomic(target, contents);
+        await writeAtomic(target, typeof contents === 'function' ? await contents() : contents);
       }
     }
     await setPhase(dir, id, 'idle');

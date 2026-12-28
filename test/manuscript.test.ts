@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createModels, fauxAssistantMessage, fauxProvider } from '@earendil-works/pi-ai';
@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Book, sceneRevision, type SceneMeta, type State } from '../src/book.js';
 import { acceptanceStats, recordParagraphEdit } from '../src/acceptance.js';
 import { Llm } from '../src/llm.js';
-import { editParagraph, removeScene, truncateScenes } from '../src/manuscript.js';
+import { editParagraph, rebuildMemory, removeScene, truncateScenes } from '../src/manuscript.js';
 import { applyExtract, writeNextScene, type Extract } from '../src/pipeline.js';
 
 const oldLine = '　铜钥匙藏在信封里。 ';
@@ -43,6 +43,87 @@ beforeEach(async () => {
   before = await book.state();
 });
 afterEach(async () => { if (book) await rm(book.dir, { recursive: true, force: true }); });
+
+it('旧书记忆从正文重建，原稿字节、作者采纳、改稿统计和删除记录保留，之前的快照另存', async () => {
+  const old = await book.updateState((s) => {
+    s.scenes[0]!.acceptedAt = '采纳时间';
+    s.scenes[1]!.manualEdits = { count: 1, touched: 10 };
+    s.facts[0]!.text = '旧记忆中的错误结论';
+    s.removed = { facts: [s.facts.pop()!], hooks: [] };
+    return s;
+  });
+  const previous = await readFile(book.historyPath(3));
+  const originals = await Promise.all([1, 2, 3].map((i) => readFile(book.scenePath(i))));
+  const progress = vi.fn();
+  const model = fake(makeExtract('她下了夜班的轮渡。'), makeExtract(oldLine.trim()), makeExtract(after));
+  expect(await rebuildMemory(book, async () => model, progress)).toBe(3);
+  expect(progress.mock.calls).toEqual([[1, 3], [2, 3], [3, 3]]);
+  const saved = await book.state();
+  expect(saved.facts.map((f) => f.text)).toEqual(['她下了夜班的轮渡。', oldLine.trim()]);
+  expect(saved.removed?.facts.map((f) => f.text)).toEqual([after]);
+  expect(saved.scenes[0]?.acceptedAt).toBe('采纳时间');
+  expect(saved.scenes[1]?.manualEdits).toEqual({ count: 1, touched: 10 });
+  for (const [i, scene] of saved.scenes.entries()) {
+    expect(await readFile(book.scenePath(scene.index))).toEqual(originals[i]);
+    expect(scene.metrics).toEqual(old.scenes[i]?.metrics);
+    expect(scene.direction).toBe(old.scenes[i]?.direction);
+    expect(scene.revision).not.toBe(old.scenes[i]?.revision);
+  }
+  expect(saved.facts[1]?.origin).toMatchObject({ scene: 2, revision: saved.scenes[1]!.revision, start: raw.indexOf(oldLine.trim()) });
+  const dir = join(book.dir, 'trash');
+  const backup = (await readdir(dir)).find((s) => s.startsWith('manuscript-'))!;
+  expect(JSON.parse(await readFile(join(dir, backup, 'state.json'), 'utf8'))).toEqual(old);
+  expect(await readFile(join(dir, backup, 'history', '0003.json'))).toEqual(previous);
+  expect((await readdir(book.dir)).filter((s) => s.startsWith('.nh-rebuild-'))).toEqual([]);
+  await book.undo();
+  expect((await book.state()).facts).toEqual(saved.facts);
+  await book.undo();
+  expect((await book.state()).facts).toEqual(saved.facts.slice(0, 1));
+});
+
+it('整书重读时用户从外部改了前文，旧的引文不能发布，保留外部修改', async () => {
+  const model = fake(makeExtract('她下了夜班的轮渡。'), makeExtract(oldLine.trim()), makeExtract(after));
+  const replacement = '临时调班，她留下来值夜。';
+  const previous = await readFile(book.historyPath(3));
+  const extract = model.json.bind(model);
+  let calls = 0;
+  model.json = async (...args) => {
+    if (++calls === 2) await writeFile(book.scenePath(1), replacement);
+    return extract(...args);
+  };
+  await expect(rebuildMemory(book, async () => model)).rejects.toThrow('第 1 场的原文发生了变化');
+  expect(await book.sceneText(1)).toBe(replacement);
+  expect(await book.state()).toEqual(before);
+  expect(await readFile(book.historyPath(3))).toEqual(previous);
+});
+
+it.each(['提取', '复核', '准备的快照损坏'])('旧书重建遇到%s失败，正文、记忆、撤回记录逐字保留', async (step) => {
+  const paths = [book.statePath, ...[1, 2, 3].flatMap((i) => [book.historyPath(i), book.scenePath(i)])];
+  const stored = () => Promise.all(paths.map((p) => readFile(p, 'utf8')));
+  const original = await stored();
+  const first = makeExtract('她下了夜班的轮渡。');
+  const broken = ['bad JSON', 'bad JSON', 'bad JSON'];
+  const model = step === '提取' ? fake(first, ...broken)
+    : step === '复核' ? fake(first, { ...makeExtract(oldLine.trim()), facts: [{
+        text: '信封里藏着铜钥匙', evidence: oldLine.trim(), kind: 'world',
+      }] }, ...broken)
+    : fake(first, makeExtract(oldLine.trim()), makeExtract(after));
+  if (step === '准备的快照损坏') {
+    const publish = Book.prototype.replaceManuscript;
+    vi.spyOn(Book.prototype, 'replaceManuscript').mockImplementationOnce(async function(this: Book, changes) {
+      const staged = (await readdir(book.dir)).find((s) => s.startsWith('.nh-rebuild-'))!;
+      await writeFile(join(book.dir, staged, '2.json'), '{');
+      await publish.call(this, changes);
+    });
+  }
+  try {
+    await expect(rebuildMemory(book, async () => model)).rejects.toThrow(step === '复核' ? /证据核对失败/ : undefined);
+  } finally {
+    vi.restoreAllMocks();
+  }
+  expect(await stored()).toEqual(original);
+  expect((await readdir(book.dir)).filter((s) => s.startsWith('.nh-rebuild-'))).toEqual([]);
+});
 
 it('逐字替换指定段落，按新正文重建状态、后续版本和撤回快照', async () => {
   const clue = { text: '照片是谁留下的', evidence: newLine.trim() };

@@ -307,7 +307,8 @@ type RewriteMark = z.infer<typeof RewriteMarkSchema>;
 
 export interface ManuscriptChanges {
   scenes: Map<number, string | null>;
-  history: Map<number, State | null>;
+  /** 整书重建时逐份读取已经备好的快照，避免同时驻留所有历史版本。 */
+  history: ReadonlyMap<number, State | null | (() => Promise<State>)>;
   state: State;
 }
 
@@ -502,7 +503,7 @@ export class Book {
   /** 批量保存编辑过的正文及撤回快照，null 表示移入备份，正文原样落盘。 */
   async replaceManuscript(changes: ManuscriptChanges): Promise<void> {
     if (!this.holdsWriteLock) return this.withWriteLock((book) => book.replaceManuscript(changes));
-    const files = new Map<string, string | null>();
+    const files = new Map<string, string | null | (() => Promise<string>)>();
     const state = StateSchema.parse(changes.state);
     const indexes = new Set(state.scenes.map((s) => s.index));
     const slot = (i: number) => {
@@ -518,8 +519,10 @@ export class Book {
       if (indexes.has(i) !== previous.has(i) && !changes.scenes.has(i)) throw new Error(`缺少第 ${i} 场的正文变更`);
       if (!previous.has(i) && await exists(this.scenePath(i))) throw new Error(`第 ${i} 场已有未登记的正文，请先核对原稿。`);
     }
+    const serialize = (snapshot: State) => JSON.stringify(StateSchema.parse(snapshot), null, 2) + '\n';
     for (const [i, snapshot] of changes.history) {
-      files.set(`history/${slot(i)}.json`, snapshot === null ? null : JSON.stringify(StateSchema.parse(snapshot), null, 2) + '\n');
+      files.set(`history/${slot(i)}.json`, typeof snapshot === 'function'
+        ? async () => serialize(await snapshot()) : snapshot === null ? null : serialize(snapshot));
     }
     files.set('state.json', JSON.stringify(state, null, 2) + '\n');
     await publishManuscript(this.dir, files);

@@ -124,6 +124,25 @@ async function files() {
   return { dir, gbk: await put('旧稿-gbk.txt', GBK), utf8: await put('旧稿-utf8.txt', TEXT), put };
 }
 
+describe('整书重建记忆', () => {
+  it('空书和多余的输出参数都不调用模型，旧书可以主动重读', () => withModel(async (m) => {
+    const blank = await emptyBook(m.url);
+    const empty = await runCli(['rebuild-memory', blank.dir]);
+    expect(empty.status).toBe(0);
+    expect(empty.stderr).toContain('无需重建');
+    const book = await seededBook(m.url);
+    const original = await book.sceneText(1);
+    const refused = await runCli(['rebuild-memory', book.dir, '-o', 'other']);
+    expect(refused.status).toBe(1);
+    expect(m.seen).toHaveLength(0);
+    const result = await runCli(['rebuild-memory', book.dir]);
+    expect(result.status).toBe(0);
+    expect(result.stderr).toContain('已重建 1 场');
+    expect(m.seen.map((s) => s.step)).toEqual(['extract']);
+    expect(await book.sceneText(1)).toBe(original);
+  }));
+});
+
 describe('读作者的文件：解码', () => {
   it('UTF-8 原样返回，换行、缩进、空格一个字不改；只去掉开头的 BOM', () => {
     const raw = '　　第一章\r\n\r\n\t“你到底在哪里？”  \n她问。\uFFFD 这个字符正文里本来就有。\n\n';
