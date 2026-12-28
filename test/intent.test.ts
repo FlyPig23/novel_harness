@@ -20,6 +20,22 @@ const seed = async (maxRetries: number) => {
 };
 
 describe('作者原话贯穿写作与验收', () => {
+  it.each([
+    ['林晚交出合同原件', '周叙交出合同原件。', '周叙交出合同原件', false],
+    ['林晚交出合同原件', '周叙交出合同原件。', '交出合同原件', false],
+    ['林晚交出合同原件', '林晚没有交出合同原件。', '林晚没有交出合同原件', false],
+    ['林晚交出合同原件', '林晚没有交出合同原件。', '交出合同原件', false],
+    ['林晚交出合同原件', '警方要求林晚交出合同原件。', '林晚交出合同原件', false],
+    ['林晚交出合同原件', '小晚交出合同原件。', '小晚交出合同原件', true],
+    ['林晚拒绝签字', '林晚答应签字。', '林晚答应签字', false],
+    ['林晚拒绝签字', '林晚拒绝签字。', '林晚拒绝签字', true],
+  ] as const)('计划中的行动要由本人完成 %s / %s / %s', (result, text, quote, ok) => {
+    const src = { text, index: 1, offset: 0, revision: '定稿' };
+    const goal = { choice: '', cost: '', result };
+    const actual = performedTurns(src, goal, [{ ...goal, result: quote }], [...cast, '小晚'], [['林晚', '小晚']]);
+    expect(!!actual.length).toBe(ok);
+  });
+
   it('选择和后果各自取证，吩咐别人做事、想象的代价不能当作结果', () => {
     const turn = { choice: '周叙要求翻看照片', cost: '林晚暴露了报纸的位置', result: '林晚把照片倒过来' };
     const choice = '周叙要求她翻看照片';

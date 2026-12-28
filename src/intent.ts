@@ -14,7 +14,7 @@ export interface Violation {
 }
 
 /** 计划和证据要指向同一个动作或事物。人在场、发出命令、担心某件事都不证明后果已发生。 */
-export function performedTurns(src: Source, turn: Turn, records: Turn[], cast: string[]) {
+export function performedTurns(src: Source, turn: Turn, records: Turn[], cast: string[], aliases: string[][] = []) {
   const names = [...new Set(cast)].filter((n) => n.length >= 2).sort((a, b) => b.length - a.length);
   const content = (s: string) => bigrams(names.reduce((t, n) => t.replaceAll(n, ' '), s))
     .filter((g) => !/^(?:选择|可能|已经|之前|自己|终于|最终|决定|突然|开始|原本|最后|变成|失去|因此)$/.test(g));
@@ -22,6 +22,7 @@ export function performedTurns(src: Source, turn: Turn, records: Turn[], cast: s
   return (['choice', 'cost', 'result'] as const).flatMap((field) => {
     const goal = turn[field].trim();
     if (!goal) return [];
+    const who = names.find((n) => goal.startsWith(n));
     const terms = new Set(content(goal));
     for (const record of records) {
       const proof = locate(src, record[field]);
@@ -29,13 +30,22 @@ export function performedTurns(src: Source, turn: Turn, records: Turn[], cast: s
       const { origin, evidence } = proof;
       const mode = modality(src, origin, evidence);
       if (mode === 'dream' || mode === 'uncertain' || mode === 'belief') continue;
+      // 摘录可能恰好略去了主语、“没有”、“要求某人”等词。把当前分句开头带回来核对。
+      const at = origin.start - src.offset;
+      const left = src.text.slice(Math.max(0, at - 50), at).split(/[。！？；\r\n，,]/u).at(-1)!;
+      const clause = (left + evidence).trim().replace(/^(?:于是|因此|后来|随即|随后|这时|最终|但是|然而|最后)/u, '');
+      const subject = names.find((n) => clause.startsWith(n));
+      if (who && subject && who !== subject && !aliases.some((a) => a.includes(who) && a.includes(subject))) continue;
+      if (/(?:没(?:有)?|未能|不曾|未曾|从未|并未|差点|险些|想要|准备|试图|打算)(?:再|真的|立刻|亲自)?$/u.test(left)) continue;
+      if (!speech.test(goal) && /(?:命令|吩咐|要求|劝说|嘱咐|请求|责令)/u.test(clause)) continue;
+      if (/拒绝|不肯|不答应/.test(goal) && /同意|答应|接受/.test(evidence) && !/拒绝|不肯|不答应/.test(evidence)) continue;
       if (mode === 'claim' || /^[“「『"]?你(?:们)?(?:把|去|给我|快|先|必须|马上)/.test(evidence)) {
         if (!speech.test(goal) || field === 'cost') continue;
       }
       if (/打算|将会|计划|正准备|也许|假如|如果|要是|万一|可能会|仿佛|似乎/.test(evidence)
         || quantityConflict(goal, evidence)) continue;
       if (!evidence.includes(goal) && !content(evidence).some((term) => terms.has(term))) continue;
-      if (/(?:并不|并没有|未能|没能|从未|并未|并非|根本没)/.test(evidence)
+      if (/(?:并不|没有|未能|没能|从未|并未|并非|根本没|未曾|不曾|不肯|拒绝|差点|险些)/.test(evidence)
         && !/(?:不|没|未|拒绝|放弃|失去|无法)/.test(goal)) continue;
       return [{ field, ...proof }];
     }

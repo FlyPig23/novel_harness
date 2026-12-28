@@ -16,7 +16,7 @@ import {
   type LoreConflict, type LoreEntry, type LoreSection,
 } from './lore.js';
 import { JudgeSchema, countIssues, type Check, type Issue } from './metrics.js';
-import { authoredLines, findCharacter, mergeCharacters, mergeRelations, type MergeNote } from './relations.js';
+import { authoredLines, findCharacter, formsOf, mergeCharacters, mergeRelations, type MergeNote } from './relations.js';
 import { matchRemovedHooks, removedAgain } from './removed.js';
 import { ClaimSchema, FactClaimSchema, archiveDescription, checkFact, ground, relationProof, supportedDescription, supersede, type Source } from './world.js';
 import { ChangeClaimSchema, UpdateSchema, focusTargets, recordChanges, recordUpdates, repeatedHook, retractionReason, threadFocus } from './threads.js';
@@ -1132,7 +1132,8 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
         const chk = await checkScene(book, llm, state, text, `check-${attempt}`, plan.characters, checkMem, planText, usedDirection, expectedTurn);
         const performed = chk.parts.flatMap((p) => p.performed ? [p.performed] : []);
         if (expectedTurn && performed.length && !chk.errors.length) {
-          const anchored = performedTurns({ index, text, offset: 0, revision: '' }, expectedTurn, performed, [...cast, plan.newCharacter]);
+          const anchored = performedTurns({ index, text, offset: 0, revision: '' }, expectedTurn, performed, [...cast, plan.newCharacter],
+            state.characters.map(formsOf));
           turnRecords.set(attempt, anchored);
           for (const k of ['choice', 'cost', 'result'] as const) {
             if (expectedTurn[k] && !anchored.some((p) => p.field === k)) penalty += 0.15;
