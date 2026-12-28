@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { Change, Hook, HookEvent, State, Origin } from './book.js';
 import { clip, normalize } from './text.js';
 import { formsOf } from './relations.js';
-import { ground, invalidateDescriptions, locate, modality, omittedDenial, prospective, quoteSpan, type Rejection, type Source } from './world.js';
+import { ground, invalidateDescriptions, locate, modality, omittedDenial, prospective, quoteSpan, unspokenEvidence, type Rejection, type Source } from './world.js';
 
 export const UpdateSchema = z.object({
   id: z.string(), part: z.number().int(), kind: z.enum(['progress', 'answer', 'retract']),
@@ -120,6 +120,7 @@ function contradictedActor(question: string, answer: string, evidence: string, p
 export function completedAnswer(question: string, text: string, proof: { origin: Origin; evidence: string }, source: Source,
   people: State['characters'] = []) {
   const { origin, evidence } = proof;
+  if (unspokenEvidence(source, origin, text)) return false;
   const mode = modality(source, origin, evidence);
   if (mode !== 'world') {
     if (mode !== 'claim' || /练习|排练|心想|如果|假如|设想|谎|传闻|好像/.test(evidence)) return false;

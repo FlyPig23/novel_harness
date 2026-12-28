@@ -5,7 +5,7 @@ import type { Check } from './metrics.js';
 import type { Turn } from './book.js';
 import { quantityConflict } from './bindings.js';
 import { bigrams } from './retrieve.js';
-import { locate, modality, omittedDenial, prospective, type Source } from './world.js';
+import { locate, modality, omittedDenial, prospective, unspokenQuote, type Source } from './world.js';
 
 export interface Violation {
   reason: string;
@@ -114,6 +114,7 @@ export function speakerSpelling(text: string, cast: string[], knownText: string)
   return findings;
 }
 const quoted = /[“「『"]([^”」』"\r\n]{1,180})[”」』"]/gu;
+const spokenQuotes = (text: string) => [...text.matchAll(quoted)].filter((q) => !unspokenQuote(text, q.index, q.index + q[0].length));
 const no = /(?:不必|不要|不想|不得|不能|无需|避免|不以|不要以|不用|别)(?:再|去|把|让|将)?$/;
 const lastLine = /(?:最后一句(?:话)?|最后一行|末句|结尾|收尾)(?:请|要|需|就|必须|务必|一定|严格|逐字|原样|一字不[改差]地?|写成|写作|写|用|留|只能|为|是|[：:\s])*$/;
 const utterance = /(?:逐字(?:写|保留|照抄|说出)|原样(?:写[下出]?|保留|说出)|必须(?:写[下出]?|保留|说出|出现)|不能改动)(?:这句(?:话)?|[：:\s])*$/;
@@ -130,7 +131,7 @@ export const TopicSchema = z.array(z.object({
 export function topicChecks(direction: string, text: string, topics: z.infer<typeof TopicSchema>): Check[] {
   const fact = questionLimit(direction);
   if (!fact) return [];
-  const spoken = [...text.matchAll(quoted)].map((m) => m[1]!);
+  const spoken = spokenQuotes(text).map((m) => m[1]!);
   const required = [...direction.matchAll(quoted)].map((m) => m[1]!);
   return topics.flatMap(({ verdict, evidence, reason }) => {
     const raw = evidence.trim().replace(/^[“「『"]|[”」』"]$/gu, '');
@@ -267,8 +268,7 @@ export function directionViolations(direction: string, text: string, names: stri
     for (const line of text.matchAll(/[^\n\r]+/gu)) {
       const voice = line[0].replace(quoted, ' ');
       if (!voice.includes(actor) || names.some((n) => n !== actor && voice.includes(n))) continue;
-      if (/心想|默念|想起|写在|回忆|想说|差点说|没有说出口/.test(voice)) continue;
-      const spoken = [...line[0].matchAll(quoted)].find((q) => q[1]!.includes(m[1]!));
+      const spoken = spokenQuotes(line[0]).find((q) => q[1]!.includes(m[1]!));
       if (spoken) {
         blocked.push({ reason: actor + '应瞒住“' + m[1] + '”，却说了“' + clip(spoken[1]!, 38) + '”', at: line.index + spoken.index! });
         break;

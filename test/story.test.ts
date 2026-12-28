@@ -1168,6 +1168,17 @@ describe('人物给出说法，叙述另有解释', () => {
 });
 
 describe('因果方向', () => {
+  it('咽回去的答复不能变成角色说法或悬念答案，后文真正答复仍可采信', () => {
+    const unsaid = '林晚把准备当面答复的那句“同意调岗”硬生生咽了回去。';
+    const said = '林晚当面回答：“同意调岗。”';
+    const source = origin(unsaid + said);
+    const q = '她最后的答复是什么？';
+    expect(completedAnswer(q, '同意调岗', locate(source, unsaid)!, source)).toBe(false);
+    expect(completedAnswer(q, '同意调岗', locate(source, said)!, source)).toBe(true);
+    const rejected: Parameters<typeof checkFact>[3] = [];
+    expect(checkFact(emptyState(), source, { kind: 'claim', holder: '林晚', evidence: unsaid, text: '林晚同意调岗' }, rejected, true)).toBeUndefined();
+    expect(rejected[0]!.reason).toContain('没有说出口');
+  });
   it.each([
     ['手术延期了', '，', '是因为手术室突发停电', '。'],
     ['他们取消了婚礼', '，因为', '暴雨冲毁了公路桥', '。'],

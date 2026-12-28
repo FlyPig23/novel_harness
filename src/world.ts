@@ -92,6 +92,34 @@ const DREAM = /梦中|梦到|梦见|梦里|梦境|做[了的]?梦|一[场个]梦
 const WAKING = /(?:从|自)(?:睡梦|梦境|噩梦|美梦|梦)[中里](?:一下子|猛地|突然|慢慢地?)?(?:惊醒|醒来|醒了)|梦醒(?:时|后|了)?|醒来|惊醒|回到现实|现实中/;
 const sinceWaking = (s: string) => s.split(WAKING).at(-1)!;
 const DIALOGUE = /[“「『"]|声称|告诉|自称|宣称|(?:说|(?<![知航轨车街河通隧跑山铁过味管走甬巷盲一])道|问|喊|答道)[：:，]|说起/;
+
+/** 引号也会框住心里的话。只看这对引号附近的引导语，不能豁免同段的下一次开口。 */
+export function unspokenQuote(text: string, start: number, end: number) {
+  const left = text.slice(Math.max(0, start - 48), start).trimEnd().split(/[。！？；\n”」』"]/u).at(-1)!;
+  const cue = left.replace(/[，,：:]\s*$/u, '').split(/[，,：:]/u).at(-1)!;
+  if (/(?:心想|暗想|心中暗道|默念|想起|回忆|想说|差点说|没(?:有)?说出口|写在[^，。！？]{0,10})(?:了|着|过|的|那句|一句|那句话|几个字){0,3}$/u.test(cue)
+    || /(?:压下|压住|吞下|咽下|忍住|收回|强压住)[^，。！？]{0,14}(?:句|句话|一声|几个字)$/u.test(cue)) return true;
+  const right = text.slice(end, end + 36).trimStart();
+  if (/^(?:这句(?:话)?|那句(?:话)?|这几个字|这番话)?(?:还|并|最终|始终|终究)?(?:没(?:有|能)?|未曾|未)说出口/u.test(right)) return true;
+  if (/(?:没|未|不)(?:有|曾|能|肯)?(?:把|将)[^，。！？]*$/u.test(cue)) return false;
+  return /^[，,]?(?:这句话|那句话|这几个字|到了嘴边|被[他她]|又|最终|终于|还是|硬生生地?|生生地?|硬是|重新|悄悄地?){0,5}(?:吞|咽|憋|收)了?回(?:去|肚里|肚子里)/u.test(right);
+}
+
+/** 按原文区间辨认这一次引语。相同的话后来真说出口时有另一个位置。 */
+export function unspokenEvidence(source: Source, origin: Origin, detail: string) {
+  const start = origin.start - source.offset, end = origin.end - source.offset;
+  const from = Math.max(0, start - 282);
+  const scope = source.text.slice(from, end + 282);
+  for (const q of scope.matchAll(/[“「『"]([^“”「」『』"\r\n]{1,280})[”」』"]/gu)) {
+    const at = from + q.index, through = at + q[0].length;
+    if (at >= end || through <= start) continue;
+    if (!unspokenQuote(source.text, at, through)) continue;
+    const inside = normalize(q[1]!), statement = normalize(detail);
+    if (start >= at && end <= through) return true;
+    if (inside && statement && (inside.includes(statement) || statement.includes(inside))) return true;
+  }
+  return false;
+}
 /** 只剥掉明确用来标注名称、口令、信号含义的引号。外层台词和原文中的判断词照常检查。 */
 function narrativeText(line: string) {
   return line.replace(/[“「『"][^“”「」『』"。？！!?\r\n]{1,30}[”」』"]/gu, (term: string, at: number) => {
@@ -392,6 +420,9 @@ export function checkFact(state: State, source: Source, candidate: FactClaim, re
   const holderText = candidate.holder?.trim();
   const holder = holderText ? findCharacter(state.characters, holderText) : undefined;
   const names = holder ? formsOf(holder) : holderText ? [holderText] : [];
+  if ((!candidate.kind || ['world', 'claim', 'knows'].includes(candidate.kind)) && unspokenEvidence(source, proof.origin, text)) {
+    return reject('引号里的话没有说出口，不能据此确认说法、知情或事实');
+  }
   if (verified && candidate.kind === 'claim' && holderText && !candidate.replaces) {
     const speech = speechProof(source, proof, names);
     if (speech?.attributed) proof = speech.attributed;
