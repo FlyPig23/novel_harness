@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { Change, Hook, HookEvent, State, Origin } from './book.js';
 import { clip, normalize } from './text.js';
 import { formsOf } from './relations.js';
-import { ground, invalidateDescriptions, locate, modality, omittedDenial, prospective, quoteSpan, unspokenEvidence, type Rejection, type Source } from './world.js';
+import { claimProof, ground, invalidateDescriptions, locate, modality, omittedDenial, prospective, quoteSpan, unspokenEvidence, type Rejection, type Source } from './world.js';
 
 export const UpdateSchema = z.object({
   id: z.string(), part: z.number().int(), kind: z.enum(['progress', 'answer', 'retract']),
@@ -208,15 +208,17 @@ export function recordUpdates(
     if (h.events?.some((e) => e.part === u.part && e.kind === u.kind && e.text === text && e.origin.scene === source.index)) continue;
     // 同一结论也可能记在事实卡里。只有原结论与答案共用原文区间和关键词，才一起撤销。
     if (u.kind === 'retract' && previous) {
-      invalidateDescriptions(state, previous.origin, proof);
+      const from = claimProof(previous, previous.text).origin;
+      invalidateDescriptions(state, from, proof);
       for (const fact of [...state.facts, ...(state.removed?.facts ?? [])]) {
-        const from = previous.origin;
         if (fact.until || !fact.origin || (fact.kind && fact.kind !== 'world') || !fact.evidence
           || fact.origin.scene !== from.scene || fact.origin.revision !== from.revision
           || fact.origin.end <= from.start || fact.origin.start >= from.end) continue;
+        const scoped = claimProof({ origin: fact.origin, evidence: fact.evidence }, fact.text);
+        if (scoped.origin.end <= from.start || scoped.origin.start >= from.end) continue;
         const keyword = normalize(previous.text);
-        const sameAnswer = keyword.length >= 2 && (normalize(fact.evidence).includes(keyword)
-          || (normalize(fact.evidence).length >= 4 && keyword.includes(normalize(fact.evidence))));
+        const quote = normalize(scoped.evidence);
+        const sameAnswer = keyword.length >= 2 && (quote.includes(keyword) || (quote.length >= 4 && keyword.includes(quote)));
         if (sameAnswer) fact.until = { ...proof.origin, evidence: proof.evidence, reason: 'retracted' };
       }
     }
@@ -373,8 +375,9 @@ export function storyCorrections(state: State) {
   };
   for (const f of [...state.facts, ...(state.removed?.facts ?? [])]) {
     if (!f.until || !present(f.until) || (f.origin && !present(f.origin))) continue;
-    mark(f.scene, f, f.until.scene, f.until.reason === 'retracted');
-    if (f.until.reason === 'retracted' && f.origin) withdraw(f.origin, { origin: f.until, evidence: f.until.evidence });
+    const scoped = f.origin && f.evidence ? claimProof({ origin: f.origin, evidence: f.evidence }, f.text) : f;
+    mark(f.scene, scoped, f.until.scene, f.until.reason === 'retracted');
+    if (f.until.reason === 'retracted' && scoped.origin) withdraw(scoped.origin, { origin: f.until, evidence: f.until.evidence });
   }
   for (const h of [...state.hooks, ...(state.removed?.hooks ?? [])]) {
     const active = new Map<number, HookEvent>();
@@ -386,8 +389,9 @@ export function storyCorrections(state: State) {
       const old = active.get(e.part);
       active.delete(e.part);
       if (!old) continue;
-      mark(old.origin.scene, old, e.origin.scene, true);
-      withdraw(old.origin, { origin: e.origin, evidence: e.evidence });
+      const scoped = claimProof(old, old.text);
+      mark(old.origin.scene, scoped, e.origin.scene, true);
+      withdraw(scoped.origin, { origin: e.origin, evidence: e.evidence });
     }
   }
   return { expired, withdrawn, corrections };

@@ -518,7 +518,10 @@ export function supersede(prev: Fact, fact: Fact, state: State): boolean {
     || state.facts.some((f) => f !== prev && f.scene === prev.scene && currentWorld(f) && proof.test(f.text)))) return false;
   if (!moved && !previousProof && !commonPhrase(topic(prev.text), topic(fact.text))) return false;
   if (prev.until) return true;
-  if (prev.origin) invalidateDescriptions(state, prev.origin, { origin: fact.origin, evidence: fact.evidence });
+  if (prev.origin) {
+    const scope = prev.evidence ? claimProof({ origin: prev.origin, evidence: prev.evidence }, prev.text).origin : prev.origin;
+    invalidateDescriptions(state, scope, { origin: fact.origin, evidence: fact.evidence });
+  }
   prev.until = { ...fact.origin, evidence: fact.evidence, reason: denied ? 'retracted' : 'replaced' };
   return true;
 }
@@ -554,6 +557,39 @@ export function replacedFacts(state: State) {
 }
 
 type Proof = { origin: Origin; evidence: string };
+
+/**
+ * 同一段引文可能包含几件独立的事。仅在结论能定位到其中一句时收窄撤销范围。
+ * 代词紧接前句时保留指代关系。只供计算失效范围，书里仍保存整段引文。
+ */
+export function claimProof(proof: Proof, value: string): Proof {
+  const { origin, evidence } = proof;
+  const at = evidence.indexOf(value);
+  if (!value || at !== evidence.lastIndexOf(value) || origin.end - origin.start !== evidence.length) return proof;
+  const lines = Array.from(evidence.matchAll(/[^。！？!?；;\r\n]+[。！？!?；;\r\n]*/gu));
+  if (lines.length < 2) return proof;
+  let i = lines.findIndex((m) => m.index <= at && m.index + m[0].length >= at + value.length);
+  if (at < 0) {
+    // 事实卡常会略去助词或标点。不能仅凭共有的人名或关键词缩小范围。
+    const compact = (s: string) => normalize(s).replace(/[了的着]/gu, '');
+    const target = compact(value);
+    if (target.length < 4) return proof;
+    const matches = lines.map((m) => compact(m[0]).includes(target));
+    i = matches.indexOf(true);
+    if (i !== matches.lastIndexOf(true)) return proof;
+  }
+  if (i < 0) return proof;
+  const refersBack = (s: string) => {
+    const start = s.replace(/^[\s”」』"]+/u, '');
+    return subjectPronoun.test(start) || /^(?:当时|接着|[昨今明]晚)?[他她它该这那其]/u.test(start);
+  };
+  let first = i, last = i;
+  if (first && refersBack(lines[first]![0])) first--;
+  if (last + 1 < lines.length && refersBack(lines[last + 1]![0])) last++;
+  const start = lines[first]!.index, end = lines[last]!.index + lines[last]![0].length;
+  return { origin: { ...origin, start: origin.start + start, end: origin.start + end }, evidence: evidence.slice(start, end) };
+}
+
 export function archiveDescription(state: State, c: Character, field: 'status' | 'traits', until: Proof) {
   const proof = field === 'status' ? c.statusProof : c.traitsProof;
   if (!proof || !c[field] || proof.origin.scene >= until.origin.scene) return;
@@ -564,8 +600,10 @@ export function invalidateDescriptions(state: State, invalid: Origin, correction
   for (const c of state.characters) {
     for (const field of ['status', 'traits'] as const) {
       const key = field === 'status' ? 'statusProof' : 'traitsProof';
-      const at = c[key]?.origin;
-      if (at && at.scene === invalid.scene && at.revision === invalid.revision && at.end > invalid.start && at.start < invalid.end) {
+      const proof = c[key];
+      if (!proof || proof.origin.scene !== invalid.scene || proof.origin.revision !== invalid.revision) continue;
+      const at = claimProof(proof, c[field]).origin;
+      if (at.end > invalid.start && at.start < invalid.end) {
         archiveDescription(state, c, field, correction);
         c[field] = '';
         delete c[key];

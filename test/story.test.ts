@@ -4,7 +4,7 @@ import { Book, emptyState, sceneRevision, type Hook, type State } from '../src/b
 import { applyExtract, extractSceneState, focusProgress, keepText, type Extract } from '../src/pipeline.js';
 import { Memory } from '../src/retrieve.js';
 import { activeAnswers, completedAnswer, focusTargets, hookQuestions, storyCorrections, threadFocus } from '../src/threads.js';
-import { checkFact, currentWorld, locate, modality } from '../src/world.js';
+import { checkFact, claimProof, currentWorld, locate, modality, supersede } from '../src/world.js';
 import { putBackFact, putBackHook, reanchorRemoved, removeFact, removeHook } from '../src/removed.js';
 import { editParagraph, removeScene } from '../src/manuscript.js';
 import { cleanup, fake, tempDir } from './helpers/audit-s.js';
@@ -553,6 +553,59 @@ describe('伏笔从推进到结案再被推翻', () => {
 });
 
 describe('证据的关联范围', () => {
+  it('同段中的搬家不会清空另一人的状态，保留表情符号与回车换行的准确位置', () => {
+    const old = '林晚住在紫荆街。';
+    const unrelated = '周叙伤了左臂。';
+    const text = '🚲\r\n' + old + '\r\n' + unrelated;
+    const proof = locate(origin(text), old + '\r\n' + unrelated)!;
+    const scoped = claimProof(proof, unrelated);
+    expect(scoped.evidence).toBe(unrelated);
+    expect(text.slice(scoped.origin.start, scoped.origin.end)).toBe(unrelated);
+    const state = emptyState();
+    state.characters = [['林晚', old], ['周叙', unrelated]].map(([name, status]) => ({
+      name: name!, traits: '', status: status!, statusProof: proof, firstScene: 1, lastScene: 1,
+    }));
+    const moved = '林晚搬到团结路。';
+    const after = locate({ ...origin(moved), index: 2, revision: 'r2' }, moved)!;
+    expect(supersede({ scene: 1, text: old, ...proof }, { scene: 2, text: moved, ...after }, state)).toBe(true);
+    expect(state.characters.map((c) => c.status)).toEqual(['', unrelated]);
+    expect(state.priorDescriptions?.map((c) => c.value)).toEqual([old]);
+  });
+
+  it('答案在引文里出现两次，或下一句靠代词承接时，不能只截第一句', () => {
+    for (const text of ['面罩下面是老金。老金亲手投了信。', '面罩下面是老金。他亲手投了信。', '面罩下面是老金。于是他投了信。']) {
+      const whole = locate(origin(text), text)!;
+      expect(claimProof(whole, '老金')).toEqual(whole);
+    }
+  });
+
+  it.each(['暴雨冲垮了公路桥。', '暴雨冲垮公路桥'])('一段引文有两件独立的事，推翻投信人不能撤销“%s”', async (bridge) => {
+    const book = await seed();
+    const a = '完整录像拍到了投信人老金。';
+    const b = '所以警方传唤了老金。';
+    const c = '暴雨冲垮了公路桥。';
+    const d = '所以林晚被困在了对岸。';
+    const whole = a + c;
+    const former = await save(book, whole + d + b, extract({
+      hookUpdates: [{ part: 1, id: 'H1', kind: 'answer', text: '老金', evidence: whole }],
+      facts: [{ text: a, evidence: whole }, { text: bridge, evidence: whole }],
+      changes: [{ cause: a, effect: b }, { cause: c, effect: d }],
+    }), [approve('老金', whole), approve(a, whole, 'F0'), approve(bridge, whole, 'F1'),
+      approve(a, a + c + d + b, 'C0'), approve(c, c + d, 'C1')]);
+    expect(former.next.facts).toHaveLength(2);
+    expect(former.next.scenes.at(-1)!.changes).toHaveLength(2);
+    expect(activeAnswers(former.next.hooks[0]!).get(1)?.evidence).toBe(whole);
+    const correction = '警方证实投信录像是伪造的，老金不可能亲手投信。';
+    const changed = await save(book, correction, extract({
+      hookUpdates: [{ part: 1, id: 'H1', kind: 'retract', text: '不可能亲手投信', evidence: correction }],
+    }), [approve('不可能亲手投信', correction)]);
+    const now = await Memory.load(book, changed.next);
+    expect(changed.next.facts.filter(currentWorld).map((i) => i.text)).toEqual([bridge]);
+    expect(now.facts.items.map((i) => i.key)).toEqual(['F1']);
+    expect([...storyCorrections(changed.next).withdrawn.keys()]).toEqual(['C2-0']);
+    expect(now.outcomes.items.map((i) => i.key)).toEqual(['C2-1']);
+  });
+
   it.each([false, true])('核对重复输出整批结论时只读一次，局部冲突只拒绝对应那项 %s', async (conflict) => {
     const a = '监控拍到老金把匿名信投进了信箱。';
     const b = '老金的雨伞挂在门口。';
