@@ -64,6 +64,46 @@ describe('作者原话贯穿写作与验收', () => {
     expect(result.counted.map((x) => x.evidence)).toEqual(blocked ? [evidence] : []);
   });
 
+  it.each([0, 1])('只交代查档的难处时只建议修订该段，保留含蓄表达的原稿，重试次数 %i', async (maxRetries) => {
+    const book = await seed(maxRetries);
+    const state = emptyState();
+    state.scenes.push({ index: 1, source: 'imported', createdAt: '旧稿', chars: 6, summary: '周叙接了电话。' });
+    state.characters = cast.map((name) => ({ name, traits: '', status: '', firstScene: 1, lastScene: 1 }));
+    await book.commit('周叙接了电话。', state);
+    const direction = '周叙拒绝查档。';
+    const prefix = await fixture() + '\n林晚问：“你能帮我查档吗？”\n';
+    const before = '周叙答道：“档案室门锁着，钥匙不在手边。”';
+    const fixed = '周叙答道：“我不查这份档案。”';
+    const after = '\n林晚坐下了。';
+    const checked = (evidence: string) => ({ checks: [], decision: { evidence, verdict: '拒绝', reason: '周叙没答应。' } });
+    const llm = fake(plan, prefix + before + after, checked('档案室门锁着，钥匙不在手边。'),
+      ...(maxRetries ? [fixed, checked('我不查这份档案。')] : []), ex);
+    const scene = await writeNextScene(book, llm, { direction });
+    expect(scene.attempts[0]!.problems.join('')).toContain('周叙拒绝查档');
+    expect(scene.attempts[0]!.issues).toEqual([]);
+    expect(llm.calls.map((c) => c.step)).toEqual(['plan', 'write-1', 'check-1', ...(maxRetries ? ['repair-2', 'check-2'] : []), 'extract']);
+    expect((await book.sceneText(2)).trim()).toBe(prefix + (maxRetries ? fixed : before) + after);
+    if (maxRetries) expect(scene.attempts[1]!.problems).toEqual([]);
+  });
+
+  it.each([
+    ['周叙说：“我不签这份合同。”', '我不签这份合同。'],
+    ['周叙说：“这份合同我签不了。”', '这份合同我签不了。'],
+    ['周叙摇了摇头：“这笔钱我还不起。”', '这笔钱我还不起。'],
+    ['林晚说：“我找不到那支笔了。”', '我找不到那支笔了。'],
+    ['周叙的助手说：“我找不到那支笔了。”', '我找不到那支笔了。'],
+    ['周叙把“我找不到那支笔了。”咽了回去。', '我找不到那支笔了。'],
+    ['周叙说：“签字的笔呢？”', '合同已经封存了。'],
+    ['周叙梦见自己说：“我找不到那支笔了。”随后醒来。', '我找不到那支笔了。'],
+  ])('明示拒绝、动作、未出口或不属于本人时不按借口要求重写 %s', async (text, evidence) => {
+    const state = emptyState();
+    state.characters = cast.map((name) => ({ name, traits: '', status: '', firstScene: 1, lastScene: 1 }));
+    const llm = fake({ checks: [], decision: { evidence, verdict: '拒绝', reason: '未签。' } });
+    const result = await checkScene(await seed(0), llm, state, text, 'check', [], undefined, '', '周叙拒绝签字。');
+    expect(result.suggestion).toBeUndefined();
+    expect(result.counted).toHaveLength(0);
+  });
+
   it('计划让人物改口、正文又照办的版本不能存入书稿', async () => {
     const book = await seed(0);
     const state = emptyState();

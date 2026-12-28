@@ -172,6 +172,36 @@ export const DecisionSchema = z.object({
   evidence: z.string(), reason: z.string(),
 });
 
+/** 交代难处也可能是一种委婉拒绝。只建议改稿，不能按反向动作阻止保存。
+ * 复核者能指出原话时只改这一段。不能唯一定位、话没出口或属于别人时不动这一段。 */
+export function refusalSuggestion(order: NonNullable<ReturnType<typeof refusal>>, text: string, cast: string[][],
+  review: z.infer<typeof DecisionSchema>): Violation | undefined {
+  const reason = '作者要求“' + order.line + '”。让' + order.actor + '在回应里说清自己不肯做什么，保留事件和其他对话';
+  if (review.verdict === '未写到' && review.reason.trim()) return { reason };
+  if (review.verdict !== '拒绝') return;
+  const source = { text, index: 0, offset: 0, revision: '' };
+  const proof = locate(source, review.evidence);
+  if (!proof || unspokenEvidence(source, proof.origin, proof.evidence) || modality(source, proof.origin, proof.evidence) === 'dream') return;
+  const { start, end } = proof.origin;
+  const lineAt = text.lastIndexOf('\n', start - 1) + 1;
+  const line = text.slice(lineAt).split('\n', 1)[0]!;
+  const speech = spokenQuotes(line).find((q) => lineAt + q.index < end && lineAt + q.index + q[0].length > start);
+  if (!speech) return;
+  const actor = cast.find((names) => names.includes(order.actor)) ?? [order.actor];
+  const tag = taggedSpeech(line, speech.index, speech.index + speech[0].length, cast.flat());
+  const narration = line.replace(quoted, ' ');
+  if (tag) {
+    if (!actor.includes(tag.name)) return;
+  } else if (cast.flat().some((n) => !actor.includes(n) && narration.includes(n))
+    || actor.some((n) => narration.includes(n) && relatedActor(narration.slice(narration.indexOf(n) + n.length)))) return;
+  if (/拒绝|拒不|回绝|谢绝|不肯|不行|不能|不会|不愿|不准|别想|不可能|办不到|免谈|没门|没法|无法|无权|休想|摇了?摇?头|推了?回去/u.test(line)) return;
+  const action = order.action.replace(/^(?:帮忙|帮[我你他她]|替[我你他她]|去)/u, '');
+  const verb = action[0];
+  if (verb && (['不', '不想', '不再', '别', '不去', '不给你'].some((prefix) => line.includes(prefix + verb))
+    || ['不了', '不成', '不到'].some((suffix) => line.includes(verb + suffix)))) return;
+  return { reason, at: start };
+}
+
 /** 仅把明确发生、说话人相符的反向动作当作冲突。沉默、旁人的决定和旧事不能证明改口。 */
 export function decisionCheck(order: NonNullable<ReturnType<typeof refusal>>, text: string, names: string[][],
   review: z.infer<typeof DecisionSchema>): Check[] {

@@ -20,7 +20,7 @@ import { authoredLines, findCharacter, formsOf, mergeCharacters, mergeRelations,
 import { matchRemovedHooks, removedAgain } from './removed.js';
 import { ClaimSchema, FactClaimSchema, archiveDescription, checkFact, ground, relationProof, supportedDescription, supersede, type Source } from './world.js';
 import { ChangeClaimSchema, UpdateSchema, focusTargets, recordChanges, recordUpdates, repeatedHook, retractionReason, threadFocus } from './threads.js';
-import { datedPair, decisionCheck, DecisionSchema, directionViolations, mistakenEndingCheck, paragraphToRepair, performedTurns, questionAttribution, questionLimit, questionReviewSchema, refusal, relativeDays, reviewedTopics, speakerSpelling, stopAtEnding, TopicSchema, topicChecks, trimEndingCue } from './intent.js';
+import { datedPair, decisionCheck, DecisionSchema, directionViolations, mistakenEndingCheck, paragraphToRepair, performedTurns, questionAttribution, questionLimit, questionReviewSchema, refusal, refusalSuggestion, relativeDays, reviewedTopics, speakerSpelling, stopAtEnding, TopicSchema, topicChecks, trimEndingCue, type Violation } from './intent.js';
 import { changedBinding } from './bindings.js';
 import { narrativeSpans, summaryNote, type Span } from './narration.js';
 import { selectFacts } from './selector.js';
@@ -513,7 +513,7 @@ const DatePairs = z.array(z.object({
   reason: z.string(), verdict: JudgeSchema.shape.checks.element.shape.verdict,
 })).default([]);
 const turnText = (t: Turn) => '选择：' + t.choice + '\n代价：' + t.cost + '\n结果：' + t.result;
-export interface CheckResult { counted: Issue[]; dropped: Check[]; sections: Sections; lore: LoreSection; performed?: Turn }
+export interface CheckResult { counted: Issue[]; dropped: Check[]; sections: Sections; lore: LoreSection; performed?: Turn; suggestion?: Violation }
 
 /**
  * 一致性检查：让模型对照前文资料（固定规则、作者意图、开头、人物、词条、事实、摘要）找矛盾。
@@ -603,8 +603,8 @@ async function checkScenePart(
     dates ? schema.extend({ dates: DatePairs }) : schema,
   );
   const topics = 'topics' in out ? topicChecks(direction, scene, TopicSchema.parse(out.topics), shown, dialogue) : [];
-  const decisions = order && 'decision' in out && out.decision
-    ? decisionCheck(order, scene, cast, DecisionSchema.parse(out.decision)) : [];
+  const decision = 'decision' in out && out.decision ? DecisionSchema.parse(out.decision) : undefined;
+  const decisions = order && decision ? decisionCheck(order, scene, cast, decision) : [];
   // 计划从不作为判断矛盾的资料。成稿取证要和计划分开保存。
   const mistakes = out.checks.filter((c) => mistakenEndingCheck(direction, fullScene, c) || dialogue?.misassigned(c));
   const checked = countIssues([...out.checks.filter((c) => !mistakes.includes(c)), ...topics, ...decisions], scene, reference);
@@ -650,7 +650,10 @@ async function checkScenePart(
     checked.counted.push(...extra.counted);
     checked.dropped.push(...extra.dropped);
   }
-  return { ...checked, dropped: [...checked.dropped, ...mistakes], sections: s, lore,
+  // 只有看过整场才可判断选择没写出来。长场的另一段可能已经写清，不凭局部片段改稿。
+  const suggestion = order && decision && !checked.counted.length && scene === fullScene
+    ? refusalSuggestion(order, scene, cast, decision) : undefined;
+  return { ...checked, dropped: [...checked.dropped, ...mistakes], sections: s, lore, ...(suggestion ? { suggestion } : {}),
     performed: 'performed' in out ? TurnSchema.parse(out.performed) : undefined };
 }
 
@@ -1211,8 +1214,9 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
   /** 这一场各版出过的词条冲突，重写提示里一直带着 */
   const loreSeen: LoreConflict[] = [];
   /** 查称呼、做一致性检查。查出的问题和要加的分返回给调用的地方 */
-  const deepCheck = async (attempt: number, text: string): Promise<{ issues?: Issue[]; problems: string[]; penalty: number }> => {
+  const deepCheck = async (attempt: number, text: string): Promise<{ issues?: Issue[]; problems: string[]; penalty: number; suggestion?: Violation }> => {
     let issues: Issue[] | undefined;
+    let suggestion: Violation | undefined;
     let addr: AddressResult | undefined;
     const problems: string[] = [];
     let penalty = 0;
@@ -1230,6 +1234,12 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
       try {
         checkMem ??= await Memory.load(book, state, { passages: true, skipText: openingClip });
         const chk = await checkScene(book, llm, state, text, `check-${attempt}`, plan.characters, checkMem, planText, usedDirection, expectedTurn);
+        if (!assist && chk.suggestion && !chk.errors.length && !addr?.issues.length) {
+          suggestion = chk.suggestion;
+          problems.push(suggestion.reason);
+          penalty += 0.35;
+          emit({ type: 'step', text: '修订建议：' + suggestion.reason });
+        }
         const performed = chk.parts.flatMap((p) => p.performed ? [p.performed] : []);
         if (expectedTurn && performed.length && !chk.errors.length) {
           const anchored = performedTurns({ index, text, offset: 0, revision: '' }, expectedTurn, performed, [...cast, plan.newCharacter],
@@ -1267,7 +1277,7 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
         penalty += 0.5 * added.length;
       }
     }
-    return { issues, problems, penalty };
+    return { issues, problems, penalty, suggestion };
   };
   let retryNote = '';
   let repair: ReturnType<typeof paragraphToRepair>;
@@ -1400,16 +1410,19 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
     // 便宜的代码检查通过了，才查称呼、做一致性检查
     const checked = problems.length === 0;
     let issues: Issue[] | undefined;
+    let suggestion: Violation | undefined;
     if (checked) {
       const d = await deepCheck(attempt, text);
       issues = d.issues;
+      suggestion = d.suggestion;
       problems.push(...d.problems);
       score += d.penalty;
     }
     const violations = authorConflicts(issues, text).map((i) => ({ reason: i.claim, at: text.indexOf(i.evidence.trim()) }));
     blocked.push(...violations.map((v) => v.reason));
-    if (!assist && (problems.length === constraints.length + spelling.length || (issues?.length && violations.length === issues.length))) {
-      repair = paragraphToRepair(text, [...constraints, ...spelling, ...violations]);
+    const edits = [...constraints, ...spelling, ...(suggestion ? [suggestion] : [])];
+    if (!assist && (problems.length === edits.length || (issues?.length && violations.length === issues.length))) {
+      repair = paragraphToRepair(text, [...edits, ...violations]);
       if (repair && triedRepairs.has(repair.problem)) repair = undefined;
     }
     attempts.push({ blocked, attempt, chars, selfRepeat: rep.selfRepeat, overlapPrev: rep.overlapPrev, copyChars: rep.longestCopy.length, problems, ...(issues ? { issues } : {}), ...(conflicts.length ? { loreConflicts: conflicts } : {}), ...(kept !== undefined ? { kept } : {}), text, score, checked, unusable });
