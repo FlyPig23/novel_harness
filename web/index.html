@@ -485,6 +485,12 @@ function evidenceLink(origin, quote, prefix = '原文') {
   }, prefix + ' · 第 ' + origin.scene + ' 场 “' + quote + '”');
 }
 
+function eventLabel(e) {
+  if (e.tentative) return '待核线索';
+  if (e.spoken) return '人物答复';
+  return { progress: '推进', answer: '回答', retract: '推翻' }[e.kind];
+}
+
 function hookHistory(h) {
   const answers = new Map();
   for (const event of h.events ?? []) {
@@ -498,8 +504,7 @@ function hookHistory(h) {
   });
   for (const e of h.events ?? []) {
     const part = h.questions?.length > 1 ? '第 ' + e.part + ' 问 · ' : '';
-    const kind = e.tentative ? '待核线索' : { progress: '推进', answer: '回答', retract: '推翻' }[e.kind];
-    items.push(evidenceLink(e.origin, e.evidence, part + kind));
+    items.push(evidenceLink(e.origin, e.evidence, part + eventLabel(e)));
   }
   if (h.status === 'resolved' && !h.events?.length) items.push('旧记录未保存结案证据');
   return items.length ? el('div', { class: 'trail' }, items) : null;
@@ -552,7 +557,7 @@ function plotRows(info, through = Infinity) {
     for (const e of h.events ?? []) {
       if (e.origin.scene > through) continue;
       const row = { kind: '悬念', scene: e.origin.scene, id: h.id, title: h.text,
-        label: e.tentative ? '待核线索' : { answer: '回答', retract: '推翻', progress: '推进' }[e.kind],
+        label: eventLabel(e),
         links: [{ ...e, label: h.questions?.length > 1 ? '第 ' + e.part + ' 问' : '原文' }] };
       if (e.kind === 'answer') answers.set(e.part, row);
       const old = answers.get(e.part);
@@ -1347,8 +1352,7 @@ function sceneStory(meta) {
       evidenceLink(change.causeAt, change.cause, '起因'), evidenceLink(change.effectAt, change.effect, '结果'),
       correction ? evidenceLink(correction.origin, correction.evidence, '推翻') : null));
   }
-  for (const e of events) lines.push(evidenceLink(e.origin, e.evidence, e.id + ' · ' +
-    (e.tentative ? '待核线索' : { answer: '回答', retract: '推翻', progress: '推进' }[e.kind])));
+  for (const e of events) lines.push(evidenceLink(e.origin, e.evidence, e.id + ' · ' + eventLabel(e)));
   return lines.length ? [el('details', {}, el('summary', {}, '本场计划与剧情变化'), lines)] : [];
 }
 

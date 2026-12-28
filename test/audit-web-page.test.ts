@@ -2089,7 +2089,7 @@ describe('和别的组配合的三处小改动（#63、#65、#64、#62 的页面
 
 describe('剧情记录的出处和当前重点', () => {
   it('按截止场次重算答案、人物现状、视角和因果，不带入后来才发生的推翻和改名', () => {
-    const ctx = load(['plotRows'], {});
+    const ctx = load(['eventLabel', 'plotRows'], {});
     const a = { scene: 1, revision: 'a', start: 0, end: 7 };
     const b = { scene: 2, revision: 'b', start: 8, end: 16 };
     const c = { scene: 3, revision: 'c', start: 0, end: 9 };
@@ -2121,7 +2121,9 @@ describe('剧情记录的出处和当前重点', () => {
   });
 
   it('未推进的悬念也能按编号找到，旧答案附带推翻出处，场次检索包括因果的两端', () => {
-    const ctx = load(['plotRows', 'matchesPlot'], {});
+    const ctx = load(['eventLabel', 'plotRows', 'matchesPlot'], {});
+    expect(ctx.eventLabel({ kind: 'answer', spoken: true })).toBe('人物答复');
+    expect(ctx.eventLabel({ kind: 'answer' })).toBe('回答');
     const a = { scene: 1, revision: 'a', start: 0, end: 8 };
     const b = { scene: 2, revision: 'b', start: 0, end: 8 };
     const c = { scene: 3, revision: 'c', start: 0, end: 8 };
@@ -2144,7 +2146,7 @@ describe('剧情记录的出处和当前重点', () => {
   });
 
   it('因果按完全相同的原文位置接续，旧版本不能串线，推翻证据和人物视角分别标明', () => {
-    const ctx = load(['plotRows'], {});
+    const ctx = load(['eventLabel', 'plotRows'], {});
     const a = { scene: 1, revision: 'a', start: 0, end: 7 };
     const b = { scene: 2, revision: 'b', start: 8, end: 16 };
     const c = { scene: 3, revision: 'c', start: 0, end: 9 };

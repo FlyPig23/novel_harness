@@ -58,7 +58,8 @@ export function progressText(h: Hook): string {
   const parts = hookQuestions(h);
   const notes = parts.flatMap((q, i) => {
     const answer = answers.get(i + 1);
-    if (answer) return ['第' + answer.origin.scene + '场已答' + (parts.length > 1 ? (i + 1) : '') + '：' + clip(answer.text, 36)];
+    if (answer) return ['第' + answer.origin.scene + (answer.spoken ? '场人物答复' : '场已答')
+      + (parts.length > 1 ? (i + 1) : '') + '：' + clip(answer.text, 36)];
     return parts.length > 1 ? ['待答' + (i + 1) + '：' + clip(q, 26)] : [];
   });
   const latest = new Map((h.events ?? []).map((e) => [e.part, e]));
@@ -73,14 +74,29 @@ export function progressText(h: Hook): string {
 const day = /今天|昨天|明天|前天|后天|当日|当天|次日|翌日|昨晚|今晚|明晚|今早|明早|当晚|(?:周|星期|礼拜)[一二三四五六日天]|[零〇初一二三四五六七八九十廿两\d]+(?:日|号|天[前后])|(?:正|腊|[零〇一二三四五六七八九十\d]+)月[初一二三四五六七八九十廿\d]+|\d{1,4}[-./]\d{1,2}[-./]\d{1,2}/;
 const time = /凌晨|天亮|早上|清晨|中午|傍晚|黄昏|下午|夜里|半夜|日出|日落|春季|夏季|秋季|冬季|[零〇初一二三四五六七八九十两\d]+(?:年|月|时|点|天|周|刻)|\d{1,2}[:：]\d{2}/;
 
+/** 对话可以解释双方用的称呼。必须在现场直接问到同一个称呼的含义，并明确给出所指地点。 */
+function namedPlaceReply(question: string, text: string, proof: Proof, source: Source) {
+  const label = question.match(/[“「『‘"]([^”」』’"\n]{2,24})[”」』’"](?:具体|究竟|到底)?(?:在|是指|指的?是?)?(?:哪[里儿]|何处|哪个地方)/u)?.[1];
+  if (!label || text.length < 2 || /也许|可能|好像|大概|猜|不确定|不知道/.test(text)) return false;
+  const { evidence, origin } = proof;
+  if (!/(?:说出|报出|给出|指出|指明|确认|约定|指定).{0,12}(?:方位|地点|地名|位置|地址)|(?:明确|直接|正式)(?:回答|答复)/u.test(evidence)) return false;
+  const end = origin.end - source.offset;
+  const at = source.text.lastIndexOf(label, origin.start - source.offset + evidence.indexOf(text));
+  if (at < 0 || end - at > 280) return false;
+  const dialogue = source.text.slice(at + label.length, end);
+  if (!/^[”」』’"]?\s*(?:具体|究竟|到底)?(?:是指|指的?是?)\s*(?:哪[里儿]|何处|哪个地方)[？?]/u.test(dialogue)) return false;
+  return !/猜测|谎|骗|编造|捏造|并非|胡说|随口|并不确定|未证实|说错|瞎说|故意误导|梦中|梦里|幻觉/u
+    .test(source.text.slice(Math.max(0, at - 16), end + 100));
+}
+
 /** 某人说了什么与他说的事是否为真，是两个问题。 */
 export function completedAnswer(question: string, text: string, proof: { origin: Origin; evidence: string }, source: Source) {
   const { origin, evidence } = proof;
   const mode = modality(source, origin, evidence);
   if (mode !== 'world') {
-    if (mode !== 'claim' || !/答复|回应|说了什么|怎么回答/.test(question)
-      || !/亲口|明确|正式|当面|回答|答复|回应|拒绝|答应/.test(evidence)
-      || /练习|排练|心想|如果|假如|设想|谎|传闻|好像/.test(evidence)) return false;
+    if (mode !== 'claim' || /练习|排练|心想|如果|假如|设想|谎|传闻|好像/.test(evidence)) return false;
+    const reply = /答复|回应|说了什么|怎么回答/.test(question) && /亲口|明确|正式|当面|回答|答复|回应|拒绝|答应/.test(evidence);
+    if (!reply && !namedPlaceReply(question, text, proof, source)) return false;
   }
   if (/无人知|尚未|未定|不详|未知|无从|无法确认|不清楚|说不准|不得而知|没[有能]?(?:答案|查明)|[?？]/.test(text)) return false;
   const start = origin.start - source.offset + evidence.indexOf(text);
@@ -170,7 +186,9 @@ export function recordUpdates(
     }
     changed.add(key);
     if (parts.length > 1) h.questions = parts;
-    (h.events ??= []).push({ part: u.part, kind: u.kind, text, ...proof, ...(tentative ? { tentative: true } : {}) });
+    const spoken = u.kind === 'answer' && mode === 'claim';
+    (h.events ??= []).push({ part: u.part, kind: u.kind, text, ...proof,
+      ...(tentative ? { tentative: true } : {}), ...(spoken ? { spoken: true } : {}) });
     refreshHook(h);
   }
 }

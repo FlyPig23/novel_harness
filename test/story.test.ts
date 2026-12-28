@@ -329,6 +329,35 @@ describe('伏笔从推进到结案再被推翻', () => {
     expect(bad.rejected[0]!.reason).toContain('只有编号');
   });
 
+  it('人物解释约定称呼时记为人物答复，不能据此证明谁实际到过那里', async () => {
+    const question = '信里约定的“老码头”具体在哪里？';
+    const where = '东桥下面的石阶';
+    const quote = '向导明确回答：“' + where + '。”';
+    const prompt = '“你们说的‘老码头’指的是哪里？”';
+    const full = prompt + quote;
+    for (const [scene, q] of [
+      [full, '逃犯现在躲在哪里？'], [quote, question], ['“‘石桥’指的是哪里？”' + quote, question],
+      [full + '其实向导骗了他。', question], ['她在梦里听到有人问。' + full, question],
+    ] as const) {
+      const source = origin(scene);
+      expect(completedAnswer(q, where, locate(source, quote)!, source)).toBe(false);
+    }
+    const book = await Book.create(await tempDir(), '去码头');
+    const s = emptyState();
+    s.scenes.push({ index: 1, chars: 8, summary: question, source: 'imported', createdAt: 'r1' });
+    s.hooks.push({ ...open, text: question });
+    s.nextHookId = 2;
+    await book.commit('有人提起老码头。', s);
+    const no = await save(book, full, answer(1, where, quote), []);
+    expect(no.next.hooks[0]?.status).toBe('open');
+    const { next } = await save(book, full, answer(1, where, quote), [approve(where, quote)]);
+    expect(next.hooks[0]?.events?.at(-1)).toMatchObject({ kind: 'answer', spoken: true, text: where, evidence: quote });
+    expect(next.hooks[0]?.status).toBe('resolved');
+    const memory = await Memory.load(book, next);
+    expect(memory.closedHooks.items[0]?.line).toContain('人物答复');
+    expect(memory.facts.items).toHaveLength(0);
+  });
+
   it('两轮都定位了同一处动作，复核认为证据还不完整时只保留待核原句', async () => {
     const book = await seed();
     const quote = '老金在信箱边摘下了手套';
