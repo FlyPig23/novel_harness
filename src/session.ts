@@ -14,7 +14,7 @@ import { checkGenre, genreCheckText, readGenreCheck, summarize as summarizeGenre
 import type { Llm } from './llm.js';
 import { loreSection, parseLore } from './lore.js';
 import { ASSIST_NAME, REMOVED_BEFORE, blankStart, draftProblem, failedSceneOf, focusForPrompt, keepText, writeNextScene, type AssistMode, type PipelineEvent, type Rejected, type SceneReport } from './pipeline.js';
-import { authoredFor, authoredLines } from './relations.js';
+import { authoredFor, authoredLines, findCharacter, formsOf } from './relations.js';
 import { reanchorRemoved, findRecords, putBackFact, putBackHook, removeFact, removeHook, type Found } from './removed.js';
 import { bigrams, Memory, namesIn } from './retrieve.js';
 import { clip, countChars, normalize, tailParagraphs } from './text.js';
@@ -366,16 +366,30 @@ async function whereUndone(book: Book, u: Undone): Promise<string> {
   return parts.length ? `${parts.join('；')}。` : '';
 }
 
-/** 把容易误作现实的线索放回它对应的那一问。只复用本次选中的记录，不能凭一条梦境推断现实的相反结论。 */
+/** 只解释本次选中的有效记录。“不知道”是有出处的角色状态，和没有交代过这件事分开回答。 */
 function questionScope(state: State, s: Sections, parts: string[]) {
   const shown = s.trace.find((t) => t.name === 'perspectives')?.picks ?? [];
-  const sources = shown.flatMap(({ key }) => {
+  const selected = shown.flatMap(({ key }) => {
     const f = state.facts[Number(key.slice(1))];
-    if (!f?.origin || f.until || (f.kind !== 'dream' && f.kind !== 'belief' && f.kind !== 'claim')) return [];
+    return f?.origin && !f.until ? [f] : [];
+  });
+  if (!selected.length) return '';
+  const asks = /知道|知情|知晓|得知|获悉|听[到见清]|看[到见清]|察觉|发现|认出/gu;
+  const knowledge = selected.some((f) => {
+    if (!f.holder || (f.kind !== 'knows' && f.kind !== 'unaware')) return false;
+    const names = formsOf(findCharacter(state.characters, f.holder) ?? { name: f.holder });
+    return parts.some((part) => {
+      if (!part.match(asks) || !names.some((n) => part.includes(n))) return false;
+      const topic = names.reduce((line, n) => line.replaceAll(n, ' '), part.replace(asks, ' '));
+      return bigrams(topic).some((term) => f.text.includes(term));
+    });
+  });
+  const sources = selected.flatMap((f) => {
+    if (f.kind !== 'dream' && f.kind !== 'belief' && f.kind !== 'claim') return [];
     const limit = { dream: '做过这个梦', belief: '人物这样想', claim: '有人这样说过' }[f.kind];
     return [{ f, limit }];
   });
-  if (!sources.length) return '';
+  if (!sources.length && !knowledge) return '';
   const names = new Set(state.characters.flatMap((c) => [c.name, ...(c.aliases ?? [])].flatMap((n) => bigrams(n))));
   const rule = '\n4. 核对以下各问。若问的是现实中有无此事，先引用一条独立的现实依据，再给结论。'
     + '肯定和否定都找不到现实依据时，这一问直接答“资料里没有交代，无法判断”，再说明现有线索的性质。';
@@ -390,7 +404,10 @@ function questionScope(state: State, s: Sections, parts: string[]) {
       + '（第' + f.scene + '场）：' + f.text;
     if (rule.length + out.length + row.length <= LIMITS.scope) out += row;
   }
-  return out ? rule + out : '';
+  const scope = out ? rule + out : '';
+  const hint = '\n' + (scope ? '5' : '4') + '. 先回答人物当时知道什么，再回答如何得知。'
+    + '同一人对同一件事有明确的“不知情”记录时，直接答这个人不知道什么并注明场号。不要用“资料里没有”代替，也不要假定对方已经得知。';
+  return knowledge && scope.length + hint.length <= LIMITS.scope ? scope + hint : scope;
 }
 
 /** 根据状态回答问题：输入有上限，不把全文塞进去。 */

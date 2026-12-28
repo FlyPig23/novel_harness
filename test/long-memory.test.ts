@@ -12,6 +12,33 @@ import { dreamVisit, movedBook, movedQuery, moves, twinBook, twins, visitBook, v
 
 afterEach(cleanup);
 
+it('把明确不知情与缺失资料分开，提示只给对应角色和问题，过期记录不算', async () => {
+  const book = await longBook(await tempDir(), 12, []);
+  const state = await book.state();
+  state.characters.find((c) => c.name === '林晚')!.aliases = ['小晚'];
+  const text = '林晚还不知道船库的开门口令。';
+  const first = state.scenes[0]!;
+  const raw = text + '\n' + await book.sceneText(1);
+  await writeFile(book.scenePath(1), raw);
+  first.chars = raw.trim().length;
+  first.contentHash = sceneContentHash(raw);
+  const origin = { scene: 1, revision: sceneRevision(first), start: 0, end: text.length };
+  state.facts.unshift({ scene: 1, text, evidence: text, origin, kind: 'unaware', holder: '林晚' });
+  await writeFile(book.statePath, JSON.stringify(state));
+  const question = '林晚知道怎么打开船库吗？她是怎么知道的？';
+  const note = '先回答人物当时知道什么';
+  const llm = fake('甲', '乙', '丙', '丁', '戊', '己');
+  for (const q of [question, '小晚听清开门口令了吗？', '周叙知道船库口令吗？', '林晚知道开船时间吗？', '林晚在哪个船库？']) {
+    await askBook(book, llm, q);
+  }
+  first.revision = '新稿';
+  await writeFile(book.statePath, JSON.stringify(state));
+  await askBook(book, llm, question);
+  expect(llm.calls.map((c) => c.prompt.includes(note))).toEqual([true, true, false, false, false, false]);
+  expect(llm.calls[0]!.prompt).toContain('林晚 · 不知情');
+  expect(llm.calls.at(-1)!.prompt).not.toContain('林晚 · 不知情');
+});
+
 it.each(visits)('同一次提问既要找回最新住址，也要区分现实到访和梦境 $id', async (visit) => {
   const book = await visitBook(await tempDir(), visit);
   const llm = fake('答复。', '另一问。');
