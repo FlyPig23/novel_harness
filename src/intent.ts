@@ -79,6 +79,9 @@ export function performedTurns(src: Source, turn: Turn, records: Turn[], cast: s
   return (['choice', 'cost', 'result'] as const).flatMap((field) => {
     const goal = turn[field].trim();
     if (!goal) return [];
+    // “听从对方的要求翻转照片”要求的是翻转。不能因为修饰语里有“要求”就把命令算成执行。
+    const action = goal.replace(/(?:在|应|听从|遵照|按照)[^，。！？]{0,12}的(?:要求|命令|追问|提醒|催促|叮嘱|指令)(?:下|后)?|的要求[。！]?$/gu, ' ');
+    const dialogue = speech.test(action);
     const who = names.find((n) => goal.startsWith(n));
     const terms = new Set(content(goal));
     for (const record of records) {
@@ -95,16 +98,16 @@ export function performedTurns(src: Source, turn: Turn, records: Turn[], cast: s
       if (who && subject && who !== subject && !aliases.some((a) => a.includes(who) && a.includes(subject))) continue;
       if (who && subject && relatedActor(goal.slice(who.length)) !== relatedActor(clause.slice(subject.length))) continue;
       if (omittedDenial.test(left) || prospective.test(left) || /(?:想要|准备)(?:再|真的|立刻|亲自)?$/u.test(left)) continue;
-      if (!speech.test(goal) && /(?:命令|吩咐|要求|劝说|嘱咐|请求|责令)/u.test(clause)) continue;
+      if (!dialogue && /(?:命令|吩咐|要求|劝说|嘱咐|请求|责令)/u.test(clause)) continue;
       if (/拒绝|不肯|不答应/.test(goal) && /同意|答应|接受/.test(evidence) && !/拒绝|不肯|不答应/.test(evidence)) continue;
       if (mode === 'claim' || /^[“「『"]?你(?:们)?(?:把|去|给我|快|先|必须|马上)/.test(evidence)) {
-        if (!speech.test(goal) || field === 'cost') continue;
+        if (!dialogue || field === 'cost') continue;
       }
       if (prospective.test(evidence) || /计划|也许|假如|如果|要是|万一|可能会|仿佛|似乎/.test(evidence)
         || quantityConflict(goal, evidence)) continue;
       if (!evidence.includes(goal)) {
         const shared = new Set(content(evidence).filter((term) => terms.has(term)));
-        const required = speech.test(goal) ? [] : actions.filter((verb) => verb.test(goal));
+        const required = dialogue ? [] : actions.filter((verb) => verb.test(action));
         if (required.some((verb) => !verb.test(evidence))) continue;
         // “递给”和“交给”可以互证，仍须有物件等其他共同内容。
         if (!shared.size || (terms.size > 2 && shared.size === 1
