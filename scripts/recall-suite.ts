@@ -23,7 +23,7 @@ const probe = z.object({
 type Probe = z.infer<typeof probe>;
 const archived = { archive: 'pullback-focus-v3/book', shen: 'address-rerun/with-check' };
 
-async function fixture(key: string, dir: string, probes: Probe[]) {
+async function fixture(key: string, dir: string, probes: Probe[], scenes: number) {
   if (key === 'archive' || key === 'shen') {
     const src = fileURLToPath(new URL('../eval/runs/' + archived[key], import.meta.url));
     await mkdir(dir);
@@ -34,11 +34,11 @@ async function fixture(key: string, dir: string, probes: Probe[]) {
     }
     return new Book(dir);
   }
-  if (key === 'original') return longBook(dir, 200);
+  if (key === 'original') return longBook(dir, scenes);
   const extras = probes.filter((t) => t.fact).map((t) => ({
     scene: t.scene, fact: t.fact!, passage: t.passage!, lexical: '', paraphrase: t.query,
   }));
-  const book = await longBook(dir, 200, [...NEEDLES, ...extras]);
+  const book = await longBook(dir, scenes, [...NEEDLES, ...extras]);
   const state = await book.state();
   // 这几条细节故意只写进正文，不提供事实卡。
   for (const t of probes.filter((t) => !t.fact)) {
@@ -78,8 +78,10 @@ async function mixedFacts(seed: number, targets: Set<string>) {
   return items;
 }
 
-export async function recallSuite(options: { selector?: string; url?: string; out?: string; mixed?: string }) {
+export async function recallSuite(options: { selector?: string; url?: string; out?: string; mixed?: string; scenes?: string }) {
   const seed = options.mixed === undefined ? undefined : z.coerce.number().int().positive().max(4294967295).parse(options.mixed);
+  const scenes = z.coerce.number().int().positive().parse(options.scenes ?? 200);
+  if (seed && scenes !== 200) throw new Error('--mixed 的 600 条干扰事实对应固定的 200 场。扩大书稿请用 --full --scenes。');
   if (options.out) {
     if (existsSync(options.out)) throw new Error('已有记录，请换一个输出文件 ' + options.out);
     await mkdir(dirname(options.out), { recursive: true });
@@ -89,6 +91,8 @@ export async function recallSuite(options: { selector?: string; url?: string; ou
   })));
   const cases = z.object({ added: z.array(probe), archive: z.array(probe), shen: z.array(probe) })
     .parse(JSON.parse(await readFile(new URL('../test/fixtures/recall-cases.json', import.meta.url), 'utf8')));
+  const lastTarget = Math.max(...[...original, ...cases.added].map((t) => t.scene));
+  if (scenes < lastTarget) throw new Error('最后一条指定原文在第 ' + lastTarget + ' 场，--scenes 至少要覆盖到这一场。');
   const targets = new Set([...original, ...cases.added].flatMap((t) => t.fact ? [t.fact] : []));
   const noise = seed ? await mixedFacts(seed, targets) : undefined;
   const batches: Record<string, Probe[]> = noise ? { original, added: cases.added } : { original, ...cases };
@@ -100,7 +104,7 @@ export async function recallSuite(options: { selector?: string; url?: string; ou
   const timings: number[] = [];
   try {
     for (const [key, probes] of Object.entries(batches)) {
-      const book = await fixture(key, join(root, key), probes);
+      const book = await fixture(key, join(root, key), probes, scenes);
       if (noise) {
         let assigned = 0;
         await book.updateState((current) => {
@@ -173,7 +177,7 @@ export async function recallSuite(options: { selector?: string; url?: string; ou
       const n = sorted.length;
       console.log('补选', n, '次，中位耗时', (sorted[(n - 1) >> 1]! + sorted[n >> 1]!) / 2, 'ms');
     }
-    if (options.out) await writeFile(options.out, JSON.stringify({ selector: options.selector, seed, timings, results }, null, 2) + '\n', { flag: 'wx' });
+    if (options.out) await writeFile(options.out, JSON.stringify({ selector: options.selector, scenes, seed, timings, results }, null, 2) + '\n', { flag: 'wx' });
   } finally {
     await rm(root, { recursive: true, force: true });
   }

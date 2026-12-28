@@ -7,7 +7,7 @@
  * 假的规划直接复述方向，所以这里测的是检索本身，不含模型规划得好不好。
  *
  *   npm run recall-check
- *   npm run recall-check -- --full [--selector 模型名] [--url 服务地址] [--out 新文件]
+ *   npm run recall-check -- --full [--scenes 场数] [--selector 模型名] [--url 服务地址] [--out 新文件]
  *   npm run recall-check -- --mixed 1 [--selector 模型名] [--out 新文件]
  */
 import { parseArgs } from 'node:util';
@@ -34,8 +34,9 @@ function fake(responses: string[]): Llm {
 
 const { values } = parseArgs({ options: {
   full: { type: 'boolean' }, mixed: { type: 'string' }, selector: { type: 'string' }, url: { type: 'string' }, out: { type: 'string' },
+  scenes: { type: 'string' },
 } });
-if (values.full || values.mixed !== undefined || values.selector || values.out) {
+if (values.full || values.scenes !== undefined || values.mixed !== undefined || values.selector || values.out) {
   const { recallSuite } = await import('./recall-suite.js');
   await recallSuite(values);
 } else {
