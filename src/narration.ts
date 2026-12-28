@@ -1,3 +1,5 @@
+import { clipWhole, tailParagraphs } from './text.js';
+
 /** 分块前先读同一场里成对的边界。只保存原始 UTF-16 区间，正文仍按原来的预算提取。 */
 export const DREAM = /梦中|梦到|梦见|梦里|梦境|做[了的]?梦|一[场个]梦|幻觉|幻想中/;
 export const WAKING = /(?:从|自)(?:睡梦|梦境|噩梦|美梦|梦)[中里](?:一下子|猛地|突然|慢慢地?)?(?:惊醒|醒过?来|醒了)|梦醒(?:时|后|了)?|(?<!没|别|未|叫|唤|摇|吵|弄)醒(?:过?来|了)|惊醒|回到现实|现实中/;
@@ -43,6 +45,42 @@ export function unspokenQuote(text: string, start: number, end: number) {
 
 
 export type Span = { start: number; end: number; kind: 'dream' | 'claim'; unspoken?: boolean };
+
+export const UNANSWERED_NOTE = '提问后未见明确答复';
+
+/** 有的摘要把提问者写成了已经得到答复的人。只在末次问话有署名，且紧接着明写
+ * 没回答时回到原文。不能因此断定他不知道，也可能另有消息来源。 */
+export function unansweredExcerpt(text: string, summary: string, cast: string[][]) {
+  const learned = /^(?:由此|据此|已经|终于|通过提问|从回答中|从答复中){0,2}(?:确认|证实|得知|知道|获悉|弄清|听到(?:了)?答复)(?!是否|一下|一番)/u;
+  const silent = /(?:没(?:有)?|并未|未曾|始终未|未|不曾|没有人|无人)(?:当场|立刻|马上|当即|立即|正面|直接|作出|给予)?(?:回答|回应|作答|答复|答话|开口|出声)/u;
+  if (!/确认|证实|得知|知道|获悉|弄清|答复/u.test(summary) || !silent.test(text)) return;
+  const quotes = [...text.matchAll(/[“「『"]([^”」』"\r\n]{1,180})[”」』"]/gu)];
+  const q = quotes.at(-1);
+  if (!q || !/[？?]$/u.test(q[1]!)) return;
+  const end = q.index + q[0].length;
+  const after = text.slice(end);
+  const quiet = silent.exec(after.slice(0, 80));
+  if (!quiet || unspokenQuote(text, q.index, end)
+    || /(?:不是|并非|不能说|并不是|哪有)$/u.test(after.slice(0, quiet.index))
+    || /告诉了?|回答(?:了|说|道)|答(?:道|了|复说)|报出|说出|开口道|发了消息/u.test(after.slice(quiet.index + quiet[0].length))
+    || /[“「『"]|(?:随后|随即|接着|终于|后来|还是|才|转而|却|又).{0,8}(?:告诉|回答|答复|开口|说|答道|回应)|点头|摇头|发来|发去|写给|看到了|听到了/u.test(after)) return;
+  const names = cast.flat();
+  let speaker = taggedSpeech(text, q.index, end, names)?.name;
+  // “……？”某人低声问，……，“……？”只继承同段内前半句的明确署名。
+  const prev = quotes.at(-2);
+  if (!speaker && prev) {
+    const gap = text.slice(prev.index + prev[0].length, q.index);
+    const who = taggedSpeech(text, prev.index, prev.index + prev[0].length, names)?.name;
+    if (who && gap.startsWith(who) && !/[。！？\r\n]/u.test(gap) && !names.some((n) => n !== who && gap.includes(n))) speaker = who;
+  }
+  const forms = cast.find((group) => speaker && group.includes(speaker));
+  const asserted = (s: string) => forms?.some((name) => s.split(name).slice(1).some((tail) => learned.test(tail)));
+  if (!asserted(summary) || asserted(text)) return;
+  const note = '（原文节选，' + UNANSWERED_NOTE + '，旁白不能充当答话）';
+  const leading = tailParagraphs(text.slice(text.lastIndexOf('\n', q.index) + 1, q.index), 58);
+  const line = (leading + text.slice(q.index)).replace(/[\r\n]+/gu, ' ').trim();
+  return note + clipWhole(line, 160 - note.length);
+}
 
 const pairs: Record<string, string> = { '“': '”', '「': '」', '『': '』', '"': '"' };
 const cues = new RegExp('[“”「」『』"]|' + WAKING.source + '|梦见|梦到|梦里|梦中|进入梦境|做了?一?[个场]梦', 'gu');

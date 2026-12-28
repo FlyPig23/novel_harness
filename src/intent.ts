@@ -228,7 +228,7 @@ export function callWindow(text: string, direction: string): Violation[] {
 export function speakerSpelling(text: string, cast: string[], knownText: string): Violation[] {
   const names = [...new Set(cast.filter((n) => /^[\p{Script=Han}]{2,3}$/u.test(n)))];
   const findings: Violation[] = [];
-  for (const m of text.matchAll(/(?:^|[。！？，；”」』\s])([\p{Script=Han}]{2,3})(?=的(?:声音|嗓音|语气|话音|嗓门)|(?:低声|轻声|沉声|高声)(?:问|说|回答))/gu)) {
+  for (const m of text.matchAll(/(?:^|[。！？，；”」』\s])([\p{Script=Han}]{2,3})(?=的(?:声音|嗓音|语气|话音|嗓门)|(?:补充|解释|回答|追问|提醒|反问|嘱咐)道|(?:低声|轻声|沉声|高声)(?:问|说|回答))/gu)) {
     const name = m[1]!;
     if (/^[大小老阿他她你我那这]/u.test(name) || /[父母爸妈爷哥姐弟妹叔嫂姨伯婶姑婆总氏家]|警官|医生|老师|先生|女士|师傅|主任|队长|教授/u.test(name)
       || names.includes(name) || knownText.includes(name) || text.indexOf(name) !== text.lastIndexOf(name)) continue;
@@ -248,17 +248,23 @@ const lastLine = /(?:最后一句(?:话)?|最后一行|末句|结尾|收尾)(?:�
 const utterance = /(?:逐字(?:写|保留|照抄|说出)|原样(?:写[下出]?|保留|说出)|必须(?:写[下出]?|保留|说出|出现)|不能改动)(?:这句(?:话)?|[：:\s])*$/;
 export const keepLine = /(?:不要|不许|不得|不能|禁止|别)(?:让[^，。！？\n]{1,10})?(?:提前|中途|先|就此)?(?:挂(?:断|掉|了)?(?:电话|听筒)|挂断(?=[，。！？\n]|$)|结束通话)|(?:电话|通话)(?:始终|一直|仍然?|要|保持|必须|最后|还|得|都|是|继续)*(?:通着|接通状态|保持接通|没有挂断|不能断)|整场留在电话中/;
 const ended = /(?:挂断|挂掉|挂了)(?:了|这通|手里的)?(?:电话|手机|听筒)?|(?:电话|通话|线路)(?:突然|已经|就|被)?(?:中断|结束|断了|切断|挂了)|(?:只剩下?|传来|响起|[一二两三几数]声|变成了?)[^。！？”\n]{0,10}忙音(?!般|似的|一样|一样的)|(?:电话|听筒|耳边)[^。！？”\n]{0,9}忙音(?!般|似的|一样)/gu;
+// 对以后拨号的预测与本次通话的实际状态分开。完成体“挂断了”仍须检查。
+function predictedEnd(left: string, action: string) {
+  const cue = action.endsWith('忙音') ? left + action.slice(0, -2) : left;
+  return !action.includes('了') && /(?:将会|会|可能|恐怕|也许|将)(?:直接|立即|自动|马上|立刻|突然|很快|被|遭到|听到|听见|传来|响起|一声|就){0,4}$/u.test(cue);
+}
 const disclaim = /(?:没|没有|还没|未|并未|不曾|不敢|不会|不要|不许|不能|想|要|别|差点|差一点|险些|正要|等他|如果|上次|昨天|才没有|拒绝|阻止|以为)(?:就|去|再|把|真|立刻|直接|让他|让她|听到|听见|传来|响起|等到|任何|一声){0,4}$/;
 
 /** 摘要可能把“我先挂了”写成通话已结束，把一句命令写成对方已经照做。
  * 这类会改变下一场起点的结果需要在叙述里另有依据。证据不足时交回原文。 */
 export function unsupportedOutcome(summary: string, source: Source, cast: string[][]) {
+  const busy = /忙音(?!般|似的|一样)/gu;
   const comply = /照(?:着)?[办做]|依言|执行[了过]?(?:他|她|对方)?的?(?:命令|指令|指示)|服从了?(?:命令|指示)/gu;
   const close = /挂断(?:了)?(?:电话|手机|听筒)?|挂[了掉](?:了)?(?:电话|手机|听筒)|(?:通话|电话)(?:突然|已|已经|就此|随即)?(?:中断|结束|断了|挂了|被切断)|结束了?通话/gu;
   const prefix = (text: string, i: number) => text.slice(Math.max(0, i - 36), i).split(/[，,。！？!?\n“”]/u).at(-1)!;
   const asserted = (text: string, pattern: RegExp) => [...text.matchAll(pattern)].filter((m) => {
     const left = prefix(text, m.index);
-    return !disclaim.test(left) && !omittedDenial.test(left) && !prospective.test(left)
+    return !((pattern === close || pattern === busy) && predictedEnd(left, m[0])) && !disclaim.test(left) && !omittedDenial.test(left) && !prospective.test(left)
       && !/(?:要求|命令|希望|请求|让|能否|是否|答应|拒绝|假装|催促|如果|问|等着|准备|以为|自称|说要)[^后]{0,10}$/u.test(left)
       && !/^(?:前|之前|吗|[?？]|的话|的打算|的念头)/u.test(text.slice(m.index + m[0].length));
   });
@@ -272,7 +278,7 @@ export function unsupportedOutcome(summary: string, source: Source, cast: string
     const at = { scene: source.index, revision: source.revision, start, end: start + m[0].length };
     return modality(source, at, m[0]) === 'world';
   });
-  if (asserted(summary, close).length && !happened(close) && !happened(/忙音(?!般|似的|一样)/gu)) return '通话已经结束';
+  if (asserted(summary, close).length && !happened(close) && !happened(busy)) return '通话已经结束';
   if (asserted(summary, comply).some((m) => !happened(comply, actor(summary, m.index)))) return '人物已经照做';
 }
 
@@ -588,7 +594,7 @@ export function directionViolations(direction: string, text: string, names: stri
         && /[“「『"][^”」』"\n]{0,120}(?:如果|要是|一旦|假如|万一|若)[^”」』"，,。！？\n]{1,50}[，,]\s*(?:你们?|您)?(?:就|请|马上|立刻|直接|赶快|立即|赶紧){0,3}$/u
           .test(text.slice(Math.max(0, m.index - 200), m.index))) continue;
       const left = text.slice(Math.max(0, m.index - 20), m.index).split(/[，。！？\n]/).at(-1)!;
-      if (disclaim.test(left) || /没(?:有)?|仿佛|好像|如同/.test(m[0]) || /^(?:前|之前|吗|？|的话|的打算|的冲动|的念头)/.test(text.slice(m.index + m[0].length))) continue;
+      if (predictedEnd(left, m[0]) || disclaim.test(left) || /没(?:有)?|仿佛|好像|如同/.test(m[0]) || /^(?:前|之前|吗|？|的话|的打算|的冲动|的念头)/.test(text.slice(m.index + m[0].length))) continue;
       blocked.push({ reason: '电话应保持接通，正文写了“' + m[0] + '”', at: m.index });
       if (firstEnd !== undefined) break;
       firstEnd = text.indexOf('\n', m.index);

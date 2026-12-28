@@ -207,6 +207,12 @@ describe('作者原话贯穿写作与验收', () => {
     ['电话还通着。', '“要是过了十点，马上挂断。”听筒里传来了忙音。', false],
     ['电话还通着。', '“要是你听得清，回答我。”她立刻挂断电话。', false],
     ['电话还通着。', '“如果这算回答，我挂断了电话。”', false],
+    ['电话还通着。', '“白天打进去，要么是自动语音，要么会被挂断。”他还在说。', true],
+    ['电话还通着。', '“白天打过去，听筒里会传来一声忙音。”他说。', true],
+    ['电话还通着。', '“再打来就会自动挂断。”她还听得见他的呼吸。', true],
+    ['电话还通着。', '“第三次可能被直接挂断。”紧接着听筒里响起了忙音。', false],
+    ['电话还通着。', '“白天会被挂断。”周叙随即挂断了手机。', false],
+    ['电话还通着。', '电话被直接挂断。', false],
     ['不要挂断电话。', '周叙挂断了电话。', false],
     ['墙上不要挂画。', '周叙挂断了电话。', true],
     ['林晚决定瞒住照片的事。', '林晚指尖掠过屏幕。“有东西。”她顿了顿，“一张照片。”', false],
@@ -227,6 +233,8 @@ describe('作者原话贯穿写作与验收', () => {
 
   it.each([
     ['“来了吗？”周问的声音有些哑。周叙咳了一声。', '', cast, true],
+    ['“晚点打。”周续补充道。周叙咳了一声。', '', cast, true],
+    ['“晚点打。”周续补充道。周叙咳了一声。', '同事周续在门口。', cast, false],
     ['“来了吗？”周问的声音有些哑。周叙咳了一声。', '周问也是证人', cast, false],
     ['“来了吗？”周问的声音有些哑。周叙咳了一声。', '', [...cast, '周冬'], false],
     ['“来了吗？”周问的声音有些哑。周问再次打断周叙。', '', cast, false],
@@ -626,6 +634,27 @@ describe('数字的归属和引号内的否定', () => {
 });
 
 describe('对照场次计划验收', () => {
+  it('旧书把提问写成确认时，问答和续写共用原文，追问知情才提示查传递途径', async () => {
+    const book = await seed(0);
+    const state = emptyState();
+    const text = '赵岩问：“船几点开？”\n安芸没有立刻回答。船是凌晨三点开的。';
+    const summary = '赵岩确认了开船时间。';
+    state.scenes.push({ index: 1, source: 'imported', createdAt: 'r1', chars: text.length, summary });
+    state.characters = ['赵岩', '安芸'].map((name) => ({ name, traits: '', status: '', firstScene: 1, lastScene: 1 }));
+    await book.commit(text, state);
+    const llm = fake('没有交代。', '三点。', plan, await fixture(), { checks: [] }, ex);
+    await askBook(book, llm, '赵岩怎么知道几点开船？');
+    await askBook(book, llm, '船几点开？');
+    await writeNextScene(book, llm, { direction: '接着写。' });
+    expect(llm.calls[0]?.prompt).toContain('核对信息如何传到本人');
+    expect(llm.calls[1]?.prompt).not.toContain('核对信息如何传到本人');
+    for (const c of llm.calls.filter((c) => ['ask', 'plan', 'write-1', 'check-1'].includes(c.step))) {
+      expect(c.prompt).toContain('提问后未见明确答复');
+      expect(c.prompt).not.toContain(summary);
+    }
+    expect((await book.state()).scenes[0]!.summary).toBe(summary);
+  });
+
   it.each(['林晚在雨声中执行了指令。', '通话结束时，林晚沉默不语。'])('不能靠摘要提前写出下一场的动作 %s', async (summary) => {
     const book = await seed(0);
     const last = '“你把照片倒过来。”';
@@ -728,6 +757,7 @@ describe('对照场次计划验收', () => {
     const result = await writeNextScene(book, llm, { direction });
     expect(result.chosenAttempt).toBe(2);
     expect(llm.calls.find((c) => c.step === 'write-1')!.prompt).not.toContain('上稿追问越界');
+    expect(llm.calls.find((c) => c.step === 'repair-2')?.prompt).toContain('去掉越界问话“谁后来搬走了？”');
     expect(llm.calls.find((c) => c.step === 'write-2')!.prompt).toContain('跳过计划中引向别的事情的情节点');
     expect((await book.sceneText(1)).trim()).toBe(fixed);
   });

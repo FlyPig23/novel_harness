@@ -22,7 +22,7 @@ import { ClaimSchema, FactClaimSchema, archiveDescription, checkFact, ground, re
 import { ChangeClaimSchema, UpdateSchema, focusTargets, recordChanges, recordUpdates, repeatedHook, retractionReason, threadFocus } from './threads.js';
 import { callWindow, datedPair, decisionCheck, DecisionSchema, directionViolations, keepLine, mistakenEndingCheck, paragraphToRepair, performedTurns, phraseCounts, questionAttribution, questionLimit, questionReviewSchema, refusal, refusalSuggestion, relativeDays, reviewedTopics, speakerSpelling, stopAtEnding, TopicSchema, topicChecks, trimEndingCue, unsupportedOutcome, type Violation } from './intent.js';
 import { changedBinding } from './bindings.js';
-import { narrativeSpans, summaryNote, type Span } from './narration.js';
+import { narrativeSpans, summaryNote, unansweredExcerpt, type Span } from './narration.js';
 import { selectFacts } from './selector.js';
 import { AliasClaimSchema, recordAliases } from './entities.js';
 import { extractJson, type ExtractionSlot } from './extraction-cache.js';
@@ -280,11 +280,16 @@ export function applyExtract(
   const changes = recordChanges(src, ex.changes ?? [], rejected, review?.changes ?? new Set(), review?.prior);
   let summary = clip(ex.summary.trim(), 160);
   const unsupported = rejected.some((r) => r.kind === '事实' && normalize(r.text).length >= 4 && normalize(summary).includes(normalize(r.text)));
-  const outcome = unsupportedOutcome(summary, src, next.characters.map(formsOf));
+  const summaryCast = next.characters.map(formsOf);
+  const unanswered = unansweredExcerpt(sceneText, summary, summaryCast);
+  const outcome = unsupportedOutcome(summary, src, summaryCast);
   if (!summary || !numbersGrounded(summary, sceneText) || unsupported) {
     if (summary) rejected.push({ kind: '摘要', text: summary, reason: unsupported ? '含未核实的结论，改用原文' : '数字或日期和正文对不上，改用正文开头代替' });
     // 原样收下的稿子可能是 CRLF 换行：留着 \r 的话，终端里打印这一行会回到行首把前面盖掉
     summary = `（未通过核对）${clip(sceneText.replace(/\r\n?|\n/g, ' '), 100)}`;
+  } else if (unanswered) {
+    rejected.push({ kind: '摘要', text: summary, reason: '末尾的问话未见明确答复，不能单凭提问认定已获知' });
+    summary = unanswered;
   } else if (outcome) {
     rejected.push({ kind: '摘要', text: summary, reason: '缺少“' + outcome + '”的叙述依据，改用原文' });
     // 收尾处往往还有最后一句命令或电话另一端的回应，不能只留开头。
@@ -1444,7 +1449,8 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
       problems.push(...d.problems);
       score += d.penalty;
     }
-    const violations = authorConflicts(issues, text).map((i) => ({ reason: i.claim, at: text.indexOf(i.evidence.trim()) }));
+    const authorIssues = authorConflicts(issues, text);
+    const violations = authorIssues.map((i) => ({ reason: i.claim, at: text.indexOf(i.evidence.trim()) }));
     blocked.push(...violations.map((v) => v.reason));
     const edits = [...constraints, ...suggestions, ...(suggestion ? [suggestion] : [])];
     if (!assist && (problems.length === edits.length || (issues?.length && violations.length === issues.length))) {
@@ -1452,6 +1458,14 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
       // 两次机会分别修两段时，先处理唯一的硬性冲突，保留下一次给建议。
       if (!repair && attempt < cfg.maxRetries && constraints.length === 1 && suggestions.length === 1
         && problems.length === 2 && !violations.length) repair = paragraphToRepair(text, constraints);
+      if (repair && limit && violations.length) {
+        const questions = authorIssues.filter((i) => i.fact.includes(limit) && /[？?]/u.test(i.evidence));
+        if (questions.length) {
+          const lines = [...new Set(questions.map((q) => '“' + clipWhole(q.evidence, 55) + '”'))];
+          repair.problem = '去掉越界问话' + lines.join('、') + '。保留人物的动作或停顿，让它接上后文。'
+            + '不用再问新问题，别替人物补出答案。保留作者指定的原话。' + repair.problem;
+        }
+      }
       if (repair && triedRepairs.has(repair.problem)) repair = undefined;
     }
     attempts.push({ blocked, attempt, chars, selfRepeat: rep.selfRepeat, overlapPrev: rep.overlapPrev, copyChars: rep.longestCopy.length, problems, ...(issues ? { issues } : {}), ...(conflicts.length ? { loreConflicts: conflicts } : {}), ...(kept !== undefined ? { kept } : {}), text, score, checked, unusable });

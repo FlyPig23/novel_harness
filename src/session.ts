@@ -8,6 +8,7 @@ import { acceptanceStats } from './acceptance.js';
 import { currentWorld, factLabel } from './world.js';
 import { selectFacts } from './selector.js';
 import { progressText } from './threads.js';
+import { UNANSWERED_NOTE } from './narration.js';
 import { ChangedScene, emptyState, sceneRevision, type Book, type SceneTarget, type State, type Undone } from './book.js';
 import { LIMITS, Sections, fill, loadPrompt } from './context.js';
 import { checkGenre, genreCheckText, readGenreCheck, summarize as summarizeGenreCheck, genreChanged } from './genre-check.js';
@@ -373,8 +374,15 @@ function questionScope(state: State, s: Sections, parts: string[]) {
     const f = state.facts[Number(key.slice(1))];
     return f?.origin && !f.until ? [f] : [];
   });
-  if (!selected.length) return '';
   const asks = /知道|知情|知晓|得知|获悉|听[到见清]|看[到见清]|察觉|发现|认出/gu;
+  // 人物没得到明确答复时，更容易被重合一两个词的旁白、别人的想法带偏。
+  // 先请模型查传递途径。没有交代与明确不知情仍是两种不同结论。
+  if (s.vars.summaries?.includes(UNANSWERED_NOTE) && parts.some((part) => part.match(asks) || /确认|证实/u.test(part))) {
+    return '\n4. 只凭提问不能判断提问者知道答案。核对信息如何传到本人：先引用他获知消息、直接看到或原本就知道的那句原文，再下结论。'
+      + '对方未回答时，后面的旁白是读者看到的，不是人物听到的。找不到独立证据就答“资料里没有交代他是否知道”，不要猜测。'
+      + '原文明确写了不知情时才答不知道。另有问题分别回答。';
+  }
+  if (!selected.length) return '';
   const knowledge = selected.some((f) => {
     if (!f.holder || (f.kind !== 'knows' && f.kind !== 'unaware')) return false;
     const names = formsOf(findCharacter(state.characters, f.holder) ?? { name: f.holder });

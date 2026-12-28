@@ -9,7 +9,7 @@ import { ChangedScene, sameSceneText, sceneRevision, type Book, type Change, typ
 import { authoredLines, formsOf, relationItems, relationPins, type RelationItem } from './relations.js';
 import { aliasGroups, withAliases } from './entities.js';
 import { currentWorld, factLabel, replacedFacts } from './world.js';
-import { continuationNotes } from './narration.js';
+import { continuationNotes, unansweredExcerpt } from './narration.js';
 import { progressText, storyCorrections, type Correction } from './threads.js';
 import { clip, splitAtSentences } from './text.js';
 
@@ -590,14 +590,11 @@ export class Memory {
         }])),
       ...closedHooks.filter((h) => verifiedIds.has(h.key)).map((h) => ({ ...h, line: '第' + h.order + '场已解：' + h.line })),
     ];
-    const summaries = state.scenes.map((s) => {
-      const later = expired.get(s.index);
-      const warning = later ? '（部分结论已在第' + later + '场改变，以新证据为准）' : '';
-      return { key: 'S' + s.index, line: '第 ' + s.index + ' 场' + warning + '：' + s.summary, text: s.summary, order: s.index };
-    });
+    const excerpts = new Map<number, string>();
     const passages: Candidate[] = [];
     const quoteLinks = new Map<number, string[]>();
     if (o.passages) {
+      const cast = state.characters.map(formsOf);
       const byScene = new Map<number, number[]>();
       for (const [i, fact] of state.facts.entries()) {
         if (!fact.evidence && (fact.origin || fact.text.replace(/\s/gu, '').length < 4)) continue;
@@ -611,6 +608,9 @@ export class Memory {
         if (o.passagesBefore !== undefined && s.index >= o.passagesBefore) break;
         const raw = await book.sceneText(s.index);
         if (!sameSceneText(s, raw)) throw new ChangedScene(s.index);
+        // 旧书也按本次读到的正文复查，避免错误摘要又把提问变成了已经确认的消息。
+        const excerpt = unansweredExcerpt(raw, s.summary, cast);
+        if (excerpt) excerpts.set(s.index, excerpt);
         const chunks = chunkParagraphs(raw.trim());
         const continued = continuationNotes(raw, chunks);
         const rows = byScene.get(s.index);
@@ -634,6 +634,12 @@ export class Memory {
       text: e.name + ' ' + e.alias, order: e.origin.scene,
     }));
     const keep = nameBigrams([...state.characters.flatMap((c) => [c.name, ...(c.aliases ?? [])]), ...aliases.flat()]);
+    const summaries = state.scenes.map((s) => {
+      const later = expired.get(s.index);
+      const summary = excerpts.get(s.index) ?? s.summary;
+      const warning = later ? '（部分结论已在第' + later + '场改变，以新证据为准）' : '';
+      return { key: 'S' + s.index, line: '第 ' + s.index + ' 场' + warning + '：' + summary, text: summary, order: s.index };
+    });
     const plotTerms = new Set([...characters, ...hooks, ...facts, ...entities, ...summaries].flatMap((c) => bigrams(c.text, keep)));
     const cfg = await book.config();
     const relations = cfg.relations ? relationItems(state, authoredLines(await book.controlDoc('relations'))) : [];

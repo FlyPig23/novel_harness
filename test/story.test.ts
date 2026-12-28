@@ -249,6 +249,9 @@ describe('记忆的原文、人物视角和有效期', () => {
     ['“我先挂了。”她没有挂断电话。', '电话挂了。', false],
     ['“别挂断电话。”他叮嘱她。', '林晚挂断了电话。', false],
     ['她正准备挂断电话。', '林晚挂断了电话。', false],
+    ['白天拨过去会被直接挂断。', '通话结束了。', false],
+    ['白天拨过去会听见忙音。', '通话结束了。', false],
+    ['她还在听。', '白天打过去会被挂断。', true],
     ['林晚梦见通话结束了。', '通话结束了。', false],
     ['手机里传来轻微的呼吸声。', '林晚没有挂断电话。', true],
     ['他握着手机。', '她要求他挂断电话。', true],
@@ -261,6 +264,36 @@ describe('记忆的原文、人物视角和有效期', () => {
     const { next, rejected } = applyExtract(state, extract({ summary }), text, 1, 'imported', undefined, undefined, undefined, { offset: 27 });
     expect(next.scenes[0]!.summary).toBe(ok ? summary : '（原文节选）' + text.replace('\n', ' '));
     expect(rejected.filter((e) => e.kind === '摘要')).toHaveLength(ok ? 0 : 1);
+  });
+
+  it.each([
+    ['周叙问：“哪天走？”\n林晚没有立刻回答。\n明天就要走了。', '周叙确认林晚明天出发。', true],
+    ['“收到了吗？”小晚问，捂住了听筒，“里面写了什么？”\n周叙没有回答。', '林晚得知了信的内容。', true],
+    ['周叙问：“哪天走？”林晚没有立刻回答。', '周叙问了出发时间。', false],
+    ['周叙问：“哪天走？”林晚没有回答。', '周叙还不知道出发时间。', false],
+    ['周叙问：“哪天走？”林晚没有回答。', '林晚确认自己要走。', false],
+    ['周叙问：“哪天走？”林晚没有立刻回答。随后她开口：“明天。”', '周叙确认林晚明天出发。', false],
+    ['周叙问：“哪天走？”林晚没有立刻回答。过了好一会儿，她告诉他明天出发。', '周叙确认林晚明天出发。', false],
+    ['周叙问：“哪天走？”林晚并非没有回答。', '周叙确认林晚明天出发。', false],
+    ['周叙问：“哪天走？”林晚没有回答。周叙看了车票，周叙确认林晚明天出发。', '周叙确认林晚明天出发。', false],
+    ['周叙问：“真是明天走？”林晚没有回答，却点头了。', '周叙确认林晚明天出发。', false],
+  ] as const)('不能把叙述当作人物收到的答复，提取和读旧书判定一致 %s / %s', async (text, summary, unconfirmed) => {
+    const state = emptyState();
+    state.characters = ['林晚', '周叙'].map((name, i) => ({ name, aliases: i ? [] : ['小晚'],
+      firstScene: 1, lastScene: 1, traits: '', status: '' }));
+    const { next, rejected } = applyExtract(state, extract({ summary }), text, 1, 'imported');
+    const expected = next.scenes[0]!.summary;
+    expect(rejected.some((item) => item.kind === '摘要')).toBe(unconfirmed);
+    expect(expected.includes('提问后未见明确答复')).toBe(unconfirmed);
+    if (unconfirmed) expect(expected).toContain(text.replace(/\n/g, ' '));
+    else expect(expected).toBe(summary);
+    const book = await Book.create(await tempDir(), '旧稿');
+    next.scenes[0]!.summary = summary;
+    await book.commit(text, next);
+    const mem = await Memory.load(book, await book.state(), { passages: true, skipText: text });
+    expect(mem.summaries.items[0]!.text).toBe(expected);
+    expect(mem.summaries.items[0]!.line).toContain(expected);
+    expect((await book.state()).scenes[0]!.summary).toBe(summary);
   });
 
   it('以原稿的 UTF-16 区间定位，不能模糊匹配、拼接或漏掉负号', () => {
