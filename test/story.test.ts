@@ -637,6 +637,36 @@ describe('别名和没有说全的证据', () => {
     }
   });
 
+  it('两人同行时，截短或补全“他捡到戒指”都不足以确定归属，复核同意也不能入库', () => {
+    const state = emptyState();
+    state.characters = ['老金', '周叙'].map((name) => ({ name, traits: '', status: '', firstScene: 1, lastScene: 1 }));
+    const action = '他捡到一枚铜戒指';
+    for (const [before, owner, ok] of [
+      ['周叙和老金走到河边。', '周叙', false], ['周叙和老金走到河边。', '老金', false],
+      ['周叙独自走到河边。', '老金', false], ['周叙独自走到河边。', '周叙', true],
+      ['周叙独自走到河边。\n', '周叙', false],
+    ] as const) {
+      for (const evidence of [action, before + action]) {
+        const fact = checkFact(state, origin(before + action), { text: owner + action.slice(1), kind: 'world', evidence }, [], true);
+        expect(fact?.evidence).toBe(ok ? before + action : undefined);
+      }
+    }
+  });
+
+  it('连续的同一代词、承接上句的结果和点明身份的前句可以一起定位', () => {
+    const state = emptyState();
+    state.characters = ['老金', '林晚'].map((name) => ({ name, traits: '', status: '', firstScene: 1, lastScene: 1 }));
+    for (const [before, evidence, text, holder] of [
+      ['把信送到林晚手里的人是老金。', '他这么做是为了逼林晚搬走', '老金的目的是逼林晚搬走', ''],
+      ['林晚交出唯一的原件。', '因此她手里再没有可以交给法院的凭证', '林晚手里没有凭证', ''],
+      ['林晚躲在墙后。她拿出手机，', '她也听清了口令', '林晚知道口令', '林晚'],
+    ] as const) {
+      const fact = checkFact(state, origin(before + evidence), { text, kind: holder ? 'knows' : 'world', holder, evidence }, [], true);
+      expect(fact?.evidence).toBe(before + evidence);
+      expect(fact?.origin).toMatchObject({ start: 0, end: before.length + evidence.length });
+    }
+  });
+
   it('不拿同一人名把两件事串成一次更正', async () => {
     const book = await seed();
     const a = '林晚手里有信封';

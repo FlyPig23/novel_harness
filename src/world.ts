@@ -163,8 +163,8 @@ function entityMismatch(state: State, text: string, evidence: string, verified: 
   const cast = state.characters.flatMap(formsOf);
   if (changedBinding(text, evidence, cast) && /[，,。！？\n]/.test(evidence.trim().slice(0, -1))) return true;
   const who = cast.find((name) => text.startsWith(name));
+  const removeNames = (line: string) => cast.reduce((s, n) => s.replaceAll(n, ' '), line).replace(/^(?:\s|的|是|曾经|原来|现在|已经)+/, '');
   if (who && !evidence.includes(text) && !text.includes(evidence)) {
-    const removeNames = (line: string) => cast.reduce((s, n) => s.replaceAll(n, ' '), line).replace(/^(?:\s|的|是|曾经|原来|现在|已经)+/, '');
     const rest = removeNames(text);
     const evidenceBody = removeNames(evidence);
     if (normalize(rest).length >= 2 && !commonPhrase(rest, evidenceBody)) {
@@ -174,7 +174,18 @@ function entityMismatch(state: State, text: string, evidence: string, verified: 
       if (!verified || shared.size < 2) return true;
     }
   }
-  const clauses = evidence.split(/[，,。！？；;\n]/u).filter(Boolean);
+  const clauses: string[] = [];
+  for (const match of evidence.matchAll(/[^，,。！？；;\r\n]+/gu)) {
+    const line = match[0].trim();
+    const pronoun = line.match(subjectPronoun)?.[1];
+    if (who && pronoun && !evidence.includes(text) && commonPhrase(removeNames(text), removeNames(line))) {
+      const prefix = subjectPrefix(evidence.slice(0, match.index), line);
+      const prior = priorSubjects(state, prefix);
+      if (!verified || prior.length !== 1 || !formsOf(prior[0]!).includes(who)) return true;
+      // 只在对照动作和物品时补主语，保存的引文仍是原句。
+      clauses.push(line.replace(pronoun, who));
+    } else if (line) clauses.push(line);
+  }
   if (oppositeHandoff(text, clauses, cast)) return true;
   if (who && clauses.length > 1 && clauses.some((line) => !line.includes(who) && cast.some((n) => line.includes(n)))) {
     const mine = clauses.filter((line, i) => {
@@ -204,16 +215,37 @@ function antecedent(before: string, current: string) {
   return /[\r\n]/.test(prior) ? previous : prior + previous;
 }
 
+const subjectPronoun = /^(?:因此|于是|随后|所以|然而|可是|后来|这时|现实中)?([他她它])(?!们)/u;
+
+/** “她拿出手机，她也听清了口令”仍然要回到点出姓名的前句。不能越过换行或换了人称的分句。 */
+function subjectPrefix(before: string, current: string) {
+  const part = before.match(/[^。！？!?\r\n]+$/)?.[0];
+  if (!part) return antecedent(before, current);
+  const pronoun = current.match(subjectPronoun)?.[1];
+  if (!pronoun || !part.trim().startsWith(pronoun) || !/[，,；;]$/.test(part)) return part;
+  return antecedent(before.slice(0, -part.length), part) + part;
+}
+
+function priorSubjects(state: State, prefix: string) {
+  const candidates = state.characters.filter((c) => formsOf(c).some((n) => prefix.includes(n)));
+  if (candidates.length <= 1) return candidates;
+  // “把信交给甲的人是乙”里甲是收件人。两个人并列则没有这样的唯一答案。
+  const end = prefix.trimEnd().replace(/[。！？!?]$/u, '');
+  return candidates.filter((c) => formsOf(c).some((n) => {
+    return end.endsWith(n) && /的(?:那[个位])?人(?:正|就)?是$/.test(end.slice(0, -n.length));
+  }));
+}
+
 /** 只有代词有唯一指代时才扩展引文，最终保存原文的连续区间。 */
 function withSubject(state: State, source: Source, claim: FactClaim): FactClaim {
   const quote = claim.evidence.trim();
-  if (!/^[他她它也才又还]|^现实中[他她]/.test(quote)) return claim;
+  if (!subjectPronoun.test(quote) && !/^[也才又还]/.test(quote)) return claim;
   const pos = source.text.indexOf(quote);
   if (pos < 1 || pos !== source.text.lastIndexOf(quote)) return claim;
   const before = source.text.slice(Math.max(0, pos - 95), pos);
-  const prefix = antecedent(before, quote) || before.match(/[^。！？\n\r]+$/)?.[0];
+  const prefix = subjectPrefix(before, quote);
   if (!prefix) return claim;
-  const candidates = state.characters.filter((c) => formsOf(c).some((n) => prefix.includes(n)));
+  const candidates = priorSubjects(state, prefix);
   if (candidates.length !== 1) return claim;
   const person = candidates[0]!;
   if (!formsOf(person).some((n) => (claim.holder || claim.text).includes(n)) || formsOf(person).some((n) => quote.includes(n))) return claim;
@@ -252,9 +284,9 @@ function heldKnowledge(state: State, text: string, evidence: string, owner: stri
     const names = cast.filter((n) => before.includes(n)).sort((a, b) => before.lastIndexOf(b) - before.lastIndexOf(a) || b.length - a.length);
     if (!names.length) {
       const earlier = evidence.slice(0, match.index);
-      const previous = earlier.match(/[^。！？!?\r\n]+[，,]$/)?.[0] ?? antecedent(earlier, line);
+      const previous = subjectPrefix(earlier, line);
       const omitted = /[，,]$/.test(earlier) && /^(?:但|却|才|终于|仍然?|也|还|始终|并|没有|从未|完全){0,4}(?:对[^，。]{1,30})?$/.test(before);
-      if (verified && (omitted || /^[他她它]/.test(before)) && owner.some((name) => previous.includes(name))
+      if (verified && (omitted || subjectPronoun.test(before)) && owner.some((name) => previous.includes(name))
         && !cast.some((n) => !owner.includes(n) && previous.includes(n))) return true;
       continue;
     }
@@ -288,6 +320,10 @@ export function checkFact(state: State, source: Source, candidate: FactClaim, re
     }
   }
   const { evidence, origin } = proof;
+  if ((!candidate.kind || candidate.kind === 'world') && subjectPronoun.test(initial) && evidence === initial
+    && state.characters.some((c) => formsOf(c).some((n) => text.startsWith(n)))) {
+    return reject('原句只用代词，找不到唯一对应的主语');
+  }
   if (quantityConflict(text, evidence)) return reject('数量和所引原文对不上');
   if (!commonPhrase(text, evidence) || ((!candidate.kind || candidate.kind === 'world') && entityMismatch(state, text, evidence, verified))) return reject('人物或内容和所引原文对不上');
   if (holderText && !names.some((n) => evidence.includes(n))) return reject('引文没有指出这是谁的认知或说法');
