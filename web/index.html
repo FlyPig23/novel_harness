@@ -522,11 +522,8 @@ function focusHook(h, hold) {
   openDocs('focus');
 }
 
-// 同一场相邻的两个事件未必有因果关系。只有同一修订、同一处原文才能把两段因果串起来。
 function plotRows(info, through = Infinity) {
   const rows = [];
-  const effects = new Map();
-  const key = (o) => JSON.stringify([o.scene, o.revision, o.start, o.end]);
   const st = info.state;
   const historical = through < (st.scenes.at(-1)?.index ?? Infinity);
   for (const s of st.scenes) {
@@ -540,12 +537,7 @@ function plotRows(info, through = Infinity) {
       const note = info.withdrawn?.[id];
       const correction = note?.origin.scene <= through ? note : undefined;
       if (correction) links.push({ ...correction, label: '推翻' });
-      const row = { kind: '因果', scene: s.index, id, links, label: correction ? '原依据已推翻' : '因果',
-        past: !!correction, previous: effects.get(key(c.causeAt)) };
-      rows.push(row);
-      // 同一结果有多个前因时，显示全部独立记录，不擅自选择一条。
-      const k = key(c.effectAt);
-      effects.set(k, effects.has(k) ? null : row);
+      rows.push({ kind: '因果', scene: s.index, id, links, label: correction ? '原依据已推翻' : '因果', past: !!correction });
     }
   }
   for (const h of st.hooks) {
@@ -614,6 +606,39 @@ function plotRows(info, through = Infinity) {
   return rows.sort((a, b) => b.scene - a.scene);
 }
 
+// 同一修订、同一位置、同一句话才能把两段因果串起来。前后都可能分叉，与模型列出的先后顺序无关。
+function plotPaths(rows, activeOnly) {
+  const causes = new Map();
+  const effects = new Map();
+  const key = ({ origin: o, evidence }) => JSON.stringify([o.scene, o.revision, o.start, o.end, evidence]);
+  const add = (index, link, row) => {
+    const id = key(link);
+    if (!index.has(id)) index.set(id, []);
+    index.get(id).push(row);
+  };
+  for (const row of rows) {
+    if (row.kind !== '因果' || (activeOnly && row.past)) continue;
+    add(causes, row.links[0], row);
+    add(effects, row.links[1], row);
+  }
+  // 展开时才向外查。共享的前因或后果只列一次，长链不递归。
+  return (row, forward, limit = Infinity) => {
+    if (row.kind !== '因果' || (activeOnly && row.past)) return [];
+    const index = forward ? causes : effects;
+    const seen = new Set([row.id]);
+    const queue = [row];
+    for (const item of queue) {
+      for (const next of index.get(key(item.links[forward ? 1 : 0])) ?? []) {
+        if (seen.has(next.id)) continue;
+        seen.add(next.id);
+        queue.push(next);
+        if (queue.length > limit) return queue.slice(1);
+      }
+    }
+    return queue.slice(1);
+  };
+}
+
 function matchesPlot(row, terms) {
   const scenes = new Set([row.scene, ...row.links.map((p) => p.origin?.scene)]);
   const content = [row.title, row.label, ...row.links.map((p) => p.evidence)].join(' ').toLowerCase();
@@ -632,6 +657,7 @@ function plotPane() {
   const last = book.state.scenes.at(-1)?.index ?? 0;
   if (Number(plotThrough) > last) plotThrough = '';
   let rows = plotRows(book, Number(plotThrough) || Infinity);
+  let trace = plotPaths(rows, plotActiveOnly);
   const search = el('input', { id: 'plotSearch', type: 'search', placeholder: '搜人名、物件、场次或悬念编号', 'aria-label': '搜索剧情记录' });
   search.value = plotTerm;
   const through = el('input', { id: 'plotThrough', type: 'number', min: 1, max: last || 1, step: 1, placeholder: String(last),
@@ -644,20 +670,36 @@ function plotPane() {
   const list = el('div', { id: 'plotList' });
   const note = el('div', { class: 'sub', role: 'status' });
   const evidence = (row) => row.links.map((p) => evidenceLink(p.origin, p.evidence, p.label)).filter(Boolean);
-  const item = (row) => {
-    const history = [];
-    for (let earlier = row.previous; earlier; earlier = earlier.previous) history.push(earlier);
-    const more = history.length ? el('details', { class: 'trail' }, el('summary', {}, '追溯前因 · ' + history.length)) : null;
-    if (more) more.ontoggle = () => {
+  const trail = (row, forward) => {
+    if (!trace(row, forward, 1).length) return null;
+    const title = forward ? '查看后果' : '追溯前因';
+    const label = el('summary', {}, title);
+    const more = el('details', { class: 'trail' }, label);
+    more.ontoggle = () => {
       if (!more.open || more.children.length > 1) return;
-      for (const earlier of history.reverse()) more.append(el('div', { class: 'trail' },
-        earlier.past ? el('span', { class: 'tag warn' }, earlier.label) : null, ...evidence(earlier)));
+      const path = trace(row, forward);
+      label.textContent = title + ' · ' + path.length;
+      let offset = 0;
+      const batch = () => {
+        const part = path.slice(offset, offset + 20);
+        for (const related of part) more.append(el('div', { class: 'trail' },
+          related.past ? el('span', { class: 'tag warn' }, related.label) : null, ...evidence(related)));
+        offset += part.length;
+        if (offset < path.length) more.append(el('button', { class: 'small', onclick: (event) => {
+          event.currentTarget.remove();
+          batch();
+        } }, '继续查看' + (forward ? '后果' : '前因')));
+      };
+      batch();
     };
+    return more;
+  };
+  const item = (row) => {
     return el('div', { class: 'item plot-item' },
       el('div', { class: 'row' }, el('button', { class: 'ghost small', onclick: () => openScene(row.scene) }, '第 ' + row.scene + ' 场'),
         row.id?.startsWith('H') ? el('span', { class: 'name' }, row.id) : null,
         el('span', { class: row.past || row.label === '推翻' ? 'tag warn' : 'tag' }, row.label)),
-      row.title ? el('div', { class: 'text' }, row.title) : null, ...evidence(row), more);
+      row.title ? el('div', { class: 'text' }, row.title) : null, ...evidence(row), trail(row, false), trail(row, true));
   };
   let limit = 40;
   function draw() {
@@ -681,10 +723,11 @@ function plotPane() {
   through.oninput = () => {
     plotThrough = through.value;
     rows = plotRows(book, Number(plotThrough) || Infinity);
+    trace = plotPaths(rows, plotActiveOnly);
     limit = 40;
     draw();
   };
-  active.onchange = () => { plotActiveOnly = active.checked; limit = 40; draw(); };
+  active.onchange = () => { plotActiveOnly = active.checked; trace = plotPaths(rows, plotActiveOnly); limit = 40; draw(); };
   draw();
   return [el('div', { class: 'plot-controls' }, search, kinds, timeSlice, note), list];
 }

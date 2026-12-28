@@ -2146,7 +2146,7 @@ describe('剧情记录的出处和当前重点', () => {
   });
 
   it('因果按完全相同的原文位置接续，旧版本不能串线，推翻证据和人物视角分别标明', () => {
-    const ctx = load(['eventLabel', 'plotRows'], {});
+    const ctx = load(['eventLabel', 'plotRows', 'plotPaths'], {});
     const a = { scene: 1, revision: 'a', start: 0, end: 7 };
     const b = { scene: 2, revision: 'b', start: 8, end: 16 };
     const c = { scene: 3, revision: 'c', start: 0, end: 9 };
@@ -2160,10 +2160,49 @@ describe('剧情记录的出处和当前重点', () => {
     withdrawn: { 'C2-0': { origin: c, evidence: '原件仍在' } } };
     const rows = ctx.plotRows(info);
     expect(rows.map((r: Loose) => r.kind)).toEqual(['因果', '因果', '因果', '视角']);
-    expect(rows[0].previous).toBe(rows[2]);
-    expect(rows[1].previous).toBeUndefined();
+    const trace = ctx.plotPaths(rows, false);
+    expect(trace(rows[0], false)).toEqual([rows[2]]);
+    expect(trace(rows[1], false)).toEqual([]);
+    expect(trace(rows[2], true)).toEqual([rows[0]]);
+    expect(ctx.plotPaths(rows, true)(rows[0], false)).toEqual([]);
     expect(rows[2].past).toBe(true);
     expect(rows[2].links.at(-1)).toMatchObject({ label: '推翻', evidence: '原件仍在' });
+  });
+
+  it('多个前因和后果都可查，分叉重合时只显示一次，截止与隐藏已失效在两端生效', () => {
+    const ctx = load(['eventLabel', 'plotRows', 'plotPaths'], {});
+    const at = (scene: number) => ({ scene, revision: 'v' + scene, start: 0, end: 4 });
+    const link = (a: number, b: number) => ({
+      cause: '原文' + a, effect: '原文' + b, causeAt: at(a), effectAt: at(b),
+    });
+    const info = { state: { scenes: [
+      { index: 2, changes: [link(1, 2)] },
+      { index: 3, changes: [link(2, 3)] },
+      { index: 4, changes: [link(2, 4)] },
+      { index: 5, changes: [link(3, 5), link(4, 5)] },
+      { index: 6, changes: [link(5, 6), { ...link(5, 6), cause: '另一个版本' }] },
+    ], hooks: [], facts: [] }, withdrawn: { 'C5-0': { origin: at(6), evidence: '第一条线索不成立' } } };
+    const scan = (id: string, forward: boolean, active = false, through = 6) => {
+      const rows = ctx.plotRows(info, through);
+      return ctx.plotPaths(rows, active)(rows.find((r: Loose) => r.id === id), forward).map((r: Loose) => r.id).sort();
+    };
+    expect(scan('C6-0', false)).toEqual(['C2-0', 'C3-0', 'C4-0', 'C5-0', 'C5-1']);
+    expect(scan('C6-1', false)).toEqual([]);
+    expect(scan('C6-0', false, true)).toEqual(['C2-0', 'C4-0', 'C5-1']);
+    expect(scan('C2-0', true)).toEqual(['C3-0', 'C4-0', 'C5-0', 'C5-1', 'C6-0']);
+    expect(scan('C2-0', true, true)).toEqual(['C3-0', 'C4-0', 'C5-1', 'C6-0']);
+    expect(scan('C2-0', true, true, 5)).toEqual(['C3-0', 'C4-0', 'C5-0', 'C5-1']);
+    expect(scan('C2-0', true, true, 3)).toEqual(['C3-0']);
+  });
+
+  it('同场证据顺序与模型输出顺序无关，万条记录按需追查', () => {
+    const ctx = load(['plotPaths'], {});
+    const link = (n: number) => ({ origin: { scene: 1, revision: 'r', start: n, end: n + 1 }, evidence: '原文' + n });
+    const rows = Array.from({ length: 10000 }, (_, n) => ({ id: 'C1-' + n, kind: '因果', links: [link(n), link(n + 1)] })).reverse();
+    const trace = ctx.plotPaths(rows, false);
+    expect(trace(rows[0], false, 1)).toEqual([rows[1]]);
+    expect(trace(rows[0], false)).toHaveLength(9999);
+    expect(trace(rows.at(-1), true)).toHaveLength(9999);
   });
 
   it('原文、场号、版本、区间缺一不可，同一段有重复文字也只标记指定的那一次', () => {
