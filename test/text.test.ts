@@ -297,6 +297,10 @@ describe('leakedNotes：正文里漏进来的写作资料', () => {
     expect(kinds('她感到一阵眩晕：前文已确立周叙即“蓝衣”。')).toEqual(['“前文”']);
     expect(kinds('这与之前确立的“接触才显现光环”的事实相悖？')).toEqual(['“确立的事实”']);
     expect(kinds('【最近的原文】她推开门。')).toEqual(['提示词的段落名']);
+    for (const title of ['人物认知与未确认的线索', '已发生的因果和已解悬念', '计划中的选择与后果', '前文，不能照抄']) {
+      expect(kinds('【' + title + '】她推开门。')).toEqual(['提示词的段落名']);
+      expect(kinds(title)).toEqual([]);
+    }
     expect(leakedNotes('H81的谜团')[0]!.snippet).toContain('H81的谜团');
   });
 

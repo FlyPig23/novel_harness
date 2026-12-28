@@ -126,6 +126,16 @@ export function directionViolations(direction: string, text: string, names: stri
       if (negative) continue;
       if (!endsWithSentence(text, phrase)) {
         blocked.push({ reason: '最后一句须逐字写“' + phrase + '”，写完停笔', at: Math.max(0, text.trimEnd().length - 1) });
+      } else if (before.includes('逐字') && !phrase.includes('逐字')) {
+        // 指令有时被写成旁白，用“逐字写下的话”引出电话里听见的声音。书信、读稿和听写保留原样。
+        const at = text.lastIndexOf(phrase);
+        const lead = text.slice(Math.max(0, at - 100), at).split(/[。！？\n]/u).at(-1)!;
+        const cue = /(?:最后一句|末句|结尾)(?:话|要|必须|请)*逐字写(?:成|下)?[：:\s“「『"]*$/u.test(lead);
+        const voice = /电话那头|听筒|听见|传来|开口|低声说/.test(lead)
+          && /逐字写下的(?:那句|一句)?话[：:\s“「『"]*$/u.test(lead);
+        if ((cue || voice) && !/信纸|纸上|纸条|日记|读出|照着|听写|笔记|遗书|念出|抄录|写信|记录|稿子/.test(lead)) {
+          blocked.push({ reason: '直接写指定的末句，删去引出它的写作指令', at: at - lead.length + lead.lastIndexOf('逐字') });
+        }
       }
     } else if (utterance.test(before) && !no.test(before.replace(utterance, '')) && !text.includes(phrase)) {
       blocked.push({ reason: '缺少作者指定的原句“' + phrase + '”' });
