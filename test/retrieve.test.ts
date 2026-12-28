@@ -198,6 +198,45 @@ describe('作者原词、事实出处和紧接的原文', () => {
   });
 });
 
+describe('按出处追查剧情', () => {
+  const event = (scene: number, text: string, start = 0, revision = 'r1') =>
+    ({ text, at: { scene, revision, start, end: start + text.length } });
+  const row = (key: string, a: ReturnType<typeof event>, b: ReturnType<typeof event>): Candidate => ({
+    key, order: b.at.scene, text: a.text + b.text, line: key,
+    change: { causeAt: a.at, cause: a.text, effectAt: b.at, effect: b.text },
+  });
+  const flood = event(1, '河水漫过堤坝');
+  const close = event(2, '大桥封闭');
+  const turn = event(3, '货车掉头');
+  const stop = event(4, '诊所停诊');
+  const ask = (text: string, items: Candidate[], max = 220) => pick(new Index(items), {
+    max, query: buildQuery([{ text, weight: 1 }]), followChanges: true, fill: false, display: 'oldest',
+  });
+  it('同一词、同一场、同一位置或同一修订都不能单独串起两条因果', () => {
+    const events = [event(2, close.text, 1), event(2, '隧道封闭'), event(1, close.text), event(2, close.text, 0, 'r2')];
+    for (const other of events) expect(ask('停诊', [
+      row('A', flood, other), row('B', close, turn), row('C', turn, stop),
+    ]).lines).toEqual(['B', 'C']);
+  });
+  it('沿因果方向追，不把有共同原因的其他事件也带进来', () => {
+    const rows = [row('C', turn, stop), row('B', close, turn), row('A', flood, close),
+      row('D', close, event(5, '大巴车绕路'))];
+    const back = ask('停诊', rows);
+    expect(back.lines).toEqual(['A', 'B', 'C']);
+    expect(back.picks.map((p) => p.why)).toEqual(['cause', 'cause', 'relevant']);
+    const forward = ask('河水', rows);
+    expect(forward.lines).toEqual(['A', 'B', 'C', 'D']);
+    expect(forward.picks.map((p) => p.why)).toEqual(['relevant', 'effect', 'effect', 'effect']);
+    expect(ask('', rows).picks).toEqual([]);
+  });
+  it('中间一环太长时不跨过去，同一条链最多补四条', () => {
+    expect(ask('停诊', [row('A', flood, close), row('B'.repeat(30), close, turn), row('C', turn, stop)], 18).lines).toEqual(['C']);
+    const chain = [flood, ...Array.from({ length: 50 }, (_, i) => event(i + 2, '后果' + i))];
+    const links = chain.slice(1).map((b, i) => row(String(i), chain[i]!, b));
+    expect(ask('河水', links).lines).toEqual(['0', '1', '2', '3', '4']);
+  });
+});
+
 describe('pick：在字数上限内挑选', () => {
   const items = Array.from({ length: 40 }, (_, i) => cand(i, `第${i}条普通的事情发生在码头`));
   items[2] = cand(2, '林晓左手腕上有一道月牙形的疤');

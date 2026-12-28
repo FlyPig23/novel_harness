@@ -1,14 +1,60 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { afterEach, expect, it } from 'vitest';
 import { LIMITS } from '../src/context.js';
+import { sceneContentHash, sceneRevision, type Origin } from '../src/book.js';
 import { writeNextScene } from '../src/pipeline.js';
-import { chunkParagraphs } from '../src/retrieve.js';
+import { chunkParagraphs, Memory } from '../src/retrieve.js';
 import { askBook } from '../src/session.js';
 import { replacedFacts } from '../src/world.js';
 import { cleanup, fake, tempDir } from './helpers/audit-s.js';
+import { longBook } from './helpers/longbook.js';
 import { movedBook, movedQuery, moves, twinBook, twins } from './helpers/twins.js';
 
 afterEach(cleanup);
+
+it.each(['镇卫生院为什么断药？', '洪水冲断了桥柱，后来怎样了？'])('从“%s”沿原文跨场找全因果，不挤掉最近的变化', async (direction) => {
+  const book = await longBook(await tempDir(), 200, []);
+  const state = await book.state();
+  const chain = ['洪水冲断了桥柱', '镇上唯一的公路桥因此封闭了', '送药的卡车因此原路返回', '镇卫生院因此断药'];
+  let previous: Origin | undefined;
+  for (const meta of state.scenes) {
+    const i = meta.index;
+    // 第四场也原样提到过断药，但不是前一场那份引文。不能把它和送药车直接接起来。
+    const cause = chain[i - 1] ?? '剧院第' + i + '扇窗被砸碎';
+    const effect = chain[i] ?? (i === 4 ? '诊所因此停诊' : '管理员因此换了一块玻璃');
+    const at = { scene: i, revision: sceneRevision(meta) };
+    const causeAt: Origin = i === 2 || i === 3 ? previous! : { ...at, start: 0, end: cause.length };
+    const prefix = causeAt.scene === i ? cause + '，' : '';
+    const effectAt: Origin = { ...at, start: prefix.length, end: prefix.length + effect.length };
+    const text = prefix + effect + '。\n' + await book.sceneText(i);
+    await writeFile(book.scenePath(i), text);
+    meta.changes = [{ cause, effect, causeAt, effectAt }];
+    meta.contentHash = sceneContentHash(text);
+    meta.chars = text.trimEnd().length;
+    previous = effectAt;
+  }
+  await writeFile(book.statePath, JSON.stringify(state));
+  const llm = fake('收到。', { goal: direction, beats: ['查清当日情况', '找到目击者'], characters: [],
+    newCharacter: '', advanceHooks: [], mustAvoid: [], ending: '天亮了。' }, await readFile('test/fixtures/clean.txt', 'utf8'),
+    { checks: [] }, { characters: [], newHooks: [], resolvedHooks: [], summary: '夜深了。', facts: [], relations: [] });
+  await askBook(book, llm, direction);
+  await writeNextScene(book, llm, { direction, sceneChars: 500 });
+  for (const step of ['ask', 'plan', 'write-1']) {
+    const prompt = llm.calls.find((c) => c.step === step)!.prompt;
+    const lines = prompt.split('【已发生的因果和已解悬念】')[1]!.split('【')[0]!.trim();
+    expect(lines.length).toBeLessThanOrEqual(LIMITS.outcomes);
+    expect(lines, step).toContain('第1场：' + chain[0] + ' → ' + chain[1]);
+    expect(lines, step).toContain('第1场：' + chain[1] + ' → 第2场：' + chain[2]);
+    expect(lines, step).toContain('第2场：' + chain[2] + ' → 第3场：' + chain[3]);
+    expect(lines, step).toContain('第200场');
+  }
+  state.scenes[1]!.revision = '另一版';
+  const mem = await Memory.load(book, state);
+  for (const index of [mem.outcomes, mem.priorChanges]) {
+    expect(index.items.some((c) => c.key === 'C2-0' || c.key === 'C3-0')).toBe(false);
+  }
+}, 15_000);
+
 it('已被推翻、修订过期、多个解释共用出处的历史都不能挂到新地址上', async () => {
   const book = await movedBook(await tempDir());
   const state = await book.state();

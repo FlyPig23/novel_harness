@@ -127,7 +127,7 @@ export class Sections {
   story(mem: Memory, query: Query): this {
     return this.picked('entities', mem.entities, { max: LIMITS.entities, query, fill: false })
       .picked('perspectives', mem.perspectives, { max: LIMITS.perspectives, query, newestShare: 0.25 })
-      .picked('outcomes', mem.outcomes, { max: LIMITS.outcomes, query, newestShare: 0.3 });
+      .picked('outcomes', mem.outcomes, { max: LIMITS.outcomes, query, newestShare: 0.3, followChanges: true, display: 'oldest' });
   }
 
   /** 换掉已经加过的一段（重新规划时，词条要按上一版规划提到的重新挑）。 */

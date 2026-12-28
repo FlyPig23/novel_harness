@@ -5,7 +5,7 @@
  * 每一段的字数上限不变，所以单次调用的输入仍然有固定上限；变的只是“上限以内放什么”：
  * 以前只放最新的，放满为止；现在先放必须有的和最新的几条，剩下的名额给和这一场有关的旧内容。
  */
-import { ChangedScene, sameSceneText, type Book, type Character, type Hook, type Origin, type State } from './book.js';
+import { ChangedScene, sameSceneText, sceneRevision, type Book, type Change, type Character, type Hook, type Origin, type State } from './book.js';
 import { authoredLines, formsOf, relationItems, relationPins, type RelationItem } from './relations.js';
 import { aliasGroups, withAliases } from './entities.js';
 import { currentWorld, factLabel, replacedFacts } from './world.js';
@@ -76,6 +76,8 @@ export interface Candidate {
   text: string;
   /** 旧称呼、旧地址只用于检索，不会以现状的身份写进提示词。 */
   history?: string[];
+  /** 两端均保留未截短的引文与修订位置，只有完全相同的证据才能接续。 */
+  change?: Change;
   /** 越大越新 */
   order: number;
 }
@@ -125,7 +127,7 @@ export class Index {
 // ---------- 挑选 ----------
 
 /** 为什么选中：必须有、最新、最早（还没解决的老悬念）、和这一场有关、名额没用完时按新旧补上。 */
-export type Why = 'pinned' | 'newest' | 'oldest' | 'relevant' | 'fill' | 'literal' | 'evidence' | 'adjacent' | 'legacy';
+export type Why = 'pinned' | 'newest' | 'oldest' | 'relevant' | 'fill' | 'literal' | 'evidence' | 'adjacent' | 'legacy' | 'cause' | 'effect';
 
 export interface Pick {
   key: string;
@@ -145,6 +147,8 @@ export interface PickOptions {
   pinned?: string[];
   /** 只在作者明确指定了检索内容时提供，检索命中的原文优先于一般的情节词匹配。 */
   passageHints?: Pick[];
+  /** 在高相关的几条中找一条可以沿引文双向追查的因果。 */
+  followChanges?: boolean;
   /** 上限里留给最新内容的比例，保证最近的事不会被挤掉 */
   newestShare?: number;
   /** 另外放进来的最早几条（规划时给老悬念一个被想起来的机会） */
@@ -155,6 +159,28 @@ export interface PickOptions {
   fill?: boolean;
   /** 显示顺序：新的在前，还是按时间顺序 */
   display?: 'newest' | 'oldest';
+}
+
+/** 分别沿前因和后果查，不在中途掉头。共用一个原因的其他事件不是彼此的后果。 */
+function followChanges(items: Candidate[], anchor: Change, take: (c: Candidate, p: Pick) => boolean) {
+  const connects = (a: Change, b: Change) => {
+    const x = a.effectAt, y = b.causeAt;
+    return x.scene === y.scene && x.revision === y.revision && x.start === y.start && x.end === y.end && a.effect === b.cause;
+  };
+  const queue = [{ change: anchor, forward: false }, { change: anchor, forward: true }];
+  const seen = new Set([anchor]);
+  for (const { change, forward } of queue) {
+    for (const c of items) {
+      const next = c.change;
+      if (!next || seen.has(next) || !(forward ? connects(change, next) : connects(next, change))) continue;
+      seen.add(next);
+      if (!take(c, { key: c.key, why: forward ? 'effect' : 'cause' })) continue;
+      queue.push({ change: next, forward });
+      // 最多补四条。中间一环放不下时不越过它，给其他命中也留些位置。
+      if (queue.length === 6) return true;
+    }
+  }
+  return queue.length > 2;
 }
 
 /**
@@ -200,6 +226,12 @@ export function pick(index: Index, o: PickOptions): { lines: string[]; picks: Pi
   if (next) take(next, { key: next.key, why: 'adjacent', recovered: true });
   if (priority) legacy.forEach(takeHint);
 
+  const scores = o.query?.size ? index.score(o.query) : undefined;
+  const ranked = scores ? items.map((c, i) => ({ c, ...scores[i]! })).filter((x) => x.score > 0).sort((a, b) => b.score - a.score) : [];
+  const relevant = (x: typeof ranked[number]) =>
+    take(x.c, { key: x.c.key, why: 'relevant', score: Math.round(x.score * 100) / 100, terms: x.terms });
+  if (o.followChanges && ranked[0]?.c.change) relevant(ranked[0]);
+
   const newest = [...items].sort((a, b) => b.order - a.order);
   let newestUsed = 0;
   const share = (o.newestShare ?? 0) * o.max;
@@ -213,17 +245,16 @@ export function pick(index: Index, o: PickOptions): { lines: string[]; picks: Pi
   // newest 是从新到旧排的，末尾几条就是最早的
   if (o.oldest) for (const c of newest.slice(-o.oldest).reverse()) take(c, { key: c.key, why: 'oldest' });
 
-  if (o.query?.size) {
-    const scores = index.score(o.query);
-    // 门槛按全部条目里的最高分算：最相关的已经作为最新内容放进来时，剩下沾边的也不能因此过线
-    const top = scores.reduce((n, x) => Math.max(n, x.score), 0);
-    const min = top * (o.minRelative ?? 0.25);
-    const ranked = items.map((c, i) => ({ c, ...scores[i]! })).filter((x) => x.score > 0 && !chosen.has(x.c.key));
-    ranked.sort((a, b) => b.score - a.score);
-    for (const x of ranked) {
-      if (x.score < min) break;
-      // 放不下就试下一条：短一点的也许还放得下
-      take(x.c, { key: x.c.key, why: 'relevant', score: Math.round(x.score * 100) / 100, terms: x.terms });
+  // 门槛按全部条目里的最高分算，已按新旧选中的也有机会往前后查。
+  const top = ranked[0]?.score ?? 0;
+  const min = top * (o.minRelative ?? 0.25);
+  let followed = false;
+  for (const [i, x] of ranked.entries()) {
+    if (x.score < min) break;
+    if (!relevant(x)) continue;
+    // 完全一样的文字可能在几场里反复出现。只沿一条链追，不能把不同位置当成同一条证据。
+    if (o.followChanges && !followed && i < 3 && x.score >= top / 2 && x.c.change) {
+      followed = followChanges(items, x.c.change, take);
     }
   }
 
@@ -520,12 +551,18 @@ export class Memory {
     }
     // 被推翻的答案和过期状态可能还出现在旧摘要、旧因果里，不能再次当成无条件有效的资料。
     const { expired, withdrawn, corrections } = storyCorrections(state);
+    const present = (at: Origin, quote: string) => {
+      const scene = state.scenes[at.scene - 1];
+      return scene && scene.index === at.scene && sceneRevision(scene) === at.revision && at.end - at.start === quote.length;
+    };
     const outcomes: Candidate[] = [
       ...state.scenes.flatMap((s) => (s.changes ?? []).flatMap((c, i) =>
-        withdrawn.has('C' + s.index + '-' + i) ? [] : [{
-        key: 'C' + s.index + '-' + i, order: s.index, text: c.cause + ' ' + c.effect,
-        line: '第' + s.index + '场：' + clip(c.cause, 65) + ' → ' + clip(c.effect, 80),
-      }])),
+        withdrawn.has('C' + s.index + '-' + i) || c.causeAt.scene > s.index || c.effectAt.scene !== s.index
+        || !present(c.causeAt, c.cause) || !present(c.effectAt, c.effect) ? [] : [{
+          key: 'C' + s.index + '-' + i, order: s.index, text: c.cause + ' ' + c.effect, change: c,
+          line: '第' + c.causeAt.scene + '场：' + clip(c.cause, 65) + ' → '
+            + (c.causeAt.scene === s.index ? '' : '第' + s.index + '场：') + clip(c.effect, 80),
+        }])),
       ...closedHooks.filter((h) => verifiedIds.has(h.key)).map((h) => ({ ...h, line: '第' + h.order + '场已解：' + h.line })),
     ];
     const summaries = state.scenes.map((s) => {
