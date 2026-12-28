@@ -20,7 +20,7 @@ import { authoredLines, findCharacter, formsOf, mergeCharacters, mergeRelations,
 import { matchRemovedHooks, removedAgain } from './removed.js';
 import { ClaimSchema, FactClaimSchema, archiveDescription, checkFact, ground, relationProof, supportedDescription, supersede, type Source } from './world.js';
 import { ChangeClaimSchema, UpdateSchema, focusTargets, recordChanges, recordUpdates, repeatedHook, retractionReason, threadFocus } from './threads.js';
-import { callWindow, datedPair, decisionCheck, DecisionSchema, directionViolations, mistakenEndingCheck, paragraphToRepair, performedTurns, phraseCounts, questionAttribution, questionLimit, questionReviewSchema, refusal, refusalSuggestion, relativeDays, reviewedTopics, speakerSpelling, stopAtEnding, TopicSchema, topicChecks, trimEndingCue, unsupportedOutcome, type Violation } from './intent.js';
+import { callWindow, datedPair, decisionCheck, DecisionSchema, directionViolations, keepLine, mistakenEndingCheck, paragraphToRepair, performedTurns, phraseCounts, questionAttribution, questionLimit, questionReviewSchema, refusal, refusalSuggestion, relativeDays, reviewedTopics, speakerSpelling, stopAtEnding, TopicSchema, topicChecks, trimEndingCue, unsupportedOutcome, type Violation } from './intent.js';
 import { changedBinding } from './bindings.js';
 import { narrativeSpans, summaryNote, type Span } from './narration.js';
 import { selectFacts } from './selector.js';
@@ -1081,12 +1081,13 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
   const threads = threadFocus(state, focusDoc, usedDirection);
   const limit = !assist && questionLimit(usedDirection);
   const order = !assist && refusal(usedDirection, state.characters.flatMap(formsOf));
-  const topic = limit ? '\n作者限定“' + limit + '”。每次追问都聚焦这一件事，遵守指定的时段。'
-    + '即使对方提到旁人或另一件事，也不要顺着追问。限定一份材料时，只用这份材料里的矛盾来推进，不另引其他表单或手续。'
-    + '如果指定用问句收尾，要让人听得出问的是谁、为什么现在这样问。' : '';
-  const decision = order ? '\n作者要求“' + order.line + '”。让' + order.actor + '亲口说清拒绝的是什么，或用动作当场拒绝。只说有难处不够。维持到场末。'
-    + '不能安排先拒绝后松口或实际照办。可凭本人记忆回应。舍弃与此冲突的情节点。' : '';
-  const scope = clip(topic + decision, LIMITS.scope);
+  const topic = limit ? '\n作者限定“' + limit + '”。即使对方提到旁人或别的事，也不要顺着追问。'
+    + '每个问题都得能单凭指定时段的这件事作答。限定一份材料时，从同一页的两处记载里找矛盾，不另造单据，不追问经手人的经历或事后手续。'
+    + '指定用问句收尾时，先让对方说出引起质疑的那处细节。' : '';
+  const decision = order ? '\n作者要求“' + order.line + '”。让' + order.actor + '亲口拒绝或用动作拒绝，维持到场末。只说有难处不够。可凭记忆回应，不能松口或实际照办。' : '';
+  const phone = !assist && keepLine.test(usedDirection)
+    ? '\n停笔时电话仍接通，留在对话里，不写忙音或断线。听不到、看不见的事须先有人告知。只在一端看得到的细节可由在场者发现，交给旁白点明。' : '';
+  const scope = clip(phone + decision + topic, LIMITS.scope);
   const planTemplate = await loadPrompt(book, 'plan');
   const hasSuggestions = planTemplate.includes('{{threadsToAdvance}}');
   // 简短的轮换建议有自己的位置，无需再挤掉相关的悬念。部分答案和推翻记录仍须连同问题一起读。
@@ -1361,7 +1362,7 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
       try {
         const alt = await llm.call({ step: 'repair-' + attempt, prompt, maxTokens: Math.max(200, line.length * 2), temperature: 0.3 });
         const replacement = alt.output.trim();
-        if (alt.stopReason !== 'length' && replacement && replacement !== line.trim() && !/[\n\r]/.test(replacement)
+        if (alt.stopReason !== 'length' && replacement && replacement !== usedDirection.trim() && replacement !== line.trim() && !/[\n\r]/.test(replacement)
           && replacement.length <= Math.max(160, line.length * 2) && !prefix.includes(replacement) && !suffix.includes(replacement)) {
           rec = { ...alt, output: prefix + replacement + suffix };
           emit({ type: 'delta', text: rec.output });

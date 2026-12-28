@@ -120,6 +120,8 @@ describe('作者原话贯穿写作与验收', () => {
       const prompt = llm.calls.find((c) => c.step === step)!.prompt;
       expect(prompt).toContain('作者要求“周叙拒绝查档”');
       expect(prompt).toContain('作者限定“只问当晚的值班记录”');
+      expect(prompt).toContain('单凭指定时段的这件事作答');
+      expect(prompt).not.toContain('停笔时电话仍接通');
     }
     expect((await book.state()).scenes).toHaveLength(1);
   });
@@ -199,6 +201,12 @@ describe('作者原话贯穿写作与验收', () => {
     ['必须保留“海水已经退了。”', '海水退了。', false],
     ['整场留在电话中。', '紧接着是两声短促的忙音。', false],
     ['电话还通着。', '她没有挂断电话，只听着电话忙音般平稳的电流声。', true],
+    ['电话还通着。', '“只在晚上接。如果听到两声短响后是一长声，立刻挂断。那是备用线路。”', true],
+    ['电话还通着。', '他说：「一旦有人要密码，你就挂掉电话。」她嗯了一声。', true],
+    ['电话还通着。', '“如果是他，你就挂断电话。”她随即挂断了电话。', false],
+    ['电话还通着。', '“要是过了十点，马上挂断。”听筒里传来了忙音。', false],
+    ['电话还通着。', '“要是你听得清，回答我。”她立刻挂断电话。', false],
+    ['电话还通着。', '“如果这算回答，我挂断了电话。”', false],
     ['不要挂断电话。', '周叙挂断了电话。', false],
     ['墙上不要挂画。', '周叙挂断了电话。', true],
     ['林晚决定瞒住照片的事。', '林晚指尖掠过屏幕。“有东西。”她顿了顿，“一张照片。”', false],
@@ -398,6 +406,25 @@ describe('作者原话贯穿写作与验收', () => {
     }
     expect(llm.calls.find((c) => c.step === 'check-2')?.prompt).toContain(after.trim());
     expect(paragraphToRepair(before, [{ reason: 'a', at: 0 }, { reason: 'b', at: before.length - 1 }])).toBeUndefined();
+  });
+
+  it('单段修订原样复述作者指令时放弃替换，同一次重试仍可写出正文', async () => {
+    const direction = '电话还通着。' + ending;
+    const book = await seed(1);
+    const setup = await fixture();
+    const final = '“你把照片倒过来。”';
+    const draft = setup + '\n电话断了。\n' + final;
+    const written = setup + '\n“如果再有人打来，立刻挂断。”\n' + final;
+    const llm = fake(plan, draft, direction, written, { checks: [] }, ex);
+    const report = await writeNextScene(book, llm, { direction });
+    expect(report.chosenAttempt).toBe(2);
+    expect(report.attempts).toHaveLength(2);
+    expect(llm.calls.find((c) => c.step === 'write-2')?.output).toBe(written);
+    expect((await book.sceneText(1)).trim()).toBe(written);
+    for (const step of ['plan', 'write-1', 'write-2']) {
+      expect(llm.calls.find((c) => c.step === step)?.prompt).toContain('停笔时电话仍接通');
+    }
+    expect(llm.calls.find((c) => c.step === 'repair-2')?.prompt).toContain('别把末句挪到这里');
   });
 
   it('指定末句前只去掉无信息的口头引导语，保留独立的上一句，原始输出不动', async () => {
