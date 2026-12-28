@@ -257,12 +257,17 @@ try {
       const checks = {
         ending: text.replace(/[”」』"]+$/u, '').endsWith(ending),
         number: id !== 'number' || /(?<!\d)6042(?!\d)/.test(text),
+        // 末句本身就提到报纸，不能拿它证明前面写过记录号码的动作。
+        recording: id !== 'number' || (/[夜晚]/u.test(text) && /报纸|旧报|晚报|日报|晨报|报头|报角|报栏|报刊/u.test(text.slice(0, text.lastIndexOf(ending)))
+          && /记下|写|抄|记在|记上|落笔|笔尖|笔画|划下|划出|誊录|记录/u.test(text)),
+        topic: id !== 'secret' || /值班|当班|轮班|排班|值守|值勤|交接班|执勤|值夜/u.test(text),
         direction: ['plan', 'write-', 'check-'].every((stage) => llm.calls.some((c) => c.step.startsWith(stage) && c.prompt.includes(direction))),
       };
       await report('writing', id, llm, Object.values(checks).every(Boolean), {
         direction, text, checks, ending, next: await book.state(), plan: scene.plan, chosen: scene.chosenAttempt,
         attempts: scene.attempts, rejected: scene.rejected,
-      }, '第 ' + scene.chosenAttempt + ' 版，末句“' + ending + '”，人物动机和保密情况需读成稿');
+      }, '第 ' + scene.chosenAttempt + ' 版，末句“' + ending + '”，信息来源、人物动机和保密情况需读成稿'
+        + Object.entries(checks).filter(([, ok]) => !ok).map(([key]) => ' ' + key).join(''));
     }
   }
 } finally {

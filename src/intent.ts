@@ -1,5 +1,5 @@
 /** 作者可以自由描述方向。这里只拦有明确原话、数值或正文证据的冲突。 */
-import { clip } from './text.js';
+import { clip, numbersGrounded } from './text.js';
 import { z } from 'zod';
 import type { Check } from './metrics.js';
 import type { Turn } from './book.js';
@@ -118,6 +118,21 @@ export function mistakenEndingCheck(direction: string, text: string, check: Chec
     && (check.fact.includes(phrase) || /最后一句|末句|停笔|结尾/.test(check.fact)));
 }
 
+/** 明确要求转告的编号，第一次出现就被收信人记下时，回看是否已经报过。
+ * 可以用汉字、分开念或间接转述。只写“请记下”，还没告诉对方内容。 */
+function missingTransfer(instruction: string, text: string, at: number, digits: string) {
+  if (digits.length < 3 || !/(?:让|叫|请|嘱咐)[^。！？\n]{1,14}(?:记下|抄下|写下)|告诉|报给|念给|口述|转告/u.test(instruction)
+    || /自己|原先|原本|以前|早已|已知|回忆|记得|默写/.test(instruction)) return false;
+  const prior = text.slice(0, at);
+  const clause = prior.split(/[。！？!?\r\n]/u).at(-1)!;
+  if (/[“「『"][^”」』"]*$/u.test(clause)
+    || !/(?:记下|抄下|写下|写了|写上|填入|记在|写在|复述)[^。！？“”\n]{0,24}$/u.test(clause)) return false;
+  const spoken = prior.replace(/(?<=[零〇一幺二两三四五六七八九\d])[，,、\s—-]+(?=[零〇一幺二两三四五六七八九\d])/gu, '').replaceAll('幺', '一');
+  if (numbersGrounded(digits, spoken)) return false;
+  const sent = /(?:报出|报了|报完|念出|念了|念完|说出|说了|读出|读了|传来|听见|听到|发来|发给|收到|显示|告诉|递来|交给|照着|跟着)[^，。！？\n]{0,15}(?:号|数字|密码|口令|几位|几串|报|念|说|读)|边听边|一边听|听着[^，。！？\n]{0,10}(?:记|写)|(?:号|数字|密码|口令)[^，。！？\n]{0,12}(?:报出|念出|响起|传来|显示)/u;
+  return !prior.split(/[，。！？\r\n]/u).some((line) => sent.test(line) && !/(?:没|未|没有|尚未|不肯|还没)(?:有|来得及)?(?:报|念|说|读|听|告诉|收到)/u.test(line));
+}
+
 export function directionViolations(direction: string, text: string, names: string[] = []): Violation[] {
   if (!direction.trim()) return [];
   const blocked: Violation[] = [];
@@ -145,8 +160,12 @@ export function directionViolations(direction: string, text: string, names: stri
   }
   for (const m of direction.matchAll(/(号码|分机号|编号|数字|密码|警号|门牌号|房号|序号|金额|日期|年份|年龄)(?:一定|必须|只能|固定|务必|指定)(?:写成|是|为|用|写|填)?[：:\s“「"]*([0-9０-９]{1,30})(?![\d０-９.．])/gu)) {
     const digits = m[2]!.normalize('NFKC');
-    const has = new RegExp('(?<![0-9])' + digits + '(?![0-9])').test(text.normalize('NFKC'));
-    if (!has) blocked.push({ reason: m[1] + '必须是 ' + digits + '（完整数字）' });
+    // 只转换全角数字，保留正文位置供单段修订。
+    const actual = new RegExp('(?<![0-9])' + digits + '(?![0-9])').exec(text.replace(/[０-９]/gu, (c) => c.normalize('NFKC')));
+    if (!actual) blocked.push({ reason: m[1] + '必须是 ' + digits + '（完整数字）' });
+    else if (/号|密码/u.test(m[1]!) && missingTransfer(direction.slice(Math.max(0, m.index - 80), m.index), text, actual.index, digits)) {
+      blocked.push({ reason: '在记下或复述 ' + digits + ' 之前，写清传话人怎样把这串数字告诉对方', at: actual.index });
+    }
   }
   if (keepLine.test(direction)) {
     for (const m of text.matchAll(ended)) {

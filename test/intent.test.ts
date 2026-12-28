@@ -67,6 +67,14 @@ describe('作者原话贯穿写作与验收', () => {
     ['最后一句必须是“钟响了七下。”', '钟响了六下。', false],
     ['号码必须是 6042。', '她记下了号码 160423。', false],
     ['号码必须是 6042。', '分机 ６０４２。', true],
+    ['让她记下分机号，号码必须是 6042。', '“快记。”她写下四个数字：6042。', false],
+    ['让她记下分机号，号码必须是 6042。', '他没有报出号码。她抄下６０４２。', false],
+    ['让她记下分机号，号码必须是 6042。', '“记下这个分机号，6042。”她把号码抄好。', true],
+    ['让她记下分机号，号码必须是 6042。', '“六，零，四，二。”她写下6042。', true],
+    ['让她记下分机号，号码必须是 6042。', '他压低声音报出号码。她写下6042。', true],
+    ['让她记下分机号，号码必须是 6042。', '她边听边写下6042。', true],
+    ['周叙告诉林晚房号，房号必须是 305。', '“快一点。”林晚写下房号305。', false],
+    ['让她写下自己已知的密码，密码必须是 8051。', '她写下密码8051。', true],
     ['必须保留“海水已经退了。”', '海水退了。', false],
     ['整场留在电话中。', '紧接着是两声短促的忙音。', false],
     ['电话还通着。', '她没有挂断电话，只听着电话忙音般平稳的电流声。', true],
@@ -77,6 +85,22 @@ describe('作者原话贯穿写作与验收', () => {
     ['林晚决定瞒住照片的事。', '林晚心想：“这照片不能让他看。”', true],
   ] as const)('%s / %s', (direction, scene, ok) => {
     expect(directionViolations(direction, scene, cast).length === 0).toBe(ok);
+  });
+
+  it('先写出了还没收到的号码，只补交接发生的那一段，复核重读整场', async () => {
+    const setup = await fixture();
+    const direction = '周叙让林晚记下一个内线号码，号码必须是 5821。';
+    const gap = '“你记一下。”林晚在纸上写下5821。';
+    const transfer = '“你记一下，五八二一。”周叙等她找好纸笔，又报了一遍。林晚在纸上写下5821。';
+    const after = '“记好了。”她说。';
+    const book = await seed(1);
+    const llm = fake(plan, [setup, gap, after].join('\n'), transfer, { checks: [] }, ex);
+    const report = await writeNextScene(book, llm, { direction });
+    expect(report.chosenAttempt).toBe(2);
+    const saved = (await book.sceneText(1)).trim();
+    expect(saved).toBe([setup, transfer, after].join('\n'));
+    expect(llm.calls.find((c) => c.step === 'repair-2')?.prompt).toContain('传话人');
+    expect(llm.calls.find((c) => c.step === 'check-2')?.prompt).toContain(saved);
   });
 
   it('局部修订重查全文，其他段落一字不动', async () => {
