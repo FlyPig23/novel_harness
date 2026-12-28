@@ -20,7 +20,7 @@ import { authoredLines, findCharacter, formsOf, mergeCharacters, mergeRelations,
 import { matchRemovedHooks, removedAgain } from './removed.js';
 import { ClaimSchema, FactClaimSchema, archiveDescription, checkFact, ground, relationProof, supportedDescription, supersede, type Source } from './world.js';
 import { ChangeClaimSchema, UpdateSchema, focusTargets, recordChanges, recordUpdates, repeatedHook, retractionReason, threadFocus } from './threads.js';
-import { directionViolations, mistakenEndingCheck, paragraphToRepair, performedTurns, questionLimit, stopAtEnding, TopicSchema, topicChecks } from './intent.js';
+import { directionViolations, mistakenEndingCheck, paragraphToRepair, performedTurns, questionLimit, speakerSpelling, stopAtEnding, TopicSchema, topicChecks } from './intent.js';
 import { changedBinding } from './bindings.js';
 import { selectFacts } from './selector.js';
 import { AliasClaimSchema, recordAliases } from './entities.js';
@@ -1189,6 +1189,7 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
   let retryNote = '';
   let repair: ReturnType<typeof paragraphToRepair>;
   const cast = state.characters.flatMap((c) => [c.name, ...(c.aliases ?? [])]);
+  const namesInContext = [usedDirection, planText, plan.newCharacter, ...Object.values(writeSections.vars)].join('\n');
   const authorConflicts = (issues: Issue[] | undefined, text: string) => (issues ?? []).filter((i) =>
     !fromAuthor(i, text) && i.type === '矛盾' && i.fact.trim().length >= 4 &&
     usedDirection.includes(i.fact.trim()) && text.includes(i.evidence.trim())
@@ -1277,9 +1278,11 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
     const kept = assist ? keptShare(assist.mode, text, assist.draft) : undefined;
     if (assist) problems.push(...assistProblems(assist.mode, assist.draft, text, state, kept));
     const constraints = directionViolations(usedDirection, text, cast);
+    const spelling = assist ? [] : speakerSpelling(text, cast, namesInContext);
     const blocked = problems.filter((p) => /^(框架里写好的话没用上|数字和原稿对应不上)/.test(p));
     blocked.push(...constraints.map((v) => v.reason));
     problems.push(...constraints.map((v) => v.reason));
+    problems.push(...spelling.map((v) => v.reason));
     const leaks = modelLeaks(text);
     if (leaks.length) problems.push(`正文里出现了写作资料的说法：${leaks.slice(0, 3).map((l) => `“${clip(l.snippet.trim(), 30)}”`).join('、')}`);
     // 词条：触发词和“不能同段出现”的词写在了同一段；或者把词条的原话整句搬进了正文
@@ -1313,8 +1316,8 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
     }
     const violations = authorConflicts(issues, text).map((i) => ({ reason: i.claim, at: text.indexOf(i.evidence.trim()) }));
     blocked.push(...violations.map((v) => v.reason));
-    if (!assist && (problems.length === constraints.length || (issues?.length && violations.length === issues.length))) {
-      repair = paragraphToRepair(text, [...constraints, ...violations]);
+    if (!assist && (problems.length === constraints.length + spelling.length || (issues?.length && violations.length === issues.length))) {
+      repair = paragraphToRepair(text, [...constraints, ...spelling, ...violations]);
     }
     attempts.push({ blocked, attempt, chars, selfRepeat: rep.selfRepeat, overlapPrev: rep.overlapPrev, copyChars: rep.longestCopy.length, problems, ...(issues ? { issues } : {}), ...(conflicts.length ? { loreConflicts: conflicts } : {}), ...(kept !== undefined ? { kept } : {}), text, score, checked, unusable });
     if (problems.length === 0) break;

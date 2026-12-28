@@ -13,6 +13,19 @@ export interface Violation {
   at?: number;
 }
 
+// 计划中改变物品归属、朝向或信息归属的动作，不能只凭同一物件再次出现就算完成。
+const actions = [
+  /交出|交给|递给|交到|递到|交付|移交|递出/u,
+  /归还|交还|还给|送还|还回/u,
+  /拿走|取走|带走|收走|夺走|取回/u,
+  /翻转|翻过[来去]|翻到背面|反过[来去]|倒过[来去]|倒转|掉转|倒置|颠倒|旋转/u,
+  /签字|签名|签下|签上|落款|署名|签署|签了/u,
+  /销毁|烧毁|烧掉|焚毁|焚烧|撕碎|撕毁|毁掉/u,
+  /透露|告知|说出|告诉|泄露|道出|坦白|说了出来|传达/u,
+  /听清|听见|听到|听懂/u,
+  /记下|抄下|记录|写下|写在|写上|记在|记到|记住/u,
+];
+
 /** 计划和证据要指向同一个动作或事物。人在场、发出命令、担心某件事都不证明后果已发生。 */
 export function performedTurns(src: Source, turn: Turn, records: Turn[], cast: string[], aliases: string[][] = []) {
   const names = [...new Set(cast)].filter((n) => n.length >= 2).sort((a, b) => b.length - a.length);
@@ -44,13 +57,39 @@ export function performedTurns(src: Source, turn: Turn, records: Turn[], cast: s
       }
       if (prospective.test(evidence) || /计划|也许|假如|如果|要是|万一|可能会|仿佛|似乎/.test(evidence)
         || quantityConflict(goal, evidence)) continue;
-      if (!evidence.includes(goal) && !content(evidence).some((term) => terms.has(term))) continue;
+      if (!evidence.includes(goal)) {
+        const shared = new Set(content(evidence).filter((term) => terms.has(term)));
+        const required = speech.test(goal) ? [] : actions.filter((verb) => verb.test(goal));
+        if (required.some((verb) => !verb.test(evidence))) continue;
+        // “递给”和“交给”可以互证，仍须有物件等其他共同内容。
+        if (!shared.size || (terms.size > 2 && shared.size === 1
+          && (!required.length || required.some((verb) => verb.test([...shared][0]!))))) continue;
+      }
       if (/(?:并不|没有|未能|没能|从未|并未|并非|根本没|未曾|不曾|不肯|拒绝|差点|险些)/.test(evidence)
         && !/(?:不|没|未|拒绝|放弃|失去|无法)/.test(goal)) continue;
       return [{ field, ...proof }];
     }
     return [];
   });
+}
+
+/** 只提醒新写稿里孤立出现、与在场人物相差一个字的说话人姓名。相同姓氏有多个人时不猜。
+ * 只作为一次修订建议，不自动替换姓名，不据此拒绝保存。 */
+export function speakerSpelling(text: string, cast: string[], knownText: string): Violation[] {
+  const names = [...new Set(cast.filter((n) => /^[\p{Script=Han}]{2,3}$/u.test(n)))];
+  const findings: Violation[] = [];
+  for (const m of text.matchAll(/(?:^|[。！？，；”」』\s])([\p{Script=Han}]{2,3})(?=的(?:声音|嗓音|语气|话音|嗓门)|(?:低声|轻声|沉声|高声)(?:问|说|回答))/gu)) {
+    const name = m[1]!;
+    if (/^[大小老阿他她你我那这]/u.test(name) || /[父母爸妈爷哥姐弟妹叔嫂姨伯婶姑婆总氏家]|警官|医生|老师|先生|女士|师傅|主任|队长|教授/u.test(name)
+      || names.includes(name) || knownText.includes(name) || text.indexOf(name) !== text.lastIndexOf(name)) continue;
+    const family = names.filter((n) => n[0] === name[0]);
+    const other = family[0];
+    if (!other || family.length !== 1 || !text.includes(other) || name.length !== other.length
+      || [...name].filter((c, i) => c !== other[i]).length !== 1) continue;
+    findings.push({ reason: '核对说话人“' + name + '”是否应为同场的“' + other + '”，同一人的姓名前后应一致',
+      at: m.index + m[0].length - name.length });
+  }
+  return findings;
 }
 const quoted = /[“「『"]([^”」』"\r\n]{1,180})[”」』"]/gu;
 const no = /(?:不必|不要|不想|不得|不能|无需|避免|不以|不要以|不用|别)(?:再|去|把|让|将)?$/;

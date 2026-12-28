@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Book, emptyState } from '../src/book.js';
 import { changedBinding, quantityConflict } from '../src/bindings.js';
-import { directionViolations, paragraphToRepair, performedTurns, questionLimit, stopAtEnding, topicChecks } from '../src/intent.js';
+import { directionViolations, paragraphToRepair, performedTurns, questionLimit, speakerSpelling, stopAtEnding, topicChecks } from '../src/intent.js';
 import { assistProblems, failedSceneOf, writeNextScene } from '../src/pipeline.js';
 import { cleanup, fake, tempDir } from './helpers/audit-s.js';
 
@@ -28,6 +28,12 @@ describe('作者原话贯穿写作与验收', () => {
     ['林晚交出合同原件', '林晚没有悄悄交出合同原件。', '交出合同原件', false],
     ['林晚交出合同原件', '林晚即将交出合同原件。', '交出合同原件', false],
     ['林晚交出合同原件', '林晚将合同原件交出。', '林晚将合同原件交出', true],
+    ['林晚交出合同原件', '林晚把合同原件装回口袋。', '林晚把合同原件装回口袋', false],
+    ['林晚交出合同原件', '林晚交出门口的钥匙。', '林晚交出门口的钥匙', false],
+    ['林晚将照片翻转并观察字迹', '林晚把照片凑近台灯。', '林晚把照片凑近台灯', false],
+    ['林晚观察照片背面', '林晚从包里找到了照片。', '林晚从包里找到了照片', false],
+    ['林晚将照片翻转', '林晚将照片倒过来。', '林晚将照片倒过来', true],
+    ['林晚交出信封', '林晚把信封递给了警察。', '林晚把信封递给了警察', true],
     ['林晚交出合同原件', '警方要求林晚交出合同原件。', '林晚交出合同原件', false],
     ['林晚交出合同原件', '小晚交出合同原件。', '小晚交出合同原件', true],
     ['林晚拒绝签字', '林晚答应签字。', '林晚答应签字', false],
@@ -85,6 +91,35 @@ describe('作者原话贯穿写作与验收', () => {
     ['林晚决定瞒住照片的事。', '林晚心想：“这照片不能让他看。”', true],
   ] as const)('%s / %s', (direction, scene, ok) => {
     expect(directionViolations(direction, scene, cast).length === 0).toBe(ok);
+  });
+
+  it.each([
+    ['“来了吗？”周问的声音有些哑。周叙咳了一声。', '', cast, true],
+    ['“来了吗？”周问的声音有些哑。周叙咳了一声。', '周问也是证人', cast, false],
+    ['“来了吗？”周问的声音有些哑。周叙咳了一声。', '', [...cast, '周冬'], false],
+    ['“来了吗？”周问的声音有些哑。周问再次打断周叙。', '', cast, false],
+    ['“来了吗？”周叔的声音有些哑。周叙咳了一声。', '', cast, false],
+    ['“来了吗？”周问的声音有些哑。林晚咳了一声。', '', cast, false],
+    ['赵书成低声说：“我在。”赵书诚扶住了桌子。', '', ['赵书诚'], true],
+  ] as const)('仅提示孤立且指向唯一的说话人异写 %s', (line, context, people, flagged) => {
+    expect(speakerSpelling(line, [...people], context)).toHaveLength(flagged ? 1 : 0);
+  });
+
+  it.each([0, 1])('写错说话人时只建议改这一段，不强行拒存或直接替换姓名，重试次数 %i', async (maxRetries) => {
+    const book = await seed(maxRetries);
+    const initial = emptyState();
+    initial.scenes.push({ index: 1, chars: 6, source: 'imported', createdAt: '旧书', summary: '周叙接了电话。' });
+    initial.characters.push({ name: '周叙', traits: '', status: '', firstScene: 1, lastScene: 1 });
+    await book.commit('周叙接了电话。', initial);
+    const prefix = await fixture() + '\n周叙轻轻咳嗽了一声。\n';
+    const before = '“接着说。”周问的声音突然变低了。';
+    const fixed = '“接着说。”周叙放低了声音。';
+    const llm = fake({ ...plan, characters: ['周叙'] }, prefix + before, ...(maxRetries ? [fixed] : []), { checks: [] }, ex);
+    const result = await writeNextScene(book, llm, { direction: '继续通话' });
+    expect(result.attempts[0]!.problems.join('')).toContain('周问');
+    expect((await book.sceneText(2)).trim()).toBe(prefix + (maxRetries ? fixed : before));
+    expect(llm.calls.map((c) => c.step)).toEqual(['plan', 'write-1',
+      ...(maxRetries ? ['repair-2', 'check-2'] : ['check-1']), 'extract']);
   });
 
   it('先写出了还没收到的号码，只补交接发生的那一段，复核重读整场', async () => {
