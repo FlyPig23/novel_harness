@@ -86,10 +86,18 @@ const DREAM = /梦中|梦到|梦见|梦里|梦境|做[了的]?梦|一[场个]梦
 const WAKING = /(?:从|自)(?:睡梦|梦境|噩梦|美梦|梦)[中里](?:一下子|猛地|突然|慢慢地?)?(?:惊醒|醒来|醒了)|梦醒(?:时|后|了)?|醒来|惊醒|回到现实|现实中/;
 const sinceWaking = (s: string) => s.split(WAKING).at(-1)!;
 const DIALOGUE = /[“「『"]|声称|告诉|自称|宣称|(?:说|(?<![知航轨车街河通隧跑山铁过味管走甬巷盲一])道|问|喊|答道)[：:，]|说起/;
-function dialogue(line: string) {
-  // 刻在钥匙上的字母、门牌号码一类带引号的标签，不是人物对白。
-  const prose = line.replace(/(?:字母|数字|编号|门牌号?|字样|符号|刻着|写着|标着|印着|口令|密码|暗号|代号|船名|地名|路名|地址)(?:是|为|叫|[：:])?\s*[“「『"][^”」』"。？！\n]{1,30}[”」』"]/gu, '');
-  return DIALOGUE.test(prose);
+/** 只剥掉明确用来标注名称、口令、信号含义的引号。外层台词和原文中的判断词照常检查。 */
+function narrativeText(line: string) {
+  return line.replace(/[“「『"][^“”「」『』"。？！!?\r\n]{1,30}[”」』"]/gu, (term: string, at: number) => {
+    const before = line.slice(0, at);
+    const after = line.slice(at + term.length);
+    const named = /(?:字母|数字|编号|门牌号?|字样|符号|刻着|写着|标着|印着|口令|密码|暗号|代号|船名|地名|路名|地址|所谓的?|代表|意为|象征)(?:是|为|叫|[：:])?\s*$/u;
+    const signal = /^(?:[与和、][“「『"][^“”「」『』"。？！\n]{1,30}[”」』"]){0,3}的(?:信号|暗号|标记|标志|手势|指令|含义|字样)/u;
+    if (named.test(before) || signal.test(after) || /^(?:一词|这[几两三四]个字|是[^，。！？\n]{1,24}的(?:意思|代号|简称))/u.test(after)) {
+      return term.slice(1, -1);
+    }
+    return term;
+  });
 }
 const NO_KNOW = /(?:不|未|没|无法|并非|尚未|没有|从未)(?:能|曾|有|会|太|得以|能夠|能够)?(?:知道|知情|知晓|明白|清楚|听[清到见]|看[清到见]|得知|认出|获悉|了解|察觉)|毫不知情|一无所知|蒙在鼓里|毫无头绪|并不知|无从得知|没听清|不知晓|一无所获/;
 const KNOW = /(?:知道|知情|知晓|明白|听[清到见]|看[清到见]|得知|认出|获悉|了解|察觉|读到|听懂|记住|看懂|亲眼目睹|发现)/;
@@ -107,7 +115,10 @@ export function modality(source: Source, origin: Origin, evidence: string): Fact
   if ((!wakes && (DREAM.test(sinceWaking(before)) || DREAM.test(line.replace(WAKING, ''))))
     || /(?:原来|这[一切都只]*|全都|不过|只是|只发生在).{0,12}(?:梦里|梦境|一[场个]梦|幻觉)/.test(after)) return 'dream';
   if (UNTRUE.test(line) || (/假认|说了?谎|撒了?谎|信以为真|只是.{0,8}传闻/.test(after) && /[”」』"]/.test(evidence + after))) return 'claim';
-  if (dialogue(line) || /[“「『][^”」』]*$/.test(before) || /^[。，！？]?["”」』]/.test(after)) return 'claim';
+  const prose = narrativeText(line);
+  const outside = prose === line ? before : before.slice(0, before.length - left.length);
+  if (DIALOGUE.test(prose) || /[“「『][^”」』]*$/.test(outside)
+    || /^[。，！？]["”」』]/.test(after) || (prose === line && /^["”」』]/.test(after))) return 'claim';
   if (HYPOTHETICAL.test(line)) return 'uncertain';
   if (MAYBE.test(line)) return 'belief';
   if (/[?？]/.test(evidence) || /^[?？]/.test(after)) return 'uncertain';
@@ -520,7 +531,7 @@ export function legacyKind(f: Fact): FactKind | undefined {
   if (f.kind || !f.evidence) return f.kind;
   if (quantityConflict(f.text, f.evidence) || NEGATION.test(f.text) !== NEGATION.test(f.evidence)) return 'uncertain';
   if (DREAM.test(f.evidence.replace(WAKING, ''))) return 'dream';
-  if (UNTRUE.test(f.evidence) || dialogue(f.evidence)) return 'claim';
+  if (UNTRUE.test(f.evidence) || DIALOGUE.test(narrativeText(f.evidence))) return 'claim';
   if (HYPOTHETICAL.test(f.evidence)) return 'uncertain';
   if (MAYBE.test(f.evidence)) return 'belief';
   return undefined;

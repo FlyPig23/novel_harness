@@ -4,7 +4,7 @@ import { Book, emptyState, sceneRevision, type Hook, type State } from '../src/b
 import { applyExtract, extractSceneState, focusProgress, keepText, type Extract } from '../src/pipeline.js';
 import { Memory } from '../src/retrieve.js';
 import { activeAnswers, completedAnswer, focusTargets, hookQuestions, storyCorrections, threadFocus } from '../src/threads.js';
-import { checkFact, currentWorld, locate } from '../src/world.js';
+import { checkFact, currentWorld, locate, modality } from '../src/world.js';
 import { putBackFact, putBackHook, reanchorRemoved, removeFact, removeHook } from '../src/removed.js';
 import { editParagraph, removeScene } from '../src/manuscript.js';
 import { cleanup, fake, tempDir } from './helpers/audit-s.js';
@@ -37,6 +37,22 @@ async function save(book: Book, text: string, raw: Extract, checks: ReturnType<t
 }
 
 describe('记忆的原文、人物视角和有效期', () => {
+  it.each([
+    ['两声长鸣是“停船”与“收网”的信号。', '“停船”与“收网”的信号', 'world'],
+    ['她的口令是“雨过天青”。', '雨过天青', 'world'],
+    ['所谓的“烟雾”只是水汽。', '所谓的“烟雾”只是水汽', 'world'],
+    ['他们约定两短一长代表“赶快回家”。', '两短一长代表“赶快回家”', 'world'],
+    ['她以为那是“撤退”的信号。', '那是“撤退”的信号', 'belief'],
+    ['他谎称那是“撤退”的信号。', '那是“撤退”的信号', 'claim'],
+    ['“那是‘撤退’的信号。”她说道。', '那是‘撤退’的信号', 'claim'],
+    ['“听好。口令是“雨过天青”。记住了。”', '雨过天青', 'claim'],
+    ['“大家赶快回家。”队长低声说。', '大家赶快回家', 'claim'],
+  ])('区分引号里的术语和台词 %s', (line, quote, kind) => {
+    const source = origin(line);
+    const proof = locate(source, quote)!;
+    expect(modality(source, proof.origin, proof.evidence)).toBe(kind);
+  });
+
   it.each([
     ['林晚知道库房的位置，林晚没有听见船库的口令。', 'knows', '林晚知道船库的口令', false],
     ['林晚知道库房的位置，林晚没有听见船库的口令。', 'knows', '林晚知道库房的位置', true],
