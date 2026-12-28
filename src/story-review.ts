@@ -181,11 +181,11 @@ export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extrac
       }
       if (c.verdict !== 'confirmed' || c.missing.trim()) continue;
       if (!scene.includes(c.evidence.trim())) {
-        // 因果的两端本来就分别定位。复核者分开摘录时，两端必须逐字对应、顺序一致。
+        // 复核者可以按叙述顺序摘录。方向由独立回答的前因和正文中的连接词共同确认。
         const link = c.key.startsWith('C') && ex.changes?.[i];
         const pair = c.evidence.split(/…+|\.{3,}/).map((part) => part.trim());
-        if (link && agreesOnCause(link.cause, c.answer) && pair.length === 2 && pair[0]!.includes(link.cause) && pair[1]!.includes(link.effect)
-          && pair.every((q) => scene.includes(q))) admission.changes.add(i);
+        if (link && agreesOnCause(link.cause, c.answer) && pair.length === 2 && pair.every((q) => scene.includes(q))
+          && pair.some((q, j) => q.includes(link.cause) && pair[1 - j]!.includes(link.effect))) admission.changes.add(i);
         continue;
       }
       const evidence = normalize(c.evidence);

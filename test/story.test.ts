@@ -1169,6 +1169,40 @@ describe('人物给出说法，叙述另有解释', () => {
 
 describe('因果方向', () => {
   it.each([
+    ['手术延期了', '，', '是因为手术室突发停电', '。'],
+    ['他们取消了婚礼', '，因为', '暴雨冲毁了公路桥', '。'],
+    ['船队之所以返航', '，正是由于', '浓雾封锁了港口', '。'],
+    ['车站彻底关闭', '。', '原因是轨道被洪水淹没', '。'],
+  ] as const)('先叙述结果“%s”时，因果沿语义方向保存，前后两端都能回原文', async (effect, join, cause, end) => {
+    const text = effect + join + cause + end;
+    const { next } = await save(await seed(), text, extract({ changes: [{ cause, effect }, { cause: effect, effect: cause }] }),
+      [approve(cause, text, 'C0'), approve(effect, text, 'C1')]);
+    const changes = next.scenes.at(-1)!.changes!;
+    expect(changes).toHaveLength(1);
+    const c = changes[0]!;
+    expect(c).toMatchObject({ cause, effect });
+    expect(text.slice(c.causeAt.start, c.causeAt.end)).toBe(cause);
+    expect(text.slice(c.effectAt.start, c.effectAt.end)).toBe(effect);
+  });
+  it.each([
+    ['手术延期了', '，并不是因为', '手术室突发停电', '。'],
+    ['手术延期了', '，', '手术室突发停电', '。'],
+    ['手术延期了', '，随后', '手术室因此停用', '。'],
+    ['手术延期了', '。', '因为暴雨冲毁了桥墩', '，所以车队只能绕路。'],
+    ['手术延期了', '。病人失踪，', '是因为有人泄密', '。'],
+    ['手术延期了', '，', '可能是因为手术室突发停电', '。'],
+  ] as const)('不把后面的原因移植给无关结果 %s%s%s%s', async (effect, join, cause, end) => {
+    const text = effect + join + cause + end;
+    const { next } = await save(await seed(), text, extract({ changes: [{ cause, effect }] }), [approve(cause, text, 'C0')]);
+    expect(next.scenes.at(-1)!.changes).toBeUndefined();
+  });
+  it.each([true, false])('复核者按原文顺序摘录，仍要独立答对原因 %s', async (agrees) => {
+    const effect = '村里的诊所关了门', cause = '暴雨冲毁了屋顶';
+    const { next } = await save(await seed(), effect + '，是因为' + cause + '。', extract({ changes: [{ cause, effect }] }),
+      [approve(agrees ? cause : effect, effect + '……' + cause, 'C0')]);
+    expect(!!next.scenes.at(-1)!.changes?.length).toBe(agrees);
+  });
+  it.each([
     ['完整录像里老金的脸清晰可辨', '他亲手把匿名信投进信箱', false],
     ['他这样做是为了救她', '让她赶在火灾前离开', false],
     ['为了低价买下房子', '录像和账本因此相互印证', false],
@@ -1188,6 +1222,7 @@ describe('因果方向', () => {
     ['洪水冲毁了桥墩', '公路因此不得不封闭', true],
     ['窗户漏风进了雨', '她只好将被子搬到里间', true],
     ['浓雾封锁了航道', '他们只好返回原来的码头', true],
+    ['浓雾封锁了航道', '正因如此他们返回了码头', true],
   ] as const)('复核同意也要区分实际因果、动机和先后顺序 %s → %s', async (cause, effect, ok) => {
     const text = cause + '。' + effect + '。';
     const { next, llm } = await save(await seed(), text, extract({ changes: [{ cause, effect }] }), [

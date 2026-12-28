@@ -229,7 +229,9 @@ export function recordUpdates(
 }
 
 const intended = /为了|以便|以求|好在.{0,16}(?:之前|之后|以前|以后)|希望|想要|想让|盼着|尚未|目的是|以免/;
-const consequence = /所以|因此|因而|因为|由此|正因|导致|使得|从而|以至于?|造成|引发|于是|迫使|逼得|害得|换来|之下只得|不得不|只好|只得|才得以|再也没法|从此无法|结果却|这才|这让|这使|为此|缘故/;
+const consequence = /(?<!之)所以|因此|因而|由此|导致|使得|从而|以至于?|造成|引发|于是|迫使|逼得|害得|换来|之下只得|不得不|只好|只得|才得以|再也没法|从此无法|结果却|这才|这让|这使|为此|缘故/;
+const reasonLead = /^(?:(?:正|全|都|就)?是?(?:因为|由于)|正因|只因|源于|缘于|(?:原|起)因是)/u;
+const backReference = /^(?:正因如此|(?:正是|就)?因为这样)/u;
 const deception = /说了?谎|撒了?谎|骗了|欺骗了?|捏造了|谎称|假称/;
 const believed = /信以为真|信了(?:他|她|这|那)|相信了|上了当|受了骗|中计了/;
 const deniedClause = (line: string) => omittedDenial.test(line) || /(?:并非|不是|绝非|而非|未必是)[“「『"]?\s*$/u.test(line);
@@ -239,7 +241,9 @@ type Proof = { origin: Origin; evidence: string };
 function causalEvidence(source: Source, cause: Proof, effect: Proof, earlier: boolean): boolean {
   const a = cause.evidence;
   const b = effect.evidence;
-  const gap = earlier ? '' : source.text.slice(cause.origin.end - source.offset, effect.origin.start - source.offset);
+  const reversed = !earlier && effect.origin.end <= cause.origin.start;
+  const [left, right] = reversed ? [effect, cause] : [cause, effect];
+  const gap = earlier ? '' : source.text.slice(left.origin.end - source.offset, right.origin.start - source.offset);
   const prefix = (p: Proof) => source.text.slice(Math.max(0, p.origin.start - source.offset - 18), p.origin.start - source.offset)
     .split(/[，。！？；\n]/).at(-1)!;
   const reason = (earlier ? '' : prefix(cause)) + a;
@@ -249,11 +253,22 @@ function causalEvidence(source: Source, cause: Proof, effect: Proof, earlier: bo
   if (deniedClause(prefix(effect)) || (!earlier && deniedClause(prefix(cause)))) return false;
   const first = earlier ? 'world' : modality(source, cause.origin, a);
   const last = modality(source, effect.origin, b);
+  // “手术延期，是因为停电”先叙结果。连接词可能在引文外，不能只看两段的字面顺序。
+  const join = gap.replace(/^[\s，,。；;：:]+/u, '');
+  if (reversed) {
+    if (first !== 'world' || last !== 'world' || !reasonLead.test(join + a) || backReference.test(join + a)) return false;
+    // “她走了。因为停电，所以手术延期”中的原因属于后一句。
+    const rest = /[。！？!?]\s*$/u.test(a) ? '' : source.text.slice(cause.origin.end - source.offset).split(/[。！？!?\r\n]/u, 1)[0]!;
+    return !consequence.test(rest);
+  }
   // 叙述者写明撒谎和误信，是两个已经发生的动作。谎言的内容仍然只属于说话人。
   if (deception.test(a) && believed.test(b) && !/[“”「」『』"？?]|没有|从未|并未|并非|差点|也许|假如|可能|怀疑|似乎|或许|大概|好像|猜测?|以为.{1,20}信|据说|听说|传闻/.test(reason + result)
     && [first, last].every((mode) => mode === 'claim' || mode === 'world' || mode === 'belief')) return true;
   if (first !== 'world' || last !== 'world') return false;
-  if (consequence.test(b) || /因为|由于|正因|导致|引发|造成|迫使/.test(a)) return true;
+  if (backReference.test(result)) return true;
+  // 跨场时，后一句可在逗号前重述前场的原因，逗号后才是新结果。
+  if (reasonLead.test(join + b) || reasonLead.test(result)) return earlier && /[，,][^，。！？!?]+/u.test(b);
+  if (consequence.test(b) || reasonLead.test(reason) || /因为|由于|正因|导致|引发|造成|迫使/.test(a)) return true;
   if (gap.length <= 18 && consequence.test(gap)) return true;
   // 反证使已经有答案的问题重新变得未知。
   return /推翻|伪造|证伪|作废|撤销|被否定/.test(a) && /再次|重新|又成了|又都成了|不再成立|再度/.test(b);
@@ -268,7 +283,7 @@ export function recordChanges(
     const prev = previous.get(i);
     const a = prev ?? locate(source, cause);
     const b = locate(source, effect);
-    if (!verified.has(i) || !a || !b || (prev ? a.origin.scene >= source.index : a.origin.end > b.origin.start)
+    if (!verified.has(i) || !a || !b || (prev ? a.origin.scene >= source.index : a.origin.end > b.origin.start && b.origin.end > a.origin.start)
       || !causalEvidence(source, a, b, !!prev)) {
       rejected.push({ kind: '因果', text: clip(cause + ' → ' + effect, 100), reason: '需要经核对的前因和本场结果，先后出现本身不能证明因果' });
       continue;
