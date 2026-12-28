@@ -300,6 +300,46 @@ describe('记忆的原文、人物视角和有效期', () => {
     expect((await book.state()).scenes[0]!.summary).toBe(summary);
   });
 
+  it.each([
+    ['她站在窗前。或者说，这三天来她一直活在这个错误的日历里？', '她意识到自己在这三天里一直活在错误的日历中。', true],
+    ['难道送药车已经离开山谷了？', '赵岩确认送药车已经离开山谷。', true],
+    ['难道送药车已经离开山谷了？', '赵岩还没有确认送药车已经离开山谷。', false],
+    ['难道送药车已经离开山谷了？', '赵岩知道送药车已经离开山谷吗？', false],
+    ['难道送药车已经离开山谷了？', '赵岩想知道送药车是否已经离开山谷。', false],
+    ['难道送药车已经离开山谷了？', '赵岩知道大巴车已在车站停稳了。', false],
+    ['为什么送药车已经离开山谷了？', '赵岩发现送药车已经离开山谷。', false],
+    ['“送药车已经离开山谷了？”\n“没错。”', '赵岩得知送药车已经离开山谷。', false],
+    ['难道送药车已经离开山谷了？半小时后，赵岩确认送药车已经离开山谷。', '赵岩确认送药车已经离开山谷。', false],
+  ] as const)('旁白里自问的事不能单凭这句就当作已经证实 %s / %s', async (text, summary, replace) => {
+    const { next, rejected } = applyExtract(emptyState(), extract({ summary }), text, 1, 'imported');
+    const expected = replace ? '（原文节选）' + text : summary;
+    expect(next.scenes[0]!.summary).toBe(expected);
+    expect(rejected.some((item) => item.kind === '摘要')).toBe(replace);
+    const book = await Book.create(await tempDir(), '旧稿');
+    next.scenes[0]!.summary = summary;
+    await book.commit(text, next);
+    const mem = await Memory.load(book, await book.state(), { passages: true, skipText: text });
+    expect(mem.summaries.items[0]!.text).toBe(expected);
+    expect((await book.state()).scenes[0]!.summary).toBe(summary);
+  });
+
+  it('长场景保留原问句、开头与结尾，再读时不把摘录当新结论', async () => {
+    const text = '她记下号码6042。' + '🌧️窗外还在下雨。'.repeat(32)
+      + '今天是十五号。或者说，这三天来她一直活在这个错误的日历里？' + '桌上还摊着一份报纸。'.repeat(15) + '“报纸是昨天的。”';
+    const summary = '她记下号码6042，意识到自己在这三天里一直活在错误的日历中。';
+    const { next } = applyExtract(emptyState(), extract({ summary }), text, 1, 'imported');
+    const result = next.scenes[0]!.summary;
+    expect(result).toContain('6042');
+    expect(result).toContain('她一直活在这个错误的日历里？');
+    expect(result).toContain('“报纸是昨天的。”');
+    expect(result).not.toContain('意识到');
+    expect(result.length).toBeLessThanOrEqual(160);
+    const book = await Book.create(await tempDir(), '新稿');
+    await book.commit(text, next);
+    const mem = await Memory.load(book, next, { passages: true });
+    expect(mem.summaries.items[0]!.text).toBe(result);
+  });
+
   it('以原稿的 UTF-16 区间定位，不能模糊匹配、拼接或漏掉负号', () => {
     const s = origin('🧷  写着：-15℃。\r\n  字迹已经褪色。');
     const p = locate(s, '写着：-15℃。字迹已经褪色。')!;

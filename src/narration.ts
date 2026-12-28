@@ -48,6 +48,35 @@ export type Span = { start: number; end: number; kind: 'dream' | 'claim'; unspok
 
 export const UNANSWERED_NOTE = '提问后未见明确答复';
 
+/** 旁白里的自问也会被摘要改成“已经意识到”。只回查带明确肯定动词的分句，
+ * 其末尾八字须只在疑问里出现。找不到独立叙述时保留问号，不推断答案或提问者。 */
+export function questionOnlyExcerpt(text: string, summary: string) {
+  if (!/[？?]/u.test(text) || summary.includes('（原文节选')) return;
+  const learned = /(?:意识到|发现|确认|证实|得知|知道|明白|弄清)(?:了)?([^，,。；;！!？?\r\n]{8,})/gu;
+  const key = (s: string) => s.replace(/\s+|[这那]个/gu, '');
+  let lines: string[] | undefined;
+  for (const m of summary.matchAll(learned)) {
+    const left = summary.slice(0, m.index).split(/[，,。；;！!？?\r\n]/u).at(-1)!;
+    if (/(?:未|不|没|无法|不能|难以|拒绝|试图|想|要|待|能否|是否|猜测|怀疑|可能|以为|如果|或许|似乎)(?:有|曾|能|会|敢|已|已经|真正|完全|最终|终于|去){0,3}$/u.test(left)
+      || /是否|能否|会不会|也许|可能|或许|大概|似乎|究竟|到底/u.test(m[1]!)
+      || /[?？]/u.test(summary.slice(m.index).split(/[。！!；;\r\n]/u)[0]!)) continue;
+    const anchor = [...key(m[1]!).replace(/[中里了]$/u, '')].slice(-8).join('');
+    if (!/^[\p{Script=Han}\d]{8}$/u.test(anchor)) continue;
+    lines ??= text.split(/(?<=[。！？?!；;\r\n])/u);
+    const hits = lines.filter((line) => key(line).includes(anchor));
+    if (!hits.length || !hits.every((line) => /[？?]$/u.test(line) && !/为何|为什么|怎么会/u.test(line))) continue;
+    const question = hits[0]!;
+    const end = text.indexOf(question) + question.length;
+    if (/^[”」』"\s]*(?:[“「『"])?(?:是的|没错|确实如此|正是如此|对的)[，,。！!]/u.test(text.slice(end))) continue;
+    const raw = text.replace(/[\r\n]+/gu, ' ').trimEnd();
+    if (raw.length <= 150) return '（原文节选）' + raw;
+    const focus = tailParagraphs(question, 80).trim();
+    const after = tailParagraphs(text.slice(end), 24).trim().replace(/^[，,；;]\s*/u, '');
+    const before = clipWhole(text.slice(0, end - question.length), 144 - focus.length - after.length);
+    return '（原文节选）' + [before, focus, after].filter(Boolean).join(' …… ').replace(/[\r\n]+/gu, ' ');
+  }
+}
+
 /** 有的摘要把提问者写成了已经得到答复的人。只在末次问话有署名，且紧接着明写
  * 没回答时回到原文。不能因此断定他不知道，也可能另有消息来源。 */
 export function unansweredExcerpt(text: string, summary: string, cast: string[][]) {

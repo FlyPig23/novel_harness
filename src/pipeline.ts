@@ -22,7 +22,7 @@ import { ClaimSchema, FactClaimSchema, archiveDescription, checkFact, ground, re
 import { ChangeClaimSchema, UpdateSchema, focusTargets, recordChanges, recordUpdates, repeatedHook, retractionReason, threadFocus } from './threads.js';
 import { callWindow, datedPair, decisionCheck, DecisionSchema, directionViolations, DisclosureSchema, disputedDisclosure, keepLine, mistakenEndingCheck, paragraphToRepair, performedTurns, phraseCounts, questionAttribution, questionLimit, questionReviewSchema, refusal, refusalSuggestion, relativeDays, reviewedTopics, speakerSpelling, stopAtEnding, TopicSchema, topicChecks, trimEndingCue, unsupportedOutcome, type Violation } from './intent.js';
 import { changedBinding } from './bindings.js';
-import { narrativeSpans, summaryNote, unansweredExcerpt, type Span } from './narration.js';
+import { narrativeSpans, questionOnlyExcerpt, summaryNote, unansweredExcerpt, type Span } from './narration.js';
 import { selectFacts } from './selector.js';
 import { AliasClaimSchema, recordAliases } from './entities.js';
 import { extractJson, type ExtractionSlot } from './extraction-cache.js';
@@ -282,6 +282,7 @@ export function applyExtract(
   const unsupported = rejected.some((r) => r.kind === '事实' && normalize(r.text).length >= 4 && normalize(summary).includes(normalize(r.text)));
   const summaryCast = next.characters.map(formsOf);
   const unanswered = unansweredExcerpt(sceneText, summary, summaryCast);
+  const question = questionOnlyExcerpt(sceneText, summary);
   const outcome = unsupportedOutcome(summary, src, summaryCast);
   if (!summary || !numbersGrounded(summary, sceneText) || unsupported) {
     if (summary) rejected.push({ kind: '摘要', text: summary, reason: unsupported ? '含未核实的结论，改用原文' : '数字或日期和正文对不上，改用正文开头代替' });
@@ -290,6 +291,9 @@ export function applyExtract(
   } else if (unanswered?.excerpt) {
     rejected.push({ kind: '摘要', text: summary, reason: '末尾的问话未见明确答复，不能单凭提问认定已获知' });
     summary = unanswered.excerpt;
+  } else if (question) {
+    rejected.push({ kind: '摘要', text: summary, reason: '结论只在原文的疑问中出现，保留原句' });
+    summary = question;
   } else if (outcome) {
     rejected.push({ kind: '摘要', text: summary, reason: '缺少“' + outcome + '”的叙述依据，改用原文' });
     // 收尾处往往还有最后一句命令或电话另一端的回应，不能只留开头。
