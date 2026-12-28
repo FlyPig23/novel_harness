@@ -31,6 +31,7 @@ export const LIMITS = {
   held: 400,
   scope: 300,
   questionList: 560,
+  questionLimit: 54,
   turn: 240,
   before: 500,
   after: 500,

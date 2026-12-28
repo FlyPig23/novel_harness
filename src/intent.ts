@@ -146,7 +146,8 @@ const disclaim = /(?:没|没有|还没|未|并未|不曾|不敢|不会|不要|�
 /** 只在作者限制了询问范围时，请检查者逐句核对实际问了什么。 */
 export const questionLimit = (direction: string) => direction.match(/(?<![不别])只(?:能|许|可|准)?(?:追问|询问|问及|问|打听)[^，。！？；\n]{2,50}/u)?.[0];
 export const TopicSchema = z.array(z.object({
-  evidence: z.string(), reason: z.string(), verdict: z.enum(['范围内', '越界', '不确定']),
+  evidence: z.string(), speaker: z.string().optional(), reason: z.string(),
+  verdict: z.enum(['范围内', '越界', '其他人或指定原句', '不确定']),
 })).default([]);
 
 /** 把隔着叙述或标点的不同问句分开，避免校对时把两次追问合成一句不存在的台词。 */
@@ -154,15 +155,35 @@ export function spokenQuestions(text: string): string[] {
   return spokenQuotes(text).flatMap((q) => q[1]!.match(/[^。！？!?\n]+[？?]/gu) ?? []).map((s) => s.trim());
 }
 
-export function topicChecks(direction: string, text: string, topics: z.infer<typeof TopicSchema>, shown: string[] = []): Check[] {
+export const QuestionReview = z.object({ reviews: z.array(z.object({
+  id: z.string(), speaker: z.string(), needed: z.string(),
+  verdict: z.enum(['直接可答', '需要别的事', '其他人或指定原句', '不确定']),
+})) });
+
+/** 作者指定的台词和编号表外的猜测都不作为越界依据。对同一问的判断有冲突时保留原稿。 */
+export function reviewedTopics(direction: string, text: string, result: z.infer<typeof QuestionReview>, shown: string[], cast: string[][] = []) {
+  const flagged = result.reviews.filter((r) => /^Q[1-9]\d*$/u.test(r.id) && r.verdict === '需要别的事'
+    && r.needed.trim() && !result.reviews.some((v) => v.id === r.id && (v.verdict !== r.verdict || v.speaker !== r.speaker)));
+  return topicChecks(direction, text, flagged.map((r) => ({
+    evidence: r.id, speaker: r.speaker, verdict: '越界', reason: '问话超出限定范围，作答还需要' + r.needed.trim(),
+  })), shown, cast);
+}
+
+export function topicChecks(direction: string, text: string, topics: z.infer<typeof TopicSchema>, shown: string[] = [], cast: string[][] = []): Check[] {
   const fact = questionLimit(direction);
   if (!fact) return [];
   const spoken = spokenQuotes(text).map((m) => m[1]!);
   const required = [...direction.matchAll(quoted)].map((m) => m[1]!);
-  return topics.flatMap(({ verdict, evidence, reason }) => {
+  // 明确限定一方的提问时，不能把另一人的反问也算在他头上。别名按同一人物处理。
+  const lead = direction.slice(0, direction.indexOf(fact)).split(/[。！？；\n]/u).at(-1)!.trim();
+  const named = cast.filter((forms) => forms.some((name) => lead.includes(name)));
+  const owner = named.length === 1 && named[0]!.some((name) => lead.startsWith(name)) ? named[0] : undefined;
+  return topics.flatMap(({ verdict, evidence, reason, speaker }) => {
+    if (owner && speaker?.trim() && !owner.includes(speaker.trim()) && cast.some((names) => names.includes(speaker.trim()))) return [];
     const quote = evidence.trim().replace(/^[“「『"]|[”」』"]$/gu, '');
-    const key = /^Q([1-9]\d*)$/u.exec(quote);
+    const key = /^Q([1-9]\d*)(?:[：:\s]+(.+))?$/u.exec(quote);
     const raw = key ? shown[Number(key[1]) - 1] ?? '' : quote;
+    if (key?.[2] && key[2].trim().replace(/^[“「『"]|[”」』"]$/gu, '') !== raw) return [];
     if (verdict !== '越界' || !reason.trim() || raw.length < 4 || !spoken.some((q) => q.includes(raw))
       || required.some((q) => q.includes(raw) || raw.includes(q))) return [];
     return [{ fact, evidence: raw, reason, verdict: '矛盾' as const }];

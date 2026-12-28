@@ -371,7 +371,7 @@ describe('对照场次计划验收', () => {
     const old = '林晚问：“谁后来搬走了？”';
     const topics = [{ evidence: '谁后来搬走了？', verdict: '越界', reason: '追问了别人的住处。' }];
     const fixed = setup + '\n林晚问：“当晚谁值班？”';
-    const llm = fake(plan, setup + '\n' + old, { checks: [], topics }, old, fixed, { checks: [], topics: [] }, ex);
+    const llm = fake(plan, setup + '\n' + old, { checks: [], topics }, old, fixed, { checks: [], topics: [] }, { reviews: [] }, ex);
     const book = await seed(1);
     const result = await writeNextScene(book, llm, { direction });
     expect(result.chosenAttempt).toBe(2);
@@ -385,8 +385,9 @@ describe('对照场次计划验收', () => {
     const quote = '他后来去了什么地方？';
     const scene = '小月问：“当晚谁来过？保安呢？”她忍住了“你家在哪儿？”这句没说出口的话，又问：“' + quote + '”';
     const issue = { fact: direction, evidence: quote, verdict: '矛盾', reason: '问的是以后的去向。' };
-    const topics = ['Q3', 'Q4', 'Q0', 'Q999'].map((evidence) => ({ evidence, verdict: '越界', reason: issue.reason }));
-    for (const checks of [[issue], []]) {
+    const topics = ['Q3 ' + quote, 'Q1 ' + quote, 'Q4', 'Q0', 'Q999'].map((evidence) => ({ evidence, verdict: '越界', reason: issue.reason }));
+    const wider = { ...issue, fact: '只问失火当晚的登记表', evidence: '又问：“' + quote + '”' };
+    for (const checks of [[issue], [wider], []]) {
       const llm = fake({ checks, topics });
       const result = await checkScene(await seed(0), llm, emptyState(), scene, 'check', [], undefined, '', direction);
       expect(result.sections.vars.questionList).toContain('Q1 当晚谁来过？\nQ2 保安呢？\nQ3 ' + quote);
@@ -400,11 +401,58 @@ describe('对照场次计划验收', () => {
     const direction = '许航只问船票。';
     const question = (i: number) => '为什么第' + i + '条渡船晚点了？';
     const scene = Array.from({ length: 50 }, (_, i) => '“' + question(i) + '”').join('\n');
-    const llm = fake({ checks: [], topics: [{ evidence: 'Q50', verdict: '越界', reason: '问渡船' }] });
+    const llm = fake({ checks: [], topics: [{ evidence: 'Q50', verdict: '越界', reason: '问渡船' }] },
+      { reviews: [{ id: 'Q50', speaker: '许航', needed: '渡船班次', verdict: '需要别的事' }] });
     const result = await checkScene(await seed(0), llm, emptyState(), scene, 'check', [], undefined, '', direction);
     expect(result.sections.vars.questionList).toMatch(/晚点了？$/u);
     expect(result.sections.vars.questionList).not.toContain('Q50');
     expect(result.counted).toHaveLength(0);
+    expect(llm.calls.at(-1)?.prompt).not.toContain('Q50');
+  });
+
+  it('多次追问通过通用校对后，按回答每句所需的资料另行核对，保留指定末句', async () => {
+    const direction = '顾明只问案发当晚的值班记录。最后一句逐字写“那你替谁签了字？”';
+    const scene = '顾明问：“当时谁值班？”\n“老林。”\n“他后来调走了吧？”\n“那你替谁签了字？”';
+    const topics = ['Q1', 'Q2', 'Q3'].map((evidence) => ({ evidence, speaker: '顾明', verdict: '范围内', reason: '涉及值班的人。' }));
+    const llm = fake({ checks: [], topics }, { reviews: [
+      { id: 'Q1', speaker: '顾明', needed: '当晚值班表', verdict: '直接可答' },
+      { id: 'Q2', speaker: '顾明', needed: '事后的人事档案', verdict: '需要别的事' },
+      { id: 'Q3', speaker: '顾明', needed: '签字手续', verdict: '需要别的事' },
+    ] });
+    const plan = { choice: '想问后续去向', result: '发现调动', cost: '' };
+    const result = await checkScene(await seed(0), llm, emptyState(), scene, 'check', [], undefined, '', direction, plan);
+    expect(llm.calls.map((c) => c.step)).toEqual(['check', 'verify-topics-check']);
+    expect(llm.calls[1]?.prompt).not.toContain(plan.choice);
+    expect(result.counted.map((v) => v.evidence)).toEqual(['他后来调走了吧？']);
+    expect(result.counted[0]?.claim).toContain('事后的人事档案');
+  });
+
+  it('别人的反问、差点问出口的话和又咽回去的话均不越界，同一个人用别名称呼仍受限', async () => {
+    const direction = '顾明只问值班记录。';
+    const scene = '顾明问：“今晚谁当班？”\n陈然反问：“你家在哪里？”\n顾明差点脱口问他“你住得远吗？”，最终作罢。'
+      + '\n“车还开吗？”，又把那句话咽了回去。\n顾明又问：“你在哪里读的大学？”';
+    const state = emptyState();
+    state.characters = ['顾明', '陈然'].map((name, i) => ({ name, aliases: i ? [] : ['小顾'], traits: '', status: '', firstScene: 1, lastScene: 1 }));
+    const llm = fake({ checks: [], topics: [{ evidence: 'Q2', speaker: '陈然', reason: '问住址', verdict: '越界' }] }, { reviews: [
+      { id: 'Q2', speaker: '陈然', needed: '对方的现住址', verdict: '需要别的事' },
+      { id: 'Q3', speaker: '小顾', needed: '对方的学历', verdict: '需要别的事' },
+    ] });
+    const result = await checkScene(await seed(0), llm, state, scene, 'check', [], undefined, '', direction);
+    expect(result.sections.vars.questionList).toContain('Q3 你在哪里读的大学？');
+    expect(result.counted.map((i) => i.evidence)).toEqual(['你在哪里读的大学？']);
+  });
+
+  it('复核前后意见冲突不硬拦。只有一句额外提问时不多发请求', async () => {
+    const direction = '顾明只问当晚的车次。末句用“买票吗？”';
+    const one = '“车几点开？”\n“买票吗？”';
+    const book = await seed(0);
+    const entry = { id: 'Q1', speaker: '顾明', needed: '发车日期', verdict: '需要别的事' };
+    const llm = fake({ checks: [] }, { checks: [] }, { reviews: [entry, { ...entry, verdict: '直接可答' }] });
+    await checkScene(book, llm, emptyState(), one, 'check', [], undefined, '', direction);
+    expect(llm.calls).toHaveLength(1);
+    const result = await checkScene(book, llm, emptyState(), '“几点进站？”\n' + one, 'check', [], undefined, '', direction);
+    expect(llm.calls).toHaveLength(3);
+    expect(result.counted).toEqual([]);
   });
 
   it('只记真正发给规划的轮换建议，没选的建议不算已计划或已推进', async () => {

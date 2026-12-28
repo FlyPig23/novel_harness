@@ -20,7 +20,7 @@ import { authoredLines, findCharacter, formsOf, mergeCharacters, mergeRelations,
 import { matchRemovedHooks, removedAgain } from './removed.js';
 import { ClaimSchema, FactClaimSchema, archiveDescription, checkFact, ground, relationProof, supportedDescription, supersede, type Source } from './world.js';
 import { ChangeClaimSchema, UpdateSchema, focusTargets, recordChanges, recordUpdates, repeatedHook, retractionReason, threadFocus } from './threads.js';
-import { datedPair, directionViolations, mistakenEndingCheck, paragraphToRepair, performedTurns, questionLimit, relativeDays, speakerSpelling, spokenQuestions, stopAtEnding, TopicSchema, topicChecks, trimEndingCue } from './intent.js';
+import { datedPair, directionViolations, mistakenEndingCheck, paragraphToRepair, performedTurns, questionLimit, QuestionReview, relativeDays, reviewedTopics, speakerSpelling, spokenQuestions, stopAtEnding, TopicSchema, topicChecks, trimEndingCue } from './intent.js';
 import { changedBinding } from './bindings.js';
 import { selectFacts } from './selector.js';
 import { AliasClaimSchema, recordAliases } from './entities.js';
@@ -572,17 +572,18 @@ async function checkScenePart(
   const limit = questionLimit(direction);
   const dates = relativeDays(scene).size > 1;
   const scope = [
-    limit ? '限定“' + limit + '”。另填 topics，逐句摘出本人问话 evidence。reason 写事项和时段。verdict 填范围内、越界或不确定。追问关联的另一件事也越界。作者指定原句、旁人问话和默想除外。' : '',
+    limit ? '限定“' + limit + '”。另填 topics，逐句填问话 evidence、说话人 speaker。reason 只填作答必需的资料和时段。追问关联的另一件事也越界。' : '',
     dates ? '另填 dates，仅查同一物品或事件的日期矛盾。subject 填共有名词，不带修饰。earlier、later 顺次摘本场两段原文，各含该名词和一个相对日期，代词须带上邻句。reason、verdict 同 checks。跨天、不同动作、口误和猜测不算。没有填 []。' : '',
   ];
   s.text('scope', scope.filter(Boolean).join('\n'), LIMITS.scope);
   const template = await loadPrompt(book, 'check');
   const questions = limit && template.includes('{{questionList}}') ? spokenQuestions(scene) : [];
   let shown: string[] = [];
-  if (questions.length) {
-    const guide = '逐句看需要什么信息才能作答。只问某次事件或一份记录，却需要另一时期的经历、另一份材料才能回答，就越界。'
-      + '即便涉及同一个人，也要分清所问事项。'
-      + '以下问句用编号填 evidence，先辨认说话人，再逐条判断。未列出的仍摘原句。';
+  if (limit && template.includes('{{questionList}}')) {
+    const guide = '假设答话人只知道“' + limit + '”限定的内容，对其他时期和其他人的经历一无所知。'
+      + '仅凭这些就能回答，verdict 才填“范围内”。还得查另一时期、另一份材料或另一件事才能回答就填“越界”，即使问的是同一个人。'
+      + '作者指定的原句或不受限的人问的填“其他人或指定原句”。拿不准填“不确定”。'
+      + '列出的问句逐一填写，evidence 只填编号，其余问话摘原句。';
     s.list('questionList', [guide, ...questions.map((q, i) => 'Q' + (i + 1) + ' ' + q)], LIMITS.questionList);
     shown = questions.slice(0, s.vars.questionList!.split('\n').length - 1);
   }
@@ -594,14 +595,21 @@ async function checkScenePart(
     { step, prompt: fill(template, s.vars), temperature: 0.1, maxTokens: 3000 },
     dates ? schema.extend({ dates: DatePairs }) : schema,
   );
-  const topics = 'topics' in out ? topicChecks(direction, scene, TopicSchema.parse(out.topics), shown) : [];
+  const cast = limit ? state.characters.map(formsOf) : [];
+  const topics = 'topics' in out ? topicChecks(direction, scene, TopicSchema.parse(out.topics), shown, cast) : [];
   // 计划从不作为判断矛盾的资料。成稿取证要和计划分开保存。
   const mistakes = out.checks.filter((c) => mistakenEndingCheck(direction, fullScene, c));
   const checked = countIssues([...out.checks.filter((c) => !mistakes.includes(c)), ...topics], scene, reference);
   // 通用校对有时引用完整方向，专题校对只引其中的限制。同一条越界台词只扣一次。
-  if (limit && topics.length) checked.counted = checked.counted.filter((issue, _, rows) =>
-    issue.fact !== limit || !rows.some((other) => other !== issue && other.type === issue.type
-      && other.fact.includes(limit) && direction.includes(other.fact) && normalize(other.evidence) === normalize(issue.evidence)));
+  if (limit && topics.length) {
+    const phrases = topics.map((c) => normalize(c.evidence))
+      .filter((q) => checked.counted.some((issue) => issue.fact === limit && normalize(issue.evidence) === q));
+    checked.counted = checked.counted.filter((issue) => {
+      if (issue.type !== '矛盾' || !issue.fact.includes(limit) || !direction.includes(issue.fact)) return true;
+      const evidence = normalize(issue.evidence);
+      return !phrases.some((q) => evidence.includes(q) && (issue.fact !== limit || evidence !== q));
+    });
+  }
   // 只有这个单独的字段能以本场前句为据，不把整段成稿当成通用的前文资料。
   if (dates && 'dates' in out) {
     const pairs = DatePairs.parse(out.dates);
@@ -615,6 +623,18 @@ async function checkScenePart(
     const local = countIssues(valid, scene, scene);
     for (const issue of local.counted) checked.counted.push({ ...issue, fact: '本场前文“' + issue.fact + '”' });
     checked.dropped.push(...local.dropped);
+  }
+  // 同一件事连问几次，最容易把另一个时间的经历也算进来。只对仍可能采用的稿子单独核对，
+  // 不把计划、人物背景和初次判断交给复核者。单句及作者指定的问句不增加调用。
+  if (limit && !checked.counted.length && shown.filter((q) => !direction.includes(q)).length > 1) {
+    const prompt = fill((await loadPrompt(book, 'verify-topics')).trimEnd(), {
+      direction: s.vars.direction!, scene: s.vars.scene!, questionLimit: limit,
+      questionList: shown.map((q, i) => 'Q' + (i + 1) + ' ' + q).join('\n'),
+    });
+    const review = await llm.json({ step: 'verify-topics-' + step, prompt, temperature: 0.1, maxTokens: 1100 }, QuestionReview, 0);
+    const extra = countIssues(reviewedTopics(direction, scene, review, shown, cast), scene, reference);
+    checked.counted.push(...extra.counted);
+    checked.dropped.push(...extra.dropped);
   }
   return { ...checked, dropped: [...checked.dropped, ...mistakes], sections: s, lore,
     performed: 'performed' in out ? TurnSchema.parse(out.performed) : undefined };

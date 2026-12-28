@@ -51,6 +51,8 @@ npm run story-check -- --group all --model YOUR_MODEL --out scratch/story-v1
 
 每题一个 JSON 文件。`outputs` 保存原始回复，`steps` 列出调用顺序与耗时。有提取的题可以对照 `rejected` 和 `next` 查看哪些结论被拒收、哪些写入了状态。只要有一例需复查，命令就返回非零状态。
 
+在 `writing` 组里，作者可能限定人物只问当晚的值班记录。若初检通过，且同一段里有多句作者未指定的问话，`verify-topics` 会再核对一次。读结果时注意区分当晚的签字、事后的调职和对方的反问。
+
 ## 复查已保存的结果
 
 ```bash
