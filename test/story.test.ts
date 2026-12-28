@@ -531,7 +531,12 @@ describe('证据的关联范围', () => {
     expect(now.facts.items.map((i) => i.key)).toEqual(['F1']);
     expect(now.outcomes.items).toHaveLength(0);
     expect(storyCorrections(changed.next).withdrawn.get('C2-0')?.evidence).toBe(c);
+    const noCard = { ...changed.next, facts: [] };
+    const oldQuote = async (s: State) => (await Memory.load(book, s, { passages: true })).passages.items.find((p) => p.key === 'P2-1')!;
+    expect((await oldQuote(noCard)).line).toContain('第3场被推翻');
+    expect((await oldQuote(former.next)).line).not.toContain('被推翻');
     const hidden = removeHook(changed.next, changed.next.hooks[0]!);
+    expect((await oldQuote(hidden)).line).toContain('第3场被推翻');
     expect((await Memory.load(book, hidden)).outcomes.items).toHaveLength(0);
     const midway = { ...former.next, removed: hidden.removed };
     expect(storyCorrections(midway).withdrawn.size).toBe(0);

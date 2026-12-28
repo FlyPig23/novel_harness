@@ -294,10 +294,20 @@ export function threadFocus(state: State, focus: string, direction: string) {
   return { priority: priority.slice(0, 4), older: due.filter((h) => !held.has(h.id)).slice(0, 2), held };
 }
 
-/** 历史记录保留原样。阅读器和写作时共用同一份更正，避免旧摘要或因果又把推翻的结论带回来。 */
+export type Correction = { origin?: Origin; evidence: string; at: number; retracted: boolean };
+
+/** 历史记录保留原样。阅读器和写作时共用同一份更正，避免旧摘要、引文或因果又把推翻的结论带回来。 */
 export function storyCorrections(state: State) {
   const expired = new Map<number, number>();
   const withdrawn = new Map<string, Proof>();
+  const corrections = new Map<number, Correction[]>();
+  const mark = (scene: number, old: { origin?: Origin; evidence?: string }, at: number, retracted: boolean) => {
+    expired.set(scene, Math.max(expired.get(scene) ?? 0, at));
+    if (!old.evidence) return;
+    const list = corrections.get(scene) ?? [];
+    list.push({ origin: old.origin, evidence: old.evidence, at, retracted });
+    corrections.set(scene, list);
+  };
   const revisions = new Map(state.scenes.map((s) => [s.index, s.revision ?? s.createdAt]));
   const present = (at: Origin) => revisions.get(at.scene) === at.revision;
   const changesAt = new Map<number, { id: string; origin: Origin }[]>();
@@ -317,7 +327,7 @@ export function storyCorrections(state: State) {
   };
   for (const f of [...state.facts, ...(state.removed?.facts ?? [])]) {
     if (!f.until || !present(f.until) || (f.origin && !present(f.origin))) continue;
-    expired.set(f.scene, f.until.scene);
+    mark(f.scene, f, f.until.scene, f.until.reason === 'retracted');
     if (f.until.reason === 'retracted' && f.origin) withdraw(f.origin, { origin: f.until, evidence: f.until.evidence });
   }
   for (const h of [...state.hooks, ...(state.removed?.hooks ?? [])]) {
@@ -327,12 +337,12 @@ export function storyCorrections(state: State) {
       if (!present(e.origin)) continue;
       if (e.kind === 'answer') active.set(e.part, e);
       if (e.kind !== 'retract') continue;
-      const old = active.get(e.part)?.origin;
+      const old = active.get(e.part);
       active.delete(e.part);
       if (!old) continue;
-      expired.set(old.scene, e.origin.scene);
-      withdraw(old, { origin: e.origin, evidence: e.evidence });
+      mark(old.origin.scene, old, e.origin.scene, true);
+      withdraw(old.origin, { origin: e.origin, evidence: e.evidence });
     }
   }
-  return { expired, withdrawn };
+  return { expired, withdrawn, corrections };
 }

@@ -35,6 +35,29 @@ describe('作者原词、事实出处和紧接的原文', () => {
     return book;
   };
 
+  it('只标注和旧证据相交的块，同场其他段落、同文的另一处和检索权重不变', async () => {
+    const book = await make();
+    const state = await book.state();
+    const raw = clue + padding + '\r\n  ' + clue + padding;
+    await writeFile(book.scenePath(7), raw);
+    const at = (scene: number, start: number, evidence: string) => {
+      const meta = state.scenes[scene - 1]!;
+      return { scene, revision: meta.revision ?? meta.createdAt, start, end: start + evidence.length };
+    };
+    const old = { text: clue, scene: 7, evidence: clue, origin: at(7, raw.lastIndexOf(clue), clue) };
+    const correction = '耳坠已经移交警方。';
+    await writeFile(book.scenePath(28), correction);
+    const until = { ...at(28, 0, correction), evidence: correction, reason: 'replaced' as const };
+    state.facts.push({ ...old, until });
+    const passages = async () => (await Memory.load(book, state, { passages: true })).passages.items.filter((p) => p.key.startsWith('P7-'));
+    const [a, b] = await passages();
+    expect(a!.line).not.toContain('已变更');
+    expect(b!.line).toContain('第28场已变更');
+    expect(a!.text).toBe(b!.text);
+    until.revision = '已经撤回的修订';
+    expect((await passages()).some((p) => p.line.includes('已变更'))).toBe(false);
+  });
+
   it('未被提取的细节和后文转折都进入问答、规划与写作，仍然使用原来的预算', async () => {
     const book = await make();
     const plan = { goal: question, beats: [question], characters: ['林晚'], newCharacter: '', advanceHooks: [], mustAvoid: [], ending: '天亮了' };

@@ -5,11 +5,11 @@
  * 每一段的字数上限不变，所以单次调用的输入仍然有固定上限；变的只是“上限以内放什么”：
  * 以前只放最新的，放满为止；现在先放必须有的和最新的几条，剩下的名额给和这一场有关的旧内容。
  */
-import type { Book, Character, Hook, State } from './book.js';
+import type { Book, Character, Hook, Origin, State } from './book.js';
 import { authoredLines, formsOf, relationItems, relationPins, type RelationItem } from './relations.js';
 import { aliasGroups, withAliases } from './entities.js';
 import { currentWorld, factLabel, replacedFacts } from './world.js';
-import { progressText, storyCorrections } from './threads.js';
+import { progressText, storyCorrections, type Correction } from './threads.js';
 import { clip, splitAtSentences } from './text.js';
 
 // ---------- 打分 ----------
@@ -276,7 +276,7 @@ const PASSAGE_MAX = 200;
 /** 建索引时正文已经读了一次。新版按修订和区间核对，旧版只允许在整场中唯一的引文。 */
 function indexQuotes(
   state: State, rows: number[], index: number, revision: string, raw: string, chunks: string[],
-  links: Map<number, string[]>,
+  links: Map<number, string[]>, corrections: Correction[],
 ) {
   const compact = (text: string) => text.replace(/\s+/gu, '');
   const body = compact(raw);
@@ -286,21 +286,31 @@ function indexQuotes(
     offset += compact(chunk).length;
     return { start, end: offset, key: 'P' + index + '-' + (k + 1) };
   });
-  for (const row of rows) {
-    const { origin, evidence } = state.facts[row]!;
-    if (!evidence?.trim()) continue;
+  const keys = ({ origin, evidence }: { origin?: Origin; evidence?: string }) => {
+    if (!evidence?.trim()) return [];
     const quote = compact(evidence);
     let start: number;
     if (origin) {
-      if (origin.scene !== index || origin.revision !== revision || raw.slice(origin.start, origin.end) !== evidence) continue;
+      if (origin.scene !== index || origin.revision !== revision || raw.slice(origin.start, origin.end) !== evidence) return [];
       start = compact(raw.slice(0, origin.start)).length;
     } else {
       start = body.indexOf(quote);
-      if (start < 0 || start !== body.lastIndexOf(quote)) continue;
+      if (start < 0 || start !== body.lastIndexOf(quote)) return [];
     }
     const end = start + quote.length;
-    links.set(row, spans.filter((s) => s.start < end && s.end > start).map((s) => s.key));
+    return spans.filter((s) => s.start < end && s.end > start).map((s) => s.key);
+  };
+  for (const row of rows) {
+    const ids = keys(state.facts[row]!);
+    if (ids.length) links.set(row, ids);
   }
+  // 旧线索仍可用于回忆。只给与失效证据相交的段落加提示，不标记整场，也不让提示参与打分。
+  const warnings = new Map<string, Correction>();
+  for (const correction of corrections) for (const id of keys(correction)) {
+    const old = warnings.get(id);
+    if (!old || (correction.retracted !== old.retracted ? correction.retracted : correction.at > old.at)) warnings.set(id, correction);
+  }
+  return warnings;
 }
 
 /** 问题只沿用了一个字（“戒烟”与“抽过烟”）时，还须点名同一人物或反复出现的物件。 */
@@ -488,7 +498,7 @@ export class Memory {
       if (!f.until) previous.push({ ...item, line: key + ' 第' + f.scene + '场 ' + factLabel(f) + '：' + f.text });
     }
     // 被推翻的答案和过期状态可能还出现在旧摘要、旧因果里，不能再次当成无条件有效的资料。
-    const { expired, withdrawn } = storyCorrections(state);
+    const { expired, withdrawn, corrections } = storyCorrections(state);
     const outcomes: Candidate[] = [
       ...state.scenes.flatMap((s) => (s.changes ?? []).flatMap((c, i) =>
         withdrawn.has('C' + s.index + '-' + i) ? [] : [{
@@ -519,12 +529,17 @@ export class Memory {
         const raw = await book.sceneText(s.index);
         const chunks = chunkParagraphs(raw.trim());
         const rows = byScene.get(s.index);
-        if (rows) indexQuotes(state, rows, s.index, s.revision ?? s.createdAt, raw, chunks, quoteLinks);
+        const updates = corrections.get(s.index);
+        const warnings = rows || updates
+          ? indexQuotes(state, rows ?? [], s.index, s.revision ?? s.createdAt, raw, chunks, quoteLinks, updates ?? []) : undefined;
         chunks.forEach((chunk, k) => {
           const passage = chunk.replace(/\s+/gu, '');
           if (skips.some((shown) => shown.includes(passage))) return;
           // 每一块都不超过 PASSAGE_MAX（见 chunkParagraphs），整块放进提示词：按整块打分，就不能只给模型看前半截
-          passages.push({ key: `P${s.index}-${k + 1}`, line: `第 ${s.index} 场：${chunk}`, text: chunk, order: s.index * 10_000 + k });
+          const key = 'P' + s.index + '-' + (k + 1);
+          const update = warnings?.get(key);
+          const note = update ? '（本段有记录在第' + update.at + '场' + (update.retracted ? '被推翻' : '已变更') + '）' : '';
+          passages.push({ key, line: '第 ' + s.index + ' 场：' + note + chunk, text: chunk, order: s.index * 10_000 + k });
         });
       }
     }
