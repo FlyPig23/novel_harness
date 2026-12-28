@@ -656,8 +656,9 @@ export const relationOptions = async (book: Book, cfg: Config) =>
 export async function extractSceneState(
   book: Book, llm: Llm, before: State, text: string, index: number, source: 'generated' | 'imported',
   relations: Awaited<ReturnType<typeof relationOptions>>, mem?: Memory, advanceHooks: string[] = [],
-  revision: string = randomUUID(), replay = false, pendingScenes?: ReadonlyMap<number, string | null>,
+  context: { revision?: string; replay?: boolean; pendingScenes?: ReadonlyMap<number, string | null> } = {},
 ) {
+  const { revision = randomUUID(), replay = false, pendingScenes } = context;
   const parts: { ex: Extract; sections: Sections }[] = [];
   const summaries: string[] = [];
   const rejected: Rejected[] = [];
@@ -1646,7 +1647,9 @@ async function importTextLocked(book: Book, llm: Llm, text: string, onEvent: (e:
     const index = (state.scenes.at(-1)?.index ?? 0) + 1;
     onEvent({ type: 'step', text: `导入第 ${k + 1}/${chunks.length} 块（${countChars(chunk)} 字）` });
     try {
-      const { next, rejected: r, merged } = await extractSceneState(book, llm, state, keep ? chunk : chunk.trim(), index, 'imported', await relationOptions(book, cfg));
+      // 原样收下是整份一起提交的。前面各场还在内存里，和改稿一样要按待提交的原文核对。
+      const { next, rejected: r, merged } = await extractSceneState(book, llm, state, keep ? chunk : chunk.trim(),
+        index, 'imported', await relationOptions(book, cfg), undefined, [], { pendingScenes: scenes });
       r.forEach((item) => { rejected.push(item); onEvent({ type: 'rejected', item }); });
       for (const m of merged) onEvent({ type: 'step', text: `“${m.from}”和“${m.into}”是同一个人，合成一条：${m.into}` });
       if (keepGroup) {

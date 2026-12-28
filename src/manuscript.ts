@@ -89,7 +89,9 @@ async function startingState(book: Book, current: State, position: number) {
 async function replayScene(book: Book, llm: Llm, before: State, original: SceneMeta, index: number, raw: string,
     relations: Awaited<ReturnType<typeof relationOptions>>, preserveMeta: boolean, sameText: boolean, pins: string[], planned: string[],
     pendingScenes: ReadonlyMap<number, string | null>): Promise<State> {
-  const { next } = await extractSceneState(book, llm, before, raw, index, original.source, relations, undefined, pins, preserveMeta ? sceneRevision(original) : undefined, true, pendingScenes);
+  const { next } = await extractSceneState(book, llm, before, raw, index, original.source, relations, undefined, pins, {
+    revision: preserveMeta ? sceneRevision(original) : undefined, replay: true, pendingScenes,
+  });
   // 重放缺快照的前缀时，那里已经发布的场次没有改动；从编辑点起则生成新版本。
   const meta = next.scenes.at(-1)!;
   if (preserveMeta) next.scenes[next.scenes.length - 1] = original;

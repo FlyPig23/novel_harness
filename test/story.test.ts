@@ -421,6 +421,32 @@ describe('证据的关联范围', () => {
     expect((await book.state()).facts).toEqual(former.next.facts);
   });
 
+  it('原样收下长稿时，下一场能用上尚未提交的前一场证据，保留 CRLF 和缩进', async () => {
+    const book = await Book.create(await tempDir(), '渡口', { importChunk: 500 });
+    await book.setControlDoc('genre', '写实。');
+    const cause = '唯一的渡口已经停航';
+    const effect = '因此最后一车货只好绕道';
+    const first = '🧷  ' + '水面静得出奇。'.repeat(62) + cause + '。\r\n';
+    const second = '  ' + effect + '。' + '山路曲折。'.repeat(38) + '\r\n';
+    const llm = fake(
+      extract({ facts: [{ text: cause, evidence: cause }] }),
+      extract({ changes: [{ cause: 'F0', effect }] }),
+      { checks: [approve(cause, effect, 'C0')] },
+    );
+    await keepText(book, llm, first + second);
+    const { scenes } = await book.state();
+    expect(scenes).toHaveLength(2);
+    expect(scenes[1]!.changes?.[0]).toMatchObject({
+      cause, effect,
+      causeAt: { scene: 1, start: first.indexOf(cause), revision: sceneRevision(scenes[0]!) },
+      effectAt: { scene: 2, start: second.indexOf(effect), revision: sceneRevision(scenes[1]!) },
+    });
+    expect((await book.sceneText(1)) + await book.sceneText(2)).toBe(first + second);
+    await book.undo();
+    expect((await book.state()).scenes).toHaveLength(1);
+    expect(await book.sceneText(1)).toBe(first);
+  });
+
   it('跨场因果的两端各指向自己的修订，不能伪造前因或把另一个场次的编号拿来用', async () => {
     const book = await seed();
     const a = '林晚把原件交给了警方';
@@ -637,10 +663,10 @@ describe('人物和原文变化后的证据', () => {
     const wrong = await extractSceneState(book, fake(link, review), before.next, b, 3, 'imported', null);
     expect(wrong.next.scenes.at(-1)!.changes).toBeUndefined();
     const right = await extractSceneState(book, fake(link, review), before.next, b, 3, 'imported', null,
-      undefined, [], 'r3', true, new Map([[2, a]]));
+      undefined, [], { revision: 'r3', replay: true, pendingScenes: new Map([[2, a]]) });
     expect(right.next.scenes.at(-1)!.changes?.[0]!.cause).toBe(a);
     const other = await extractSceneState(book, fake(link, { checks: [approve('诉讼时效已经届满', b, 'C0')] }),
-      before.next, b, 3, 'imported', null, undefined, [], 'r3', true, new Map([[2, a]]));
+      before.next, b, 3, 'imported', null, undefined, [], { revision: 'r3', replay: true, pendingScenes: new Map([[2, a]]) });
     expect(other.next.scenes.at(-1)!.changes).toBeUndefined();
   });
 

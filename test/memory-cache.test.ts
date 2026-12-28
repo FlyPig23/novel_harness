@@ -18,7 +18,7 @@ const ok = { checks: [{ key: 'F0', verdict: 'confirmed', evidence: raw, answer: 
 const seed = () => tempDir().then((d) => Book.create(d, '船库'));
 const stable = (id: string, ...responses: object[]) => Object.assign(fake(...responses), { cacheIdentity: () => id });
 const replay = (book: Book, llm: Llm, before = emptyState(), text = raw) =>
-  extractSceneState(book, llm, before, text, 1, 'imported', { authored: [] }, undefined, [], 'new', true);
+  extractSceneState(book, llm, before, text, 1, 'imported', { authored: [] }, undefined, [], { revision: 'new', replay: true });
 
 describe('改稿只复用输入未改变的提取和核对，不跳过入库', () => {
   it('改动第一场的排版后重新定位两条跨场因果；删除前因后，旧缓存和旧编号都不能把它接回来', async () => {
