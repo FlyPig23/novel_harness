@@ -1,10 +1,12 @@
 import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, expect, it } from 'vitest';
-import { cleanup, tempDir } from './helpers/audit-s.js';
-import { twins } from './helpers/twins.js';
+import { askBook } from '../src/session.js';
+import { cleanup, fake, tempDir } from './helpers/audit-s.js';
+import { movedBook, movedQuery, twins } from './helpers/twins.js';
 
 afterEach(cleanup);
 
@@ -41,11 +43,39 @@ it('重放地址变迁用例只用旧输出，步骤错位或已有记录时明�
   await save('missing-reason', '资料里没有。');
   const result = await replay(dir, '--out', out);
   expect(result.stdout).toContain('updates 3/3');
+  expect(result.stderr).toContain('只能核对调用顺序');
   const file = join(out, 'moved.json');
   const record = await readFile(file, 'utf8');
   expect(JSON.parse(record)).toMatchObject({ ok: true, replay: true, output: moved });
+  expect(JSON.parse(record).steps[0]).not.toHaveProperty('promptHash');
   await expect(replay(dir, '--out', out)).rejects.toThrow('已有记录 moved');
   expect(await readFile(file, 'utf8')).toBe(record);
   await save('moved', moved, 'extract');
   await expect(replay(dir)).rejects.toThrow('调用顺序与记录不符');
+}, 30000);
+
+it('重放即使步骤不变，也逐次核对模型看到的完整提示词', async () => {
+  const dir = await tempDir('nh-replay-prompt-');
+  const book = await movedBook(join(dir, 'book'));
+  const replies = [
+    ['moved', movedQuery, '第163场，林晚搬到了黄鹂巷八号。'],
+    ['original', '林晚最初的住址是哪里？', '第8场，林晚原先住在青榕路六号。'],
+    ['missing-reason', '林晚当初为什么从青榕路六号搬走？', '资料里没有。'],
+  ] as const;
+  for (const [id, question, answer] of replies) {
+    const llm = fake(answer);
+    await askBook(book, llm, question);
+    const promptHash = createHash('sha256').update(llm.calls[0]!.prompt).digest('hex');
+    await writeFile(join(dir, id + '.json'), JSON.stringify({ id, outputs: [answer], steps: [{ step: 'ask', promptHash }] }));
+  }
+  const out = join(dir, 'results');
+  const result = await replay(dir, '--out', out);
+  expect(result.stdout).toContain('updates 3/3');
+  expect(result.stderr).not.toContain('只能核对调用顺序');
+  const path = join(out, 'original.json');
+  const saved = JSON.parse(await readFile(path, 'utf8'));
+  expect(saved.steps[0].promptHash).toMatch(/^[a-f0-9]{64}$/);
+  saved.steps[0].promptHash = '0'.repeat(64);
+  await writeFile(path, JSON.stringify(saved));
+  await expect(replay(out)).rejects.toThrow('original 的 ask 提示词与记录不符');
 }, 30000);

@@ -4,6 +4,7 @@
  * npm run story-check -- --group plot --replay scratch/plot
  * 重放只验证代码如何处理旧的模型输出，不能用来评估新提示词。
  */
+import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -47,24 +48,39 @@ const samples = z.object({
 const cfg = { model: values.model, baseUrl: values.url };
 const scores = new Map<string, boolean[]>();
 const results = new Map<string, State>();
-const recordedSteps = new WeakMap<Llm, string[]>();
+const SavedStep = z.object({ step: z.string(), promptHash: z.string().regex(/^[a-f0-9]{64}$/).optional() });
+const recordedSteps = new WeakMap<Llm, z.infer<typeof SavedStep>[]>();
+const promptHash = (prompt: string) => createHash('sha256').update(prompt).digest('hex');
+let warnedLegacy = false;
 
 async function client(id: string) {
   if (values.out && existsSync(join(values.out, id + '.json'))) throw new Error('已有记录 ' + id + '，请换一个输出目录');
   if (!values.replay) return Llm.fromConfig({ ...DEFAULT_CONFIG, ...cfg, title: '合成样本' });
   const file = z.object({
-    id: z.literal(id), outputs: z.array(z.string()), steps: z.array(z.object({ step: z.string() })),
+    id: z.literal(id), outputs: z.array(z.string()), steps: z.array(SavedStep),
   }).parse(JSON.parse(await readFile(join(values.replay, id + '.json'), 'utf8')));
   if (file.steps.length !== file.outputs.length) throw new Error(id + ' 的调用记录不完整');
   const llm = fake(...file.outputs);
-  recordedSteps.set(llm, file.steps.map((s) => s.step));
+  recordedSteps.set(llm, file.steps);
   return llm;
 }
 
 async function report(category: string, id: string, llm: Llm, ok: boolean, detail: object, note: string) {
   const steps = recordedSteps.get(llm);
-  if (steps && (steps.length !== llm.calls.length || llm.calls.some((c, i) => c.step !== steps[i]))) {
+  if (steps && (steps.length !== llm.calls.length || llm.calls.some((c, i) => c.step !== steps[i]?.step))) {
     throw new Error(id + ' 的调用顺序与记录不符，请重新运行模型');
+  }
+  const current = llm.calls.map(({ step, ms, prompt }) => ({ step, ms, promptHash: promptHash(prompt) }));
+  if (steps) {
+    for (const [i, saved] of steps.entries()) {
+      if (saved.promptHash && saved.promptHash !== current[i]!.promptHash) {
+        throw new Error(id + ' 的 ' + saved.step + ' 提示词与记录不符，请重新运行模型');
+      }
+      if (!saved.promptHash && !warnedLegacy) {
+        console.warn('部分旧记录未保存提示词校验值，只能核对调用顺序。');
+        warnedLegacy = true;
+      }
+    }
   }
   const scoresForGroup = scores.get(category) ?? [];
   scoresForGroup.push(ok);
@@ -72,7 +88,9 @@ async function report(category: string, id: string, llm: Llm, ok: boolean, detai
   console.log(ok ? '通过' : '请复查', id, note);
   if (values.out) {
     const record = { category, id, ok, model: values.replay ? undefined : cfg.model, replay: !!values.replay,
-      ...detail, outputs: llm.calls.map((c) => c.output), steps: llm.calls.map(({ step, ms }) => ({ step, ms })) };
+      ...detail, outputs: llm.calls.map((c) => c.output),
+      // 从旧回复算出的新提示词不一定是当初模型看到的，不能给它补签校验值。
+      steps: current.map((c, i) => steps && !steps[i]!.promptHash ? { step: c.step, ms: c.ms } : c) };
     await writeFile(join(values.out, id + '.json'), JSON.stringify(record, null, 2) + '\n', { flag: 'wx' });
   }
 }
