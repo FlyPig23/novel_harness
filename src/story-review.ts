@@ -37,6 +37,20 @@ export interface Admission {
   error?: string;
 }
 
+/** 同一句当面答复，前一次多摘了后面的“她回答”，复核多摘了前面的姓名。
+ * 两个区间必须在原稿中相交于整句台词。即使逐字相同，也不能把排练时说的和现场说的接起来。 */
+function sharedReply(scene: string, u: Update, second: string, answer: string) {
+  if (u.kind !== 'answer' || answer.length < 4 || normalize(u.text) !== answer) return;
+  const a = quoteSpan(scene, u.evidence);
+  const b = quoteSpan(scene, second);
+  if (!a || !b) return;
+  const both = scene.slice(Math.max(a.start, b.start), Math.min(a.end, b.end));
+  const same = [...both.matchAll(/[“「『"]([^“”「」『』"\n]+)[”」』"]/gu)].some((m) => normalize(m[1]!) === answer);
+  if (!same) return;
+  const joined = scene.slice(Math.min(a.start, b.start), Math.max(a.end, b.end));
+  if (joined.length <= 280) return joined;
+}
+
 /** 核对只看问题和成稿，不给模型看规划目标和第一轮对答案的猜测。 */
 export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extract, scene: string, s: Sections,
   slot?: ExtractionSlot, pendingScenes?: ReadonlyMap<number, string | null>) {
@@ -188,8 +202,12 @@ export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extrac
         const expanded = admission.hookQuotes.get(i);
         if (expanded && first !== answer) continue;
         const grounded = evidence.includes(answer) || (normalize(expanded ?? u.evidence).includes(answer) && /[他她它]/.test(evidence));
-        if (first && grounded && overlaps(u.evidence) &&
+        const sameQuote = overlaps(u.evidence);
+        if (sameQuote && /[“「『"]/u.test(u.evidence) && !quoteSpan(scene, c.evidence)) continue;
+        const joined = sameQuote ? undefined : sharedReply(scene, u, c.evidence, answer);
+        if (first && grounded && (joined || sameQuote) &&
           (first.includes(answer) || answer.includes(first) || (u.kind === 'progress' && evidence.includes(first)))) {
+          if (joined) admission.hookQuotes.set(i, joined);
           admission.hooks.add(i);
         }
       } else if (c.key.startsWith('F')) {
@@ -225,6 +243,8 @@ export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extrac
     }
     for (const [index, first] of repeated) {
       if (admission.hooks.has(first)) admission.hooks.add(index);
+      const quote = admission.hookQuotes.get(first);
+      if (quote) admission.hookQuotes.set(index, quote);
       if (admission.leads.has(first)) admission.leads.add(index);
       if (admission.cited.has(first)) admission.cited.add(index);
     }

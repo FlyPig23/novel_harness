@@ -371,6 +371,28 @@ describe('伏笔从推进到结案再被推翻', () => {
     expect(bad.rejected[0]!.reason).toContain('只有编号');
   });
 
+  it.each(['同处', '两处', '重复', '排练', '不同回答'])('台词两边的引文可以互补，必须是同一处完整答复 %s', async (caseName) => {
+    const book = await seed();
+    const state = await book.state();
+    state.hooks[0]!.text = '林晚怎样答复调岗的提议？';
+    const start = caseName === '排练' ? '林晚对着镜子排练。' : '林晚把调令还给了主任。';
+    const answerText = '我拒绝这次调岗';
+    const line = '“' + answerText + '。”';
+    const end = '她亲口说出了最后的决定。';
+    const single = start + line + end;
+    const text = caseName === '两处' ? start + line + '主任关上门。' + line + end
+      : caseName === '重复' ? single + '主任重复了一遍。' + line : single;
+    const llm = fake(extract({
+      hookUpdates: [{ id: 'H1', kind: 'answer', part: 1, text: answerText, evidence: line + end }],
+    }), { checks: [approve(caseName === '不同回答' ? '同意调岗' : answerText, caseName === '重复' ? line : start + line)] });
+    const result = await extractSceneState(book, llm, state, text, 2, 'imported', { authored: [] });
+    const h = result.next.hooks[0]!;
+    if (caseName === '同处') {
+      expect(h.status).toBe('resolved');
+      expect(h.events).toMatchObject([{ text: answerText, spoken: true, evidence: single, origin: { start: 0, end: single.length } }]);
+    } else expect(h.events).toBeUndefined();
+  });
+
   it('人物解释约定称呼时记为人物答复，不能据此证明谁实际到过那里', async () => {
     const question = '信里约定的“老码头”具体在哪里？';
     const where = '东桥下面的石阶';
