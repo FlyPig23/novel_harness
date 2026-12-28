@@ -20,7 +20,7 @@ import { authoredLines, findCharacter, formsOf, mergeCharacters, mergeRelations,
 import { matchRemovedHooks, removedAgain } from './removed.js';
 import { ClaimSchema, FactClaimSchema, archiveDescription, checkFact, ground, relationProof, supportedDescription, supersede, type Source } from './world.js';
 import { ChangeClaimSchema, UpdateSchema, focusTargets, recordChanges, recordUpdates, repeatedHook, retractionReason, threadFocus } from './threads.js';
-import { datedPair, decisionCheck, DecisionSchema, directionViolations, mistakenEndingCheck, paragraphToRepair, performedTurns, questionAttribution, questionLimit, QuestionReview, refusal, relativeDays, reviewedTopics, speakerSpelling, stopAtEnding, TopicSchema, topicChecks, trimEndingCue } from './intent.js';
+import { datedPair, decisionCheck, DecisionSchema, directionViolations, mistakenEndingCheck, paragraphToRepair, performedTurns, questionAttribution, questionLimit, questionReviewSchema, refusal, relativeDays, reviewedTopics, speakerSpelling, stopAtEnding, TopicSchema, topicChecks, trimEndingCue } from './intent.js';
 import { changedBinding } from './bindings.js';
 import { narrativeSpans, summaryNote, type Span } from './narration.js';
 import { selectFacts } from './selector.js';
@@ -634,12 +634,18 @@ async function checkScenePart(
   }
   // 同一件事连问几次，最容易把另一个时间的经历也算进来。只对仍可能采用的稿子单独核对，
   // 不把计划、人物背景和初次判断交给复核者。单句及作者指定的问句不增加调用。
-  if (limit && !checked.counted.length && shown.filter((q, i) => !direction.includes(q) && !dialogue?.other(q, i)).length > 1) {
+  const pending = shown.flatMap((q, i) => direction.includes(q) || dialogue?.other(q, i) ? [] : [{ id: 'Q' + (i + 1), q }]);
+  if (limit && !checked.counted.length && pending.length > 1) {
+    const ids = pending.map((v) => v.id);
     const prompt = fill((await loadPrompt(book, 'verify-topics')).trimEnd(), {
       direction: s.vars.direction!, scene: s.vars.scene!, questionLimit: limit,
-      questionList: shown.map((q, i) => 'Q' + (i + 1) + ' ' + q).join('\n'),
+      questionList: pending.map(({ id, q }) => id + ' ' + q).join('\n'),
+      speakers: dialogue?.owner ? '只限制' + dialogue.owner.join('、') + '。每句都填实际说话人，再独立判断信息来源，程序会另行排除其他人的问话。'
+        : '请按作者原话辨认提问者。其他人所问的填“其他人或指定原句”。',
     });
-    const review = await llm.json({ step: 'verify-topics-' + step, prompt, temperature: 0.1, maxTokens: 1100 }, QuestionReview, 0);
+    const review = await llm.json({ step: 'verify-topics-' + step, prompt, temperature: 0.1, maxTokens: 1100 },
+      questionReviewSchema(ids, !!dialogue?.owner), 0);
+    review.reviews = review.reviews.filter((r) => ids.includes(r.id));
     const extra = countIssues(reviewedTopics(direction, scene, review, shown, dialogue), scene, reference);
     checked.counted.push(...extra.counted);
     checked.dropped.push(...extra.dropped);
@@ -1052,9 +1058,9 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
   const limit = !assist && questionLimit(usedDirection);
   const order = !assist && refusal(usedDirection, state.characters.flatMap(formsOf));
   const topic = limit ? '\n作者限定“' + limit + '”。每次追问都聚焦这一件事，遵守指定的时段。'
-    + '即使对方提到旁人或另一件事，也不要顺着追问。用回避、试探或追究前后矛盾来推进。'
+    + '即使对方提到旁人或另一件事，也不要顺着追问。限定一份材料时，只用这份材料里的矛盾来推进，不另引其他表单或手续。'
     + '如果指定用问句收尾，要让人听得出问的是谁、为什么现在这样问。' : '';
-  const decision = order ? '\n作者要求“' + order.line + '”。写明拒绝的话或动作，并维持到场末。'
+  const decision = order ? '\n作者要求“' + order.line + '”。让' + order.actor + '亲口说清拒绝的是什么，或用动作当场拒绝。只说有难处不够。维持到场末。'
     + '不能安排先拒绝后松口或实际照办。可凭本人记忆回应。舍弃与此冲突的情节点。' : '';
   const scope = clip(topic + decision, LIMITS.scope);
   const planTemplate = await loadPrompt(book, 'plan');

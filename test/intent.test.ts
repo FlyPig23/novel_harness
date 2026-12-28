@@ -497,6 +497,32 @@ describe('对照场次计划验收', () => {
     expect(result.counted[0]?.claim).toContain('事后的人事档案');
   });
 
+  it('独立复核只看尚待核对的编号，区分同一晚的两份不同记录', async () => {
+    const state = emptyState();
+    state.characters = cast.map((name) => ({ name, traits: '', status: '', firstScene: 1, lastScene: 1 }));
+    const direction = '林晚决定瞒住照片，只问案发那晚的值班记录。最后一句逐字写“那你替谁签了字？”';
+    const scene = '林晚问：“那晚只有你值班？”\n周叙反问：“你住哪儿？”\n林晚问：“封存案卷要两人签字，那道手续是怎么走的？”\n“那你替谁签了字？”';
+    const llm = fake({ checks: [], topics: [] }, { reviews: [
+      { id: 'Q1', speaker: '林晚', needed: '当晚值班记录', verdict: '直接可答' },
+      { id: 'Q3', speaker: '林晚', needed: '卷宗封存手续', verdict: '需要别的事' },
+      { id: 'Q2', speaker: '林晚', needed: '住址', verdict: '需要别的事' },
+    ] });
+    const call = llm.call.bind(llm);
+    let schema;
+    llm.call = async (req) => {
+      if (req.step.startsWith('verify-topics')) schema = req.json?.schema;
+      return call(req);
+    };
+    const result = await checkScene(await seed(0), llm, state, scene, 'check', [], undefined, '', direction);
+    expect(llm.calls[1]?.prompt).toContain('只限制林晚');
+    expect(llm.calls[1]?.prompt).toContain('Q1 那晚只有你值班？\nQ3 封存案卷要两人签字，那道手续是怎么走的？');
+    expect(llm.calls[1]?.prompt).not.toMatch(/Q2|Q4/);
+    expect(schema).toMatchObject({ properties: { reviews: { maxItems: 2, items: { properties: {
+      id: { enum: ['Q1', 'Q3'] }, verdict: { enum: ['直接可答', '需要别的事', '不确定'] },
+    } } } } });
+    expect(result.counted.map((i) => i.evidence)).toEqual(['封存案卷要两人签字，那道手续是怎么走的？']);
+  });
+
   it('别人的反问、差点问出口的话和又咽回去的话均不越界，同一个人用别名称呼仍受限', async () => {
     const direction = '顾明只问值班记录。';
     const scene = '顾明问：“今晚谁当班？”\n陈然反问：“你家在哪里？”\n顾明差点脱口问他“你住得远吗？”，最终作罢。'

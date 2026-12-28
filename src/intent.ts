@@ -258,13 +258,21 @@ export function questionAttribution(direction: string, text: string, cast: strin
     const cited = rows.filter((q) => check.evidence.includes(q.line));
     return cited.length > 0 && cited.every((q) => q.tag && !owner.includes(q.tag));
   }
-  return { questions: rows.map((q) => q.line), other, misassigned };
+  return { owner, questions: rows.map((q) => q.line), other, misassigned };
 }
 
 export const QuestionReview = z.object({ reviews: z.array(z.object({
   id: z.string(), speaker: z.string(), needed: z.string(),
   verdict: z.enum(['直接可答', '需要别的事', '其他人或指定原句', '不确定']),
 })) });
+
+/** 知道限制的是谁时，程序按原文署名和作者指定的台词排除例外。
+ * 复核者仍要填说话人，但只判断资料够不够，避免整组问话被判为例外。 */
+export function questionReviewSchema(ids: string[], knownSpeaker: boolean) {
+  const item = QuestionReview.shape.reviews.element;
+  const verdict = knownSpeaker ? item.shape.verdict.meta({ enum: ['直接可答', '需要别的事', '不确定'] }) : item.shape.verdict;
+  return z.object({ reviews: z.array(item.extend({ id: z.string().meta({ enum: ids }), verdict })).meta({ maxItems: ids.length }) });
+}
 
 /** 作者指定的台词和编号表外的猜测都不作为越界依据。对同一问的判断有冲突时保留原稿。 */
 export function reviewedTopics(direction: string, text: string, result: z.infer<typeof QuestionReview>, shown: string[], attribution = questionAttribution(direction, text, [])) {
