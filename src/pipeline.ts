@@ -546,6 +546,21 @@ export async function checkScene(
   return { ...parts[0]!, counted: [...counted.values()], dropped: parts.flatMap((p) => p.dropped), parts, errors };
 }
 
+/** 首场的人物还没有卡片。作者点名、规划也列出的名字可以用来核对本场台词。
+ * 这些临时名字不写进人物表，也不拿来推断关系。 */
+function directionCast(state: State, direction: string, planned: string[]) {
+  const cast = state.characters.map(formsOf);
+  const known = new Set(cast.flat());
+  for (const raw of planned) {
+    const name = raw.trim();
+    if (known.has(name) || !/^[\p{L}·]{2,20}$/u.test(name) || !direction.includes(name)) continue;
+    if ([...known].some((other) => other.includes(name))) continue;
+    cast.push([name]);
+    known.add(name);
+  }
+  return cast;
+}
+
 async function checkScenePart(
   book: Book, llm: Llm, state: State, scene: string, step: string, preferChars: string[], mem: Memory, context: string, opening: string, direction: string, turn: Turn | undefined, fullScene: string,
 ): Promise<CheckResult> {
@@ -577,7 +592,7 @@ async function checkScenePart(
   ];
   s.text('scope', scope.filter(Boolean).join('\n'), LIMITS.scope);
   const template = await loadPrompt(book, 'check');
-  const cast = state.characters.map(formsOf);
+  const cast = directionCast(state, direction, preferChars);
   const order = template.includes('{{decision}}') ? refusal(direction, cast.flat()) : undefined;
   if (order) s.text('decision', '\n作者要求“' + order.line + '”。另填 decision，核实' + order.actor
     + '最终的决定。先拒绝又答应、实际照办都填“答应或照办”。回忆旧事、他人做了不算。'
@@ -1213,6 +1228,9 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
   const loreRuns: { attempt: number; conflicts: LoreConflict[]; copied: string }[] = [];
   /** 这一场各版出过的词条冲突，重写提示里一直带着 */
   const loreSeen: LoreConflict[] = [];
+  const speakers = plan.newCharacter.trim() ? [...plan.characters, plan.newCharacter] : plan.characters;
+  const cast = state.characters.flatMap((c) => [c.name, ...(c.aliases ?? [])]);
+  const named = [...new Set([...cast, ...directionCast(state, usedDirection, speakers).flat()])];
   /** 查称呼、做一致性检查。查出的问题和要加的分返回给调用的地方 */
   const deepCheck = async (attempt: number, text: string): Promise<{ issues?: Issue[]; problems: string[]; penalty: number; suggestion?: Violation }> => {
     let issues: Issue[] | undefined;
@@ -1233,7 +1251,7 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
       emit({ type: 'step', text: '检查和前文有没有矛盾' });
       try {
         checkMem ??= await Memory.load(book, state, { passages: true, skipText: openingClip });
-        const chk = await checkScene(book, llm, state, text, `check-${attempt}`, plan.characters, checkMem, planText, usedDirection, expectedTurn);
+        const chk = await checkScene(book, llm, state, text, `check-${attempt}`, speakers, checkMem, planText, usedDirection, expectedTurn);
         if (!assist && chk.suggestion && !chk.errors.length && !addr?.issues.length) {
           suggestion = chk.suggestion;
           problems.push(suggestion.reason);
@@ -1282,7 +1300,6 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
   let retryNote = '';
   let repair: ReturnType<typeof paragraphToRepair>;
   const triedRepairs = new Set<string>();
-  const cast = state.characters.flatMap((c) => [c.name, ...(c.aliases ?? [])]);
   const namesInContext = [usedDirection, planText, plan.newCharacter, ...Object.values(writeSections.vars)].join('\n');
   const authorConflicts = (issues: Issue[] | undefined, text: string) => (issues ?? []).filter((i) =>
     !fromAuthor(i, text) && i.type === '矛盾' && i.fact.trim().length >= 4 &&
@@ -1379,7 +1396,7 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
     if (assist?.mode !== 'polish' && chars < target * 0.5) problems.push(`只有 ${chars} 字`);
     const kept = assist ? keptShare(assist.mode, text, assist.draft) : undefined;
     if (assist) problems.push(...assistProblems(assist.mode, assist.draft, text, state, kept));
-    const constraints = directionViolations(usedDirection, text, cast);
+    const constraints = directionViolations(usedDirection, text, named);
     const suggestions = assist ? [] : [
       ...speakerSpelling(text, cast, namesInContext), ...phraseCounts(text, usedDirection), ...callWindow(text, usedDirection),
     ];

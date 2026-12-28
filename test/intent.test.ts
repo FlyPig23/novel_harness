@@ -199,6 +199,8 @@ describe('作者原话贯穿写作与验收', () => {
     ['墙上不要挂画。', '周叙挂断了电话。', true],
     ['林晚决定瞒住照片的事。', '林晚指尖掠过屏幕。“有东西。”她顿了顿，“一张照片。”', false],
     ['林晚决定瞒住照片的事。', '林晚把照片压好。“没什么。”\n周叙追问：“是照片吗？”', true],
+    ['林晚决定瞒住照片的事。', '林晚的妹妹说：“我收到了照片。”', true],
+    ['林晚决定瞒住照片的事。', '邻居问林晚：“那张照片呢？”', true],
     ['林晚决定瞒住照片的事。', '林晚心想：“这照片不能让他看。”', true],
     ['林晚决定瞒住照片的事。', '林晚压下喉咙里那句“我看见照片了”，改口道：“我想查值班记录。”', true],
     ['林晚决定瞒住照片的事。', '林晚将那句“我看见照片了”硬生生咽了回去，改口道：“我先挂了。”', true],
@@ -329,6 +331,53 @@ describe('作者原话贯穿写作与验收', () => {
     expect(saved).toBe([setup, transfer, after].join('\n'));
     expect(llm.calls.find((c) => c.step === 'repair-2')?.prompt).toContain('传话人');
     expect(llm.calls.find((c) => c.step === 'check-2')?.prompt).toContain(saved);
+  });
+
+  it.each([
+    ['电话还通着。', '周叙说：“挂了。”', '听筒里传来短促的忙音。'],
+    ['林晚决定瞒住照片的事。', '林晚说：“我收到了照片。”', '林晚又问：“你看过那张照片吗？”'],
+  ])('同一项要求在两段违背，不把重试用在注定修不完的单段上 %s', async (direction, one, two) => {
+    const setup = await fixture();
+    const draft = [setup, one, two].join('\n');
+    const found = directionViolations(direction, draft, cast);
+    expect(found).toHaveLength(2);
+    expect(paragraphToRepair(draft, found)).toBeUndefined();
+    const single = setup + '\n' + one + two;
+    const local = directionViolations(direction, single, cast);
+    expect(local).toHaveLength(1);
+    expect(paragraphToRepair(single, local)?.line).toBe(one + two);
+    const book = await seed(1);
+    const final = setup + '\n林晚说：“明白。”';
+    const llm = fake({ ...plan, characters: cast }, draft, final, { checks: [] }, ex);
+    await writeNextScene(book, llm, { direction });
+    expect(llm.calls.map((c) => c.step)).toEqual(['plan', 'write-1', 'write-2', 'check-2', 'extract']);
+    expect((await book.sceneText(1)).trim()).toBe(final);
+  });
+
+  it('首次出场时核对作者点名的说话人，不提前建立人物卡', async () => {
+    const direction = '沈秋决定瞒住照片的事。';
+    const manuscript = await fixture() + '\n沈秋说：“我收到了照片。”';
+    const book = await seed(0);
+    const llm = fake({ ...plan, newCharacter: '沈秋' }, manuscript);
+    await expect(writeNextScene(book, llm, { direction })).rejects.toThrow('沈秋应瞒住');
+    expect(await book.state()).toEqual(emptyState());
+  });
+
+  it('没有人物卡时也能检查作者明确点名并列入规划的决定', async () => {
+    const evidence = '我现在就签字。';
+    const decision = { evidence, verdict: '答应或照办', reason: '答应签字' };
+    const llm = fake({ checks: [], decision });
+    const check = await checkScene(await seed(0), llm, emptyState(), '沈秋说：“我现在就签字。”', 'check', ['沈秋'], undefined, '', '沈秋拒绝签字。');
+    expect(llm.calls[0]!.prompt).toContain('核实沈秋最终的决定');
+    expect(check.counted.map((x) => x.evidence)).toEqual([evidence]);
+  });
+
+  it('另一段只是明确否定或另一个人问起时，仍能只改一段', () => {
+    const text = '周叙说：“挂了。”\n林晚没有挂断电话。';
+    const leak = '林晚说：“我收到了照片。”\n周叙问：“照片在哪里？”';
+    for (const [draft, direction] of [[text, '电话还通着。'], [leak, '林晚决定瞒住照片的事。']] as const) {
+      expect(paragraphToRepair(draft, directionViolations(direction, draft, cast))?.line).toBe(draft.split('\n')[0]);
+    }
   });
 
   it('局部修订重查全文，其他段落一字不动', async () => {

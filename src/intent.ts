@@ -488,11 +488,17 @@ export function directionViolations(direction: string, text: string, names: stri
     }
   }
   if (keepLine.test(direction)) {
+    // 一段里说“挂了”，下一段又传来忙音。改第一段仍然会断线。
+    // 同一段只提一次，找到第二个有问题的段落就足以排除局部修订。
+    let firstEnd: number | undefined;
     for (const m of text.matchAll(ended)) {
+      if (firstEnd !== undefined && m.index < firstEnd) continue;
       const left = text.slice(Math.max(0, m.index - 20), m.index).split(/[，。！？\n]/).at(-1)!;
       if (disclaim.test(left) || /没(?:有)?|仿佛|好像|如同/.test(m[0]) || /^(?:前|之前|吗|？|的话|的打算|的冲动|的念头)/.test(text.slice(m.index + m[0].length))) continue;
       blocked.push({ reason: '电话应保持接通，正文写了“' + m[0] + '”', at: m.index });
-      break;
+      if (firstEnd !== undefined) break;
+      firstEnd = text.indexOf('\n', m.index);
+      if (firstEnd < 0) break;
     }
   }
   // 只检查能在同段内归到指定说话人的直接引语。旁白提到秘密、对方追问，都不能据此认定泄密。
@@ -500,13 +506,16 @@ export function directionViolations(direction: string, text: string, names: stri
     const before = direction.slice(0, m.index).split(/[，。！？；\n]/).at(-1)!;
     const actor = names.filter((n) => before.includes(n)).sort((a, b) => before.lastIndexOf(b) - before.lastIndexOf(a))[0];
     if (!actor || no.test(before) || /并未|不再|放弃/.test(before)) continue;
+    let paragraphs = 0;
     for (const line of text.matchAll(/[^\n\r]+/gu)) {
       const voice = line[0].replace(quoted, ' ');
-      if (!voice.includes(actor) || names.some((n) => n !== actor && voice.includes(n))) continue;
+      const at = voice.indexOf(actor);
+      if (at < 0 || relatedActor(voice.slice(at + actor.length)) || names.some((n) => n !== actor && voice.includes(n))) continue;
+      if (/(?:对|朝|向|问|提醒|告诉|看着|望着|盯着)\s*$/u.test(voice.slice(0, at))) continue;
       const spoken = spokenQuotes(line[0]).find((q) => q[1]!.includes(m[1]!));
       if (spoken) {
         blocked.push({ reason: actor + '应瞒住“' + m[1] + '”，却说了“' + clip(spoken[1]!, 38) + '”', at: line.index + spoken.index! });
-        break;
+        if (++paragraphs === 2) break;
       }
     }
   }
