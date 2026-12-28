@@ -1462,6 +1462,56 @@ describe('人物给出说法，叙述另有解释', () => {
     expect(next.facts.map((f) => f.text)).toEqual(['地砖开裂是地下水冻胀导致的']);
   });
 
+  async function differing(line: string, answer: string, selected = 'R0-0', removed = false, attribution = spoken) {
+    const book = await seed();
+    const state = await book.state();
+    state.hooks[0]!.text = '地砖为什么开裂？';
+    if (removed) state.removed = { facts: [{ scene: 2, text: reason, evidence: reason.slice(0, -1) }], hooks: [] };
+    const text = '  🧱门外。' + attribution + '\n' + line;
+    const ex = extract({ hookUpdates: [{ id: 'H1', part: 1, kind: 'answer', text: '热胀冷缩', evidence: attribution }] });
+    const llm = fake(ex, { checks: [approve(answer, line)] }, { matches: selected ? [{ question: 'Q0', evidence: selected }] : [] });
+    const { next } = await extractSceneState(book, llm, state, text, 2, 'imported', { authored: [] });
+    return { text, llm, next, hook: next.hooks[0]! };
+  }
+
+  it('一人摘台词，一人摘远处的叙述，只能从后者完整引用的解释中再次核对', async () => {
+    const paragraph = '门口还在漏水。' + reason + '暴风导致运河封航。';
+    const { text, llm, next, hook } = await differing(paragraph, '还在漏水。' + reason + '暴风导致运河封航。');
+    expect(llm.calls.map((c) => c.step)).toEqual(['extract', 'verify-story', 'verify-reason']);
+    const choices = llm.calls[2]!.prompt.split('【可选叙述】')[1]!.split('【本场全文】')[0]!.trim();
+    expect(choices).toBe('R0-0 ' + reason);
+    expect(activeAnswers(hook).get(1)).toMatchObject({ text: reason, evidence: reason, origin: {
+      scene: 2, revision: sceneRevision(next.scenes[1]!), start: text.indexOf(reason), end: text.indexOf(reason) + reason.length,
+    } });
+    expect(next.facts).toEqual([]);
+  });
+
+  it.each(['', 'E0', 'R1-0'])('叙述没有通过追加核对时仍然待答 %s', async (key) => {
+    const { llm, hook } = await differing(reason, reason, key);
+    expect(llm.calls.at(-1)?.step).toBe('verify-reason');
+    expect(hook.status).toBe('open');
+    expect(hook.events).toBeUndefined();
+  });
+
+  it.each([
+    ['工头猜测' + reason, reason],
+    ['工头猜测' + reason, '工头猜测' + reason],
+    ['工头梦见' + reason + '随后醒来。', '工头梦见' + reason],
+    ['工头提醒：“' + reason + '”', reason],
+    ['“' + reason + '”', '“' + reason + '”'],
+    [reason + reason, reason],
+    [reason.slice(0, -1) + '的说法被推翻了。', reason.slice(0, -1)],
+    ['地下水冻胀将会导致整排地砖开裂。', '地下水冻胀将会导致整排地砖开裂。'],
+    ['报告否认' + reason, '报告否认' + reason],
+    ['地下水冻胀导致整排地砖开裂的说法已被推翻。', '地下水冻胀导致整排地砖开裂的说法已被推翻。'],
+    [reason, reason, true],
+    [reason, reason, false, '工头把“是热胀冷缩。”咽了回去。'],
+  ] as const)('引文中的猜测、梦境、未说出口的话和删除项不进入再次核对 %s', async (line, answer, removed?: boolean, attribution?: string) => {
+    const { llm, hook } = await differing(line, answer, 'R0-0', removed, attribution);
+    expect(llm.calls.map((c) => c.step)).toEqual(['extract', 'verify-story']);
+    expect(hook.status).toBe('open');
+  });
+
   it.each([
     { matches: [] }, { matches: [{ ...match, evidence: 'E8' }] },
     { matches: [{ ...match, question: 'Q2' }] }, { matches: [match, match] },

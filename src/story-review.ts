@@ -5,7 +5,7 @@ import { fill, loadPrompt, type Sections } from './context.js';
 import { extractJson, type ExtractionSlot } from './extraction-cache.js';
 import { LlmError, type Llm } from './llm.js';
 import type { Extract } from './pipeline.js';
-import { currentWorld, locate, modality, quoteSpan, quoteWithSubject, type Rejection, type Source } from './world.js';
+import { currentWorld, locate, modality, prospective, quoteSpan, quoteWithSubject, unspokenEvidence, type Rejection, type Source } from './world.js';
 import { formsOf } from './relations.js';
 import { activeAnswers, hookQuestions, recordUpdates, similarQuestion, type Update } from './threads.js';
 import { clip, normalize } from './text.js';
@@ -24,6 +24,7 @@ export const ReviewSchema = z.object({
 export interface Admission {
   hooks: Set<number>;
   hookQuotes: Map<number, string>;
+  narrated: Map<number, string>;
   leads: Set<number>;
   cited: Set<number>;
   facts: Set<number>;
@@ -71,7 +72,7 @@ export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extrac
   slot?: ExtractionSlot, pendingScenes?: ReadonlyMap<number, string | null>) {
   const shown = (name: string) => s.trace.find((t) => t.name === name)?.picks?.map((p) => p.key) ?? [];
   const admission: Admission = {
-    hooks: new Set(), hookQuotes: new Map(), leads: new Set(), cited: new Set(),
+    hooks: new Set(), hookQuotes: new Map(), narrated: new Map(), leads: new Set(), cited: new Set(),
     facts: new Set(), factQuotes: new Map(), duplicates: new Map(), checkedFacts: new Set(), changes: new Set(),
     prior: new Map(), visibleHooks: new Set([...shown('hooks'), ...shown('closedHooks')]),
     visibleFacts: new Set(shown('previousFacts')),
@@ -224,6 +225,10 @@ export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extrac
           (first.includes(answer) || answer.includes(first) || (u.kind === 'progress' && evidence.includes(first)))) {
           if (joined) admission.hookQuotes.set(i, joined);
           admission.hooks.add(i);
+        } else if (u.kind === 'answer' && !sameQuote && c.evidence.includes(c.answer.trim()) && quoteSpan(scene, c.answer)) {
+          // 例如提取者只摘到人物说的名称，复核者却摘到了旁白里的解释。
+          // 此处既不采信台词，也不把复核者的单次判断交给入库流程。
+          admission.narrated.set(i, c.answer.trim());
         }
       } else if (c.key.startsWith('F')) {
         const f = ex.facts[i]!;
@@ -262,6 +267,8 @@ export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extrac
     }
     for (const [index, first] of repeated) {
       if (admission.hooks.has(first)) admission.hooks.add(index);
+      const narration = admission.narrated.get(first);
+      if (narration) admission.narrated.set(index, narration);
       const quote = admission.hookQuotes.get(first);
       if (quote) admission.hookQuotes.set(index, quote);
       if (admission.leads.has(first)) admission.leads.add(index);
@@ -283,25 +290,53 @@ function agreesOnCause(cause: string, answer: string) {
 
 const explanation = /之所以|原因|缘故|因为|由于|为了|为的是|源于|引起|引发|导致|使得|所致|造成|才会|在[^。！？\n]{2,36}后(?:才|就|会)?(?:发生|出现|形成|变成)/u;
 
-/** 人物说出一个称呼，旁白才交代原因。只有两次都把台词当答案、另有已经核实的解释时才再问一次。
- * 只选原文编号，不能让模型借这次机会另造答案、改变旧结论或取回作者删去的事实。 */
+function possibleExplanation(line: string) {
+  return line.length <= 100 && explanation.test(line) && !prospective.test(line)
+    && !/否认|不属实|不成立|被(?:推翻|否定|排除)|未能?证实|并非因为|不是因为|没(?:有|能)?(?:引发|导致|造成)/u.test(line);
+}
+
+/** 复核指向另一处时只取其逐字答案中完整的叙述句。不能截去句首的“听说”“他猜”或句末的否定。 */
+function narratedSentences(state: State, source: Source, answer: string) {
+  const span = quoteSpan(source.text, answer);
+  if (!span) return [];
+  const sentences: string[] = [];
+  for (const m of source.text.slice(span.start, span.end).matchAll(/[^。！？!?\r\n]+[。！]/gu)) {
+    if (m.index === 0 && !/(?:^|[。！？!?\r\n])\s*$/u.test(source.text.slice(0, span.start))) continue;
+    const line = m[0].trim();
+    if (!possibleExplanation(line)) continue;
+    const proof = locate(source, line);
+    if (!proof || modality(source, proof.origin, line) !== 'world') continue;
+    const content = normalize(line);
+    const other = [...state.facts, ...(state.removed?.facts ?? [])].some((f) => {
+      if (f.scene !== source.index) return false;
+      return [f.evidence ?? '', f.text].map(normalize).some((entry) =>
+        entry.length >= 4 && (entry.includes(content) || content.includes(entry)));
+    });
+    // 已有记录须走事实卡的确认流程，不绕过视角、撤销、作者删除等处理。
+    if (!other) sentences.push(line);
+  }
+  return sentences;
+}
+
+/** 人物说出一个称呼，旁白才交代原因。候选来自已经核实的事实，或另一位读者对这道题独立摘出的叙述。
+ * 再按原文编号核对，不能借此改旧答案或把人物说法当成事实。 */
 export async function reviewNarratedReasons(book: Book, llm: Llm, state: State, ex: Extract, admitted: Admission,
   source: Source, slot: ExtractionSlot, rejected: Rejection[]) {
-  if (!admitted.hooks.size || !admitted.facts.size || admitted.error) return;
+  if (admitted.error || (!admitted.narrated.size && (!admitted.hooks.size || !admitted.facts.size))) return;
   const evidence = new Map<string, string>();
   for (const i of admitted.facts) {
     const f = ex.facts[i]!;
     if (f.kind !== 'world' || f.replaces) continue;
     const quote = locate(source, admitted.factQuotes.get(i) ?? f.evidence);
-    if (!quote || quote.evidence.length > 100 || !explanation.test(quote.evidence)
+    if (!quote || !possibleExplanation(quote.evidence)
       || modality(source, quote.origin, quote.evidence) !== 'world') continue;
     if (state.facts.some((v) => v.kind === 'world' && !v.until && v.text === f.text.trim()
       && v.origin?.scene === source.index && v.origin.revision === source.revision && v.origin.start === quote.origin.start
       && v.evidence === quote.evidence)) evidence.set('E' + i, quote.evidence);
   }
-  if (!evidence.size) return;
+  if (!evidence.size && !admitted.narrated.size) return;
   const questions = new Map<string, { item: Update; question: string; choices: string[] }>();
-  for (const i of admitted.hooks) {
+  for (const i of new Set([...admitted.hooks, ...admitted.narrated.keys()])) {
     const u = ex.hookUpdates![i]!;
     if (u.kind !== 'answer' || !admitted.visibleHooks.has(u.id)) continue;
     const h = state.hooks.find((h) => h.id === u.id && h.status === 'open' && h.opened < source.index);
@@ -310,9 +345,21 @@ export async function reviewNarratedReasons(book: Book, llm: Llm, state: State, 
     const question = hookQuestions(h)[u.part - 1];
     if (!question || !/原因|为何|为什么|机制|缘故|原理|起因|动机/u.test(question)) continue;
     const spoken = locate(source, u.evidence);
-    if (!spoken || modality(source, spoken.origin, spoken.evidence) !== 'claim') continue;
+    if (!spoken || modality(source, spoken.origin, spoken.evidence) !== 'claim'
+      || unspokenEvidence(source, spoken.origin, u.text)) continue;
     const topic = question.replace(/原因|为何|为什么|机制|缘故|原理|起因|动机|是什么|究竟|到底|这么做|这样做/gu, ' ');
-    const choices = [...evidence].filter(([, line]) => refersBack(state, topic, line)).map(([key]) => key);
+    const answer = admitted.narrated.get(i);
+    const choices = [...evidence].filter(([key, line]) => key.startsWith('E') && refersBack(state, topic, line)
+      && (!answer || answer.includes(line))).map(([key]) => key);
+    if (answer) {
+      // 复核者没认可台词时，只能从其针对本问摘出的句子里选，不能串到另一问。
+      for (const line of narratedSentences(state, source, answer)) {
+        if (!refersBack(state, topic, line)) continue;
+        const id = 'R' + i + '-' + choices.length;
+        evidence.set(id, line);
+        choices.push(id);
+      }
+    }
     if (choices.length) questions.set('Q' + i, { item: u, question, choices });
   }
   if (!questions.size) return;
