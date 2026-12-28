@@ -112,7 +112,7 @@ it.each(['提取', '复核', '准备的快照损坏'])('旧书重建遇到%s失�
     const publish = Book.prototype.replaceManuscript;
     vi.spyOn(Book.prototype, 'replaceManuscript').mockImplementationOnce(async function(this: Book, changes) {
       const staged = (await readdir(book.dir)).find((s) => s.startsWith('.nh-rebuild-'))!;
-      await writeFile(join(book.dir, staged, '2.json'), '{');
+      await writeFile(join(book.dir, staged, '2.json.gz'), '{');
       await publish.call(this, changes);
     });
   }
@@ -122,6 +122,53 @@ it.each(['提取', '复核', '准备的快照损坏'])('旧书重建遇到%s失�
     vi.restoreAllMocks();
   }
   expect(await stored()).toEqual(original);
+  expect((await readdir(book.dir)).filter((s) => s.startsWith('.nh-rebuild-'))).toEqual([]);
+});
+
+it.each(['改段', '删场'] as const)('%s期间外部编辑器改写了目标，保留新原文和旧记忆', async (kind) => {
+  const second = target(before.scenes[1]!);
+  const third = target(before.scenes[2]!);
+  const replacement = '作者在另一扇窗口保存了新版。';
+  const model = async () => {
+    await writeFile(book.scenePath(2), replacement);
+    return kind === '改段' ? fake(makeExtract(newLine.trim()), makeExtract(after)) : fake(makeExtract(after));
+  };
+  const change = kind === '改段' ? editParagraph(book, model, second, p) : removeScene(book, model, second, third);
+  await expect(change).rejects.toMatchObject({ status: 409, message: expect.stringContaining('第 2 场的原文发生了变化') });
+  expect(await book.sceneText(2)).toBe(replacement);
+  expect(await book.sceneText(3)).toBe(after + '\n');
+  expect(await book.state()).toEqual(before);
+  expect((await readdir(book.dir)).filter((s) => s.startsWith('.nh-rebuild-'))).toEqual([]);
+});
+
+it('改段重放复核失败时不丢掉原来已经核对过的事实', async () => {
+  const model = fake({ ...makeExtract(newLine.trim()), facts: [{
+    text: '照片夹在笔记本里', evidence: newLine.trim(), kind: 'world',
+  }] }, 'bad JSON', 'bad JSON', makeExtract(after));
+  await expect(editParagraph(book, async () => model, target(before.scenes[1]!), p)).rejects.toThrow('第 2 场证据核对失败');
+  expect(await book.state()).toEqual(before);
+  expect(await book.sceneText(2)).toBe(raw);
+});
+
+it('改稿快照逐场暂存，替换成有效但张冠李戴的快照也要回滚', async () => {
+  const previous = await readFile(book.historyPath(3));
+  const publish = Book.prototype.replaceManuscript;
+  vi.spyOn(Book.prototype, 'replaceManuscript').mockImplementationOnce(async function(this: Book, changes) {
+    expect([...changes.history.values()].every((s) => typeof s === 'function')).toBe(true);
+    const name = (await readdir(book.dir)).find((s) => s.startsWith('.nh-rebuild-'))!;
+    const dir = join(book.dir, name);
+    await writeFile(join(dir, '3.json.gz'), await readFile(join(dir, '2.json.gz')));
+    await publish.call(this, changes);
+  });
+  try {
+    const model = fake(makeExtract(newLine.trim()), makeExtract(after));
+    await expect(editParagraph(book, async () => model, target(before.scenes[1]!), p)).rejects.toThrow('临时快照');
+  } finally {
+    vi.restoreAllMocks();
+  }
+  expect(await book.sceneText(2)).toBe(raw);
+  expect(await book.state()).toEqual(before);
+  expect(await readFile(book.historyPath(3))).toEqual(previous);
   expect((await readdir(book.dir)).filter((s) => s.startsWith('.nh-rebuild-'))).toEqual([]);
 });
 

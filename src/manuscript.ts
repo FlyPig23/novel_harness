@@ -1,9 +1,12 @@
+import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
-import { isDeepStrictEqual } from 'node:util';
+import { isDeepStrictEqual, promisify } from 'node:util';
+import { gzip, gunzip } from 'node:zlib';
 import { recordParagraphEdit, syncAcceptance } from './acceptance.js';
 import { Book, emptyState, sceneRevision, StateSchema, type SceneMeta, type SceneTarget, type State } from './book.js';
 import type { Llm } from './llm.js';
+import { resolvesInside } from './manuscript-storage.js';
 import { extractSceneState, relationOptions } from './pipeline.js';
 import { reanchorRemoved, moveRemoved, rebase, sameHookReextracted } from './removed.js';
 
@@ -17,7 +20,7 @@ export interface ParagraphChange {
 
 type ManuscriptChange =
   | { kind: 'edit'; paragraph: ParagraphChange }
-  | { kind: 'rebuild'; staging: string }
+  | { kind: 'rebuild' }
   | { kind: 'remove' | 'truncate'; expectedLast: SceneTarget };
 
 type RebuildProgress = (index: number, lastIndex: number) => void;
@@ -27,16 +30,23 @@ function fail(status: number, message: string): never {
 }
 
 /**
- * 读一场的正文。状态里有这一场、文件却不在（被手动删了、挪走了）时，不把带本机路径的 ENOENT 原样给作者，
- * 和搜索（manuscript-search.ts）、读单场（server.ts）的说法一致。这时还什么都没写：改稿是全部重建完才一起落盘的。
+ * 缺失的文件仍能随删除操作移出目录。要重读的正文缺失时，sceneTextOf 用场号提示作者，避免显示本机完整路径。
  */
-async function sceneTextOf(book: Book, index: number): Promise<string> {
+async function readIfPresent(book: Book, index: number): Promise<string | null> {
   try {
     return await book.sceneText(index);
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+    return null;
+  }
+}
+
+async function sceneTextOf(book: Book, index: number): Promise<string> {
+  const text = await readIfPresent(book, index);
+  if (text === null) {
     fail(409, `第 ${index} 场的正文文件不见了（scenes/${basename(book.scenePath(index))}），这次没有改动任何文件。请先核对原稿。`);
   }
+  return text;
 }
 
 function replaceParagraph(raw: string, p: ParagraphChange): string {
@@ -94,10 +104,8 @@ async function replayScene(book: Book, llm: Llm, before: State, original: SceneM
   const { next, rejected } = await extractSceneState(book, llm, before, raw, index, original.source, relations, undefined, pins, {
     revision: preserveMeta ? sceneRevision(original) : undefined, replay: true, pendingScenes,
   });
-  if (rebuild) {
-    const failed = rejected.find((r) => r.kind === '证据核对');
-    if (failed) throw new Error(`第 ${index} 场证据核对失败，保留旧记忆。${failed.reason}`);
-  }
+  const failed = rejected.find((r) => r.kind === '证据核对');
+  if (failed) throw new Error(`第 ${index} 场证据核对失败，保留旧记忆。${failed.reason}`);
   // 重放缺快照的前缀时，那里已经发布的场次没有改动；从编辑点起则生成新版本。
   const meta = next.scenes.at(-1)!;
   if (preserveMeta) next.scenes[next.scenes.length - 1] = original;
@@ -121,26 +129,47 @@ async function replayScene(book: Book, llm: Llm, before: State, original: SceneM
   return next;
 }
 
-async function stageHistory(dir: string, index: number, state: State) {
-  const path = join(dir, index + '.json');
-  await writeFile(path, JSON.stringify(state), { flag: 'wx', mode: 0o600 });
-  return async () => JSON.parse(await readFile(path, 'utf8')) as State;
+const compress = promisify(gzip);
+const decompress = promisify(gunzip);
+const digest = (data: Buffer) => createHash('sha256').update(data).digest('hex');
+type Stage = (index: number, state: State) => Promise<() => Promise<State>>;
+
+/** 每个快照都包括此前的全部场次。逐个暂存，提交时逐个核对，避免改开头时同时持有整本书的所有版本。 */
+async function withHistory(book: Book, work: (stage: Stage) => Promise<void>) {
+  let dir: string | undefined;
+  try {
+    await work(async (index, state) => {
+      dir ??= await mkdtemp(join(book.dir, '.nh-rebuild-'));
+      const path = join(dir, index + '.json.gz');
+      const data = await compress(JSON.stringify(state), { level: 1 });
+      const checksum = digest(data);
+      await writeFile(path, data, { flag: 'wx', mode: 0o600 });
+      return async () => {
+        const bytes = await resolvesInside(book.dir, path) ? await readFile(path) : null;
+        if (!bytes || digest(bytes) !== checksum) throw new Error('第 ' + index + ' 场的临时快照缺失或已损坏，未采用此次改动。');
+        return JSON.parse((await decompress(bytes)).toString('utf8')) as State;
+      };
+    });
+  } finally {
+    if (dir) await rm(dir, { recursive: true, force: true });
+  }
 }
 
 async function changeManuscript(book: Book, makeLlm: () => Promise<Llm>, target: SceneTarget, change: ManuscriptChange, onRebuild?: RebuildProgress): Promise<void> {
-  await book.withWriteLock(async (locked) => {
+  await book.withWriteLock((locked) => withHistory(locked, async (stage) => {
     const current = await locked.state();
     const pos = current.scenes.findIndex((s) => s.index === target.index);
     if (pos < 0) fail(404, `没有第 ${target.index} 场。`);
     if (sceneRevision(current.scenes[pos]!) !== target.revision) fail(409, '这场正文已变化，请刷新后再试。');
     const last = current.scenes.at(-1)!;
     const scenes = new Map<number, string | null>();
-    const originals = new Map<number, string>();
-    const history = new Map<number, State | null | (() => Promise<State>)>();
+    const originals = new Map<number, string | null>();
+    const history = new Map<number, null | (() => Promise<State>)>();
     if (change.kind === 'edit') {
       const raw = await sceneTextOf(locked, target.index);
       const edited = replaceParagraph(raw, change.paragraph);
       if (edited === raw) return;
+      originals.set(target.index, raw);
       scenes.set(target.index, edited);
     } else if (change.kind !== 'rebuild') {
       if (last.index !== change.expectedLast.index || sceneRevision(last) !== change.expectedLast.revision) {
@@ -148,6 +177,10 @@ async function changeManuscript(book: Book, makeLlm: () => Promise<Llm>, target:
       }
       const removed = change.kind === 'truncate' ? current.scenes.slice(pos) : [last];
       for (const s of removed) { scenes.set(s.index, null); history.set(s.index, null); }
+      // 删除中间一场时被覆盖的是目标，移除的文件却是最末场。两份原文都要核对。
+      for (const s of change.kind === 'remove' ? [current.scenes[pos]!] : removed) {
+        originals.set(s.index, await readIfPresent(locked, s.index));
+      }
     }
 
     const base = change.kind === 'rebuild' ? { position: 0, state: emptyState() } : await startingState(locked, current, pos);
@@ -174,9 +207,9 @@ async function changeManuscript(book: Book, makeLlm: () => Promise<Llm>, target:
       const moved = change.kind === 'remove' && i > pos;
       const index = moved ? current.scenes[i - 1]!.index : original.index;
       const text = change.kind === 'edit' && i === pos ? scenes.get(index)! : await sceneTextOf(locked, original.index);
-      if (change.kind === 'rebuild') originals.set(index, text);
+      if (!originals.has(original.index)) originals.set(original.index, text);
       if (moved) scenes.set(index, text);
-      history.set(index, change.kind === 'rebuild' ? await stageHistory(change.staging, index, state) : state);
+      history.set(index, await stage(index, state));
       llm ??= await makeLlm();
       if (relations === undefined) relations = await relationOptions(locked, await locked.config());
       onRebuild?.(index, finalIndex);
@@ -205,15 +238,13 @@ async function changeManuscript(book: Book, makeLlm: () => Promise<Llm>, target:
         recordParagraphEdit(state.scenes.at(-1)!, prior, replacement, focusMs);
       }
     }
-    if (change.kind === 'rebuild') {
-      // 写锁拦不住外部编辑器。全书重读可能花很久，发布前再确认引文仍能在原稿中找到。
-      if (!isDeepStrictEqual(current, await locked.state())) fail(409, '重建期间书的状态发生了变化，未覆盖已有记忆。');
-      for (const [index, original] of originals) {
-        if (await sceneTextOf(locked, index) !== original) fail(409, `重建期间第 ${index} 场的原文发生了变化，未覆盖已有记忆。`);
-      }
+    // 写锁拦不住外部编辑器。改动前文也要重读后面的场次，发布前确认引文仍然有效。
+    if (!isDeepStrictEqual(current, await locked.state())) fail(409, '重建期间书的状态发生了变化，未覆盖已有记忆。');
+    for (const [index, original] of originals) {
+      if (await readIfPresent(locked, index) !== original) fail(409, `重建期间第 ${index} 场的原文发生了变化，未覆盖已有记忆。`);
     }
     await locked.replaceManuscript({ scenes, history, state });
-  });
+  }));
 }
 
 /** 只替换记忆和撤回快照。正文文件不参与写入，完整验证以后才通过改稿事务发布。 */
@@ -223,14 +254,9 @@ export function rebuildMemory(book: Book, makeLlm: () => Promise<Llm>, onRebuild
     const first = scenes[0];
     if (!first) return 0;
     await locked.assertControlDocsReadable();
-    const staging = await mkdtemp(join(locked.dir, '.nh-rebuild-'));
-    try {
-      const target = { index: first.index, revision: sceneRevision(first) };
-      await changeManuscript(locked, makeLlm, target, { kind: 'rebuild', staging }, onRebuild);
-      return scenes.length;
-    } finally {
-      await rm(staging, { recursive: true, force: true });
-    }
+    const target = { index: first.index, revision: sceneRevision(first) };
+    await changeManuscript(locked, makeLlm, target, { kind: 'rebuild' }, onRebuild);
+    return scenes.length;
   });
 }
 
