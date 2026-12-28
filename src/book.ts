@@ -103,6 +103,8 @@ export const SceneMetaSchema = z.object({
   createdAt: z.string(),
   /** 每次保存一场都换一个标识，供网页识别重写后的同一场。旧书沿用 createdAt。 */
   revision: z.string().optional(),
+  /** 直接用外部编辑器改稿不会改变 revision。核对当时用于提取的正文，旧书重建后补齐。 */
+  contentHash: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   /** 写这一场时用户给的方向；重写时沿用。辅助创作的场次里是作者对这一次润色、扩写的要求 */
   direction: z.string().optional(),
   /** 计划与成稿分开存。只有 changes 和悬念的 events 表示正文里的进展。 */
@@ -270,6 +272,17 @@ const exists = (p: string) => access(p).then(() => true, () => false);
 const pad = (i: number) => String(i).padStart(4, '0');
 const missing = (e: unknown) => (e as NodeJS.ErrnoException).code === 'ENOENT';
 const sha256 = (data: string | Buffer) => createHash('sha256').update(data).digest('hex');
+// 保存时会整理文件尾的换行。行首空格、段落间的换行都会影响引文坐标，必须原样核对。
+export const sceneContentHash = (text: string) => sha256(text.trimEnd());
+export const sameSceneText = (meta: SceneMeta, raw: string) =>
+  !meta.contentHash || meta.contentHash === sceneContentHash(raw);
+
+export class ChangedScene extends Error {
+  readonly status = 409;
+  constructor(readonly index: number) {
+    super('第 ' + index + ' 场原文在程序外改过，记忆仍是旧版。请用 bin/nh rebuild-memory 书目录 更新记忆。');
+  }
+}
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 const tryJson = (s: string): unknown => { try { return JSON.parse(s); } catch { return undefined; } };
 /** 恢复时要让作者知道的话写到 stderr：终端里、nh serve 的窗口里都看得到。写不出去（stderr 已经关了）不能反过来让恢复失败 */
@@ -569,7 +582,8 @@ export class Book {
     await mkdir(join(this.dir, 'scenes'), { recursive: true });
     await mkdir(join(this.dir, 'history'), { recursive: true });
     await writeAtomic(this.historyPath(index), await readFile(this.statePath, 'utf8'));
-    await writeAtomic(this.scenePath(index), sceneText.trim() + '\n');
+    const raw = next.scenes.at(-1)!.contentHash ? sceneText.trimEnd() : sceneText.trim();
+    await writeAtomic(this.scenePath(index), raw + '\n');
     await writeAtomic(this.statePath, JSON.stringify(next, null, 2) + '\n');
   }
 
@@ -774,9 +788,9 @@ export class Book {
    * 只改资料、不动正文的修改（删掉或放回一条事实、悬念）：读出状态，交给 change，把结果写回去。
    * 和写作、撤回、改稿共用一把锁，所以不会改到写了一半的状态。
    */
-  async updateState(change: (state: State) => State): Promise<State> {
+  async updateState(change: (state: State, locked: Book) => State | Promise<State>): Promise<State> {
     if (!this.holdsWriteLock) return this.withWriteLock((book) => book.updateState(change));
-    const next = StateSchema.parse(change(await this.state()));
+    const next = StateSchema.parse(await change(await this.state(), this));
     await writeAtomic(this.statePath, JSON.stringify(next, null, 2) + '\n');
     return next;
   }

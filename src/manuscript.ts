@@ -4,7 +4,7 @@ import { basename, join } from 'node:path';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { gzip, gunzip } from 'node:zlib';
 import { recordParagraphEdit, syncAcceptance } from './acceptance.js';
-import { Book, emptyState, sceneRevision, StateSchema, type SceneMeta, type SceneTarget, type State } from './book.js';
+import { Book, emptyState, sameSceneText, sceneRevision, StateSchema, type SceneMeta, type SceneTarget, type State } from './book.js';
 import type { Llm } from './llm.js';
 import { resolvesInside } from './manuscript-storage.js';
 import { extractSceneState, relationOptions } from './pipeline.js';
@@ -112,7 +112,7 @@ async function replayScene(book: Book, llm: Llm, before: State, original: SceneM
   else {
     meta.createdAt = original.createdAt;
     meta.direction = original.direction;
-    if (rebuild && original.metrics) meta.metrics = original.metrics;
+    if (rebuild && sameText && original.metrics) meta.metrics = original.metrics;
     if (original.turn) meta.turn = original.turn;
     if (sameText && original.performed) meta.performed = original.performed.flatMap((proof) =>
       raw.slice(proof.origin.start, proof.origin.end) === proof.evidence
@@ -232,7 +232,7 @@ async function changeManuscript(book: Book, makeLlm: () => Promise<Llm>, target:
         if (kept.length) priorPlan[field] = kept.map((h) => h.id);
       }
       state = await replayScene(locked, llm, state, original, index, text, relations, i < pos,
-        i !== pos || change.kind === 'rebuild', pins, priorPlan, scenes, change.kind === 'rebuild');
+        (i !== pos || change.kind === 'rebuild') && sameSceneText(original, text), pins, priorPlan, scenes, change.kind === 'rebuild');
       if (change.kind === 'edit' && i === pos) {
         const { original: prior, replacement, focusMs } = change.paragraph;
         recordParagraphEdit(state.scenes.at(-1)!, prior, replacement, focusMs);

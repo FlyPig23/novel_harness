@@ -8,7 +8,7 @@ import { writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { z } from 'zod';
 import { addressCheck, buildFamily, callGuide, kinGuard, type AddressFinding, type AddressResult } from './address.js';
-import { type Book, type Config, type State, type Turn, StateSchema, sceneRevision, TurnSchema } from './book.js';
+import { type Book, type Config, type State, type Turn, sceneContentHash, StateSchema, sceneRevision, TurnSchema } from './book.js';
 import { CHECK_RULES, LIMITS, Sections, fill, loadPrompt } from './context.js';
 import { LlmError, type Llm } from './llm.js';
 import {
@@ -699,6 +699,7 @@ export async function extractSceneState(
   }
   const scene = next.scenes.at(-1)!;
   scene.chars = countChars(text);
+  scene.contentHash = sceneContentHash(text);
   if (changes.length) scene.changes = changes;
   if (parts.length > 1) {
     const share = Math.max(1, Math.floor(160 / parts.length) - 1);
@@ -935,7 +936,6 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
   const target = assist?.mode === 'polish' ? draftChars
     : Math.max(opts.sceneChars ?? cfg.sceneChars, Math.ceil((draftChars * 1.5) / 50) * 50);
   const firstCall = llm.calls.length;
-  await ensureGenre(book, llm, state, emit);
   const recent = await book.recentText(state, LIMITS.recent * 2);
   const previousForRepetition = await book.recentText(state, 8000);
   const rejected: Rejected[] = [];
@@ -944,6 +944,7 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
   // 已经在【最近的原文】和开头片段里的段落不再当成“较早的原文”找回来。按内容跳过，不按场次：
   // 最近的原文常常只截到某一场的中间，那一场的前半截既不在最近的原文里，也得能找回来
   const mem = await Memory.load(book, state, { passages: true, skipText: [openingClip, tailParagraphs(recent, recentUsed)] });
+  await ensureGenre(book, llm, state, emit);
   /** 一致性检查用的：检查的提示词里没有最近的原文，最近几场的段落也要能找到。第一次检查时才读 */
   let checkMem: Memory | undefined;
   const direction = opts.direction?.trim() ?? '';
@@ -1698,7 +1699,7 @@ async function importTextLocked(book: Book, llm: Llm, text: string, onEvent: (e:
         scenes.set(index, chunk);
         history.set(index, state);
       } else {
-        await book.commit(chunk, next);
+        await book.commit(chunk.trim(), next);
       }
       state = next;
     } catch (e) {

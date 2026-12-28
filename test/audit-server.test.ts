@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { basename, join, relative } from 'node:path';
 import { createModels, fauxAssistantMessage, fauxProvider } from '@earendil-works/pi-ai';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Book, type State } from '../src/book.js';
+import { Book, sceneContentHash, type State } from '../src/book.js';
 import { LIMITS } from '../src/context.js';
 import { genreCheckPath } from '../src/genre-check.js';
 import { Llm } from '../src/llm.js';
@@ -1022,6 +1022,23 @@ describe('打开某一场时，状态里有这一场、正文文件却不在（#
 });
 
 describe('采纳绑定到打开时的正文版本和上一次采纳状态', () => {
+  it('外部编辑不改变网页版本号，仍要核对正文再保存采纳', async () => {
+    const book = await makeBook('外部编辑', 1, true);
+    const raw = await book.sceneText(1);
+    await book.updateState((s) => {
+      s.scenes[0]!.contentHash = sceneContentHash(raw);
+      return s;
+    });
+    const { url, bookId } = await start(book);
+    const submit = () => post(url + 'api/accept', { index: 1, revision: 'rev-1', previous: null, accept: true }, { 'x-nh-book': bookId });
+    await writeFile(book.scenePath(1), '编辑器里替换了整章。');
+    const rejected = await submit();
+    expect(rejected.status).toBe(409);
+    expect((await rejected.json()).error).toContain('rebuild-memory');
+    expect((await book.state()).scenes[0]!.acceptedAt).toBeUndefined();
+    await writeFile(book.scenePath(1), raw);
+    expect((await submit()).status).toBe(200);
+  });
   it('拒绝旧页，撤回后保留较早场次的选择，取消采纳不能被旧快照复活', async () => {
     const book = await makeBook('采纳', 7, true);
     const { url, bookId } = await start(book);

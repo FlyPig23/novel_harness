@@ -42,7 +42,7 @@ bin/nh export ./my-book -o 灯塔.txt
 <details>
 <summary>可选设置和模型服务</summary>
 
-旧版本建的书，可以用 `bin/nh rebuild-memory ./my-book` 让模型逐场重读。正文原样保留，旧记忆和撤回快照会备份到 `trash/`。
+旧版本建的书，或直接改过 `scenes/` 里的正文，运行 `bin/nh rebuild-memory ./my-book` 让模型逐场重读。正文原样保留，旧记忆和撤回快照会备份到 `trash/`。
 
 要让同一服务上的另一个模型帮忙找旧线索，在书目录的 `book.json` 里把 `retrievalModel` 设成模型名。留空就用默认检索。`extractionCache` 设为 `false` 可以关闭改稿缓存。
 

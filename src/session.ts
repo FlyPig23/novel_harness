@@ -8,7 +8,7 @@ import { acceptanceStats } from './acceptance.js';
 import { currentWorld, factLabel } from './world.js';
 import { selectFacts } from './selector.js';
 import { progressText } from './threads.js';
-import { sceneRevision, type Book, type SceneTarget, type State, type Undone } from './book.js';
+import { ChangedScene, emptyState, sceneRevision, type Book, type SceneTarget, type State, type Undone } from './book.js';
 import { LIMITS, Sections, fill, loadPrompt } from './context.js';
 import { checkGenre, genreCheckText, readGenreCheck, summarize as summarizeGenreCheck, genreChanged } from './genre-check.js';
 import type { Llm } from './llm.js';
@@ -368,12 +368,25 @@ async function whereUndone(book: Book, u: Undone): Promise<string> {
 
 /** 根据状态回答问题：输入有上限，不把全文塞进去。 */
 export async function askBook(book: Book, llm: Llm, question: string, onDelta?: (d: string) => void): Promise<string> {
-  const state = await book.state();
+  let state = await book.state();
   // 按问题去找：问到的人物必须在，和问题有关的旧事实、旧悬念、旧场次原文也放进来
   const recent = await book.recentText(state, LIMITS.recent * 2);
   const usedRecent = tailParagraphs(recent, LIMITS.recent);
   // 已经在【最近的原文】里的段落不重复找；事实带上第几场，回答时才说得出场次
-  const mem = await Memory.load(book, state, { passages: true, skipText: usedRecent, factScenes: true });
+  const options = { passages: true, skipText: usedRecent, factScenes: true };
+  let mem: Memory;
+  let notice = '';
+  try {
+    mem = await Memory.load(book, state, options);
+  } catch (e) {
+    if (!(e instanceof ChangedScene)) throw e;
+    // 书外改动可能影响后面所有摘要、身份和因果。仍可查原文，暂不借用任何派生结论。
+    notice = e.message + ' 本次问答只检索当前原文和作者设定。\n\n';
+    onDelta?.(notice);
+    state = { ...emptyState(), scenes: state.scenes.map(({ index, source, chars, createdAt }) =>
+      ({ index, source, chars, createdAt, summary: '' })) };
+    mem = await Memory.load(book, state, options);
+  }
   const query = mem.query([{ text: question, weight: 1 }]);
   const selectedFacts = await selectFacts(book, await book.config(), mem, clip(question, LIMITS.question), llm);
   const focus = focusForPrompt(await book.controlDoc('focus'), state);
@@ -385,9 +398,10 @@ export async function askBook(book: Book, llm: Llm, question: string, onDelta?: 
     .picked('hooks', mem.hooks, { max: LIMITS.hooks, query, newestShare: 0.3 })
     .picked('facts', mem.facts, { max: LIMITS.facts, query, pinned: selectedFacts, newestShare: 0.2 })
     .picked('summaries', mem.summaries, { max: LIMITS.summaries, query, newestShare: 0.4, display: 'oldest' })
-    .story(mem, query)
-    .passages(mem, query, clip(question, LIMITS.question))
-    .text('question', question, LIMITS.question);
+    .story(mem, query);
+  if (notice) s.picked('passages', mem.passages, { max: LIMITS.passages, query, fill: false });
+  else s.passages(mem, query, clip(question, LIMITS.question));
+  s.text('question', question, LIMITS.question);
   s.add('recent', recent, usedRecent);
   // 问到的词条：作者写定的写法也是回答的依据
   const lore = loreSection(parseLore(await book.controlDoc('lore')).entries, [question], LIMITS.lore);
@@ -396,7 +410,7 @@ export async function askBook(book: Book, llm: Llm, question: string, onDelta?: 
     step: 'ask', prompt: fill(await loadPrompt(book, 'ask'), s.vars), temperature: 0.3, maxTokens: 800,
     ...(onDelta ? { onDelta } : {}),
   });
-  return rec.output.trim();
+  return notice + rec.output.trim();
 }
 
 function summarize(r: SceneReport): SceneSummary {

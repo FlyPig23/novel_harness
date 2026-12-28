@@ -4,9 +4,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { Book, emptyState, sceneRevision, type State } from '../src/book.js';
 import { LIMITS } from '../src/context.js';
 import { Llm } from '../src/llm.js';
-import { editParagraph } from '../src/manuscript.js';
-import { extractSceneState, type Extract } from '../src/pipeline.js';
+import { editParagraph, rebuildMemory } from '../src/manuscript.js';
+import { extractSceneState, writeNextScene, type Extract } from '../src/pipeline.js';
 import { Memory } from '../src/retrieve.js';
+import { askBook } from '../src/session.js';
 import { factCatalog, selectFacts } from '../src/selector.js';
 import { cleanup, fake, tempDir } from './helpers/audit-s.js';
 
@@ -19,6 +20,56 @@ const seed = () => tempDir().then((d) => Book.create(d, '船库'));
 const stable = (id: string, ...responses: object[]) => Object.assign(fake(...responses), { cacheIdentity: () => id });
 const replay = (book: Book, llm: Llm, before = emptyState(), text = raw) =>
   extractSceneState(book, llm, before, text, 1, 'imported', { authored: [] }, undefined, [], { revision: 'new', replay: true });
+
+describe('外部编辑器改写原文', () => {
+  const old = '林晚住在紫荆街三号。', current = '林晚住在团结路八号。';
+  const read = (text: string) => ({ ...ex, summary: text, facts: [{ kind: 'world', text, evidence: text }] });
+  const saved = async () => {
+    const book = await seed();
+    const { next } = await replay(book, fake(read(old)), emptyState(), '  ' + old);
+    next.scenes[0]!.acceptedAt = '作者确认旧稿';
+    await book.commit('  ' + old, next);
+    return book;
+  };
+  it('引文坐标保留文件头缩进，单改文末换行照常使用记忆', async () => {
+    const book = await saved();
+    const state = await book.state();
+    const text = await book.sceneText(1);
+    const { start, end } = state.facts[0]!.origin!;
+    expect(text.slice(start, end)).toBe(old);
+    await writeFile(book.scenePath(1), text.trimEnd() + '\r\n\r\n');
+    expect((await Memory.load(book, state, { passages: true })).facts.items[0]!.line).toContain(old);
+  });
+  it('提问只引用新原文；重建后更新地址，不能沿用旧稿的采纳', async () => {
+    const book = await saved();
+    const text = '  ' + current + '\r\n';
+    await writeFile(book.scenePath(1), text);
+    const before = fake('按新原文回答。');
+    const notice = await askBook(book, before, '林晚住在哪里？');
+    expect(notice).toContain('rebuild-memory');
+    expect(before.calls[0]!.prompt).toContain(current);
+    expect(before.calls[0]!.prompt).not.toContain(old);
+    await rebuildMemory(book, async () => fake(read(current)));
+    expect(await book.sceneText(1)).toBe(text);
+    const state = await book.state();
+    expect(state.scenes[0]!.acceptedAt).toBeUndefined();
+    expect(state.facts[0]!.text).toBe(current);
+    const after = fake('新地址。');
+    expect(await askBook(book, after, '林晚住在哪里？')).toBe('新地址。');
+    expect(after.calls[0]!.prompt).toContain(current + '（第 1 场）');
+    expect(after.calls[0]!.prompt).not.toContain(old);
+  });
+  it('旧状态不能参与续写，重建之前不启动推理、不覆盖文件', async () => {
+    const book = await saved();
+    const state = await book.state();
+    await writeFile(book.scenePath(1), current);
+    const llm = fake();
+    await expect(writeNextScene(book, llm, { direction: '寄信。' })).rejects.toThrow(/第 1 场.*rebuild-memory/);
+    expect(llm.calls).toHaveLength(0);
+    expect(await book.state()).toEqual(state);
+    expect(await book.sceneText(1)).toBe(current);
+  });
+});
 
 describe('改稿只复用输入未改变的提取和核对，不跳过入库', () => {
   it('重放原因选择时重新定位，删除解释后不能从缓存结案，单改原因提示只重做这一步', async () => {

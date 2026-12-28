@@ -5,7 +5,7 @@
  * 每一段的字数上限不变，所以单次调用的输入仍然有固定上限；变的只是“上限以内放什么”：
  * 以前只放最新的，放满为止；现在先放必须有的和最新的几条，剩下的名额给和这一场有关的旧内容。
  */
-import type { Book, Character, Hook, Origin, State } from './book.js';
+import { ChangedScene, sameSceneText, type Book, type Character, type Hook, type Origin, type State } from './book.js';
 import { authoredLines, formsOf, relationItems, relationPins, type RelationItem } from './relations.js';
 import { aliasGroups, withAliases } from './entities.js';
 import { currentWorld, factLabel, replacedFacts } from './world.js';
@@ -486,7 +486,9 @@ export class Memory {
     const perspectives: Candidate[] = [];
     const previous: Candidate[] = [];
     const replacements = replacedFacts(state);
+    const revisions = new Map(state.scenes.map((s) => [s.index, s.revision ?? s.createdAt]));
     for (const [i, f] of state.facts.entries()) {
+      if (f.origin && (f.origin.scene !== f.scene || (revisions.has(f.scene) && revisions.get(f.scene) !== f.origin.revision))) continue;
       const key = 'F' + i;
       const text = [f.holder, f.text, f.evidence].filter(Boolean).join(' ');
       const label = '（第 ' + f.scene + ' 场）';
@@ -527,6 +529,7 @@ export class Memory {
       for (const s of state.scenes) {
         if (o.passagesBefore !== undefined && s.index >= o.passagesBefore) break;
         const raw = await book.sceneText(s.index);
+        if (!sameSceneText(s, raw)) throw new ChangedScene(s.index);
         const chunks = chunkParagraphs(raw.trim());
         const rows = byScene.get(s.index);
         const updates = corrections.get(s.index);

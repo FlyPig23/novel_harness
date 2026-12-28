@@ -44,7 +44,7 @@ bin/nh export ./my-book -o manuscript.txt
 <details>
 <summary>Optional settings and model servers</summary>
 
-For books created with an earlier version, run `bin/nh rebuild-memory ./my-book` to have the model reread each scene. This keeps your prose intact and backs up the old notes and undo history in `trash/`.
+If you created the book with an earlier version or edited files in `scenes/` directly, run `bin/nh rebuild-memory ./my-book`. The model rereads each scene. Your prose stays intact, and the old notes and undo history go to `trash/`.
 
 Set `retrievalModel` in the book’s `book.json` to have a model on the same server pick relevant facts. Leave it blank for the default search. Set `extractionCache` to `false` to turn off the editing cache.
 

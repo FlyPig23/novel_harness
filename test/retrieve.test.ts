@@ -132,6 +132,8 @@ describe('作者原词、事实出处和紧接的原文', () => {
     f.origin.revision = '已经删掉的修订';
     const stale = await Memory.load(book, state, { passages: true });
     expect(stale.passageHints('', pinned)).toEqual([]);
+    expect(stale.facts.items.some((v) => v.key === key)).toBe(false);
+    expect(stale.previousFacts.items.some((v) => v.key === key)).toBe(false);
   });
 
   it('点名人物并命中少见的字才从旧事实补一段，分不出是哪条时不猜', async () => {

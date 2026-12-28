@@ -13,7 +13,7 @@ import { z } from 'zod';
 import { storyCorrections } from './threads.js';
 import { acceptanceStats, markAcceptance } from './acceptance.js';
 import { factLabel } from './world.js';
-import { sceneRevision, SceneTargetSchema, type Book } from './book.js';
+import { ChangedScene, sameSceneText, sceneRevision, SceneTargetSchema, type Book } from './book.js';
 import { LIMITS } from './context.js';
 import { readGenreCheck, genreUsed } from './genre-check.js';
 import type { Llm } from './llm.js';
@@ -359,7 +359,12 @@ export function createBookServer(book: Book, opts: ServeOptions): Server {
         const change = SceneTargetSchema.extend({ previous: z.string().nullable(), accept: z.boolean() }).safeParse(body);
         if (!change.success) return send(res, 400, { error: '请重新打开要标记的版本。' });
         const c = change.data;
-        const next = await book.updateState((s) => markAcceptance(s, c, c.previous, c.accept));
+        const next = await book.updateState(async (s, locked) => {
+          const updated = markAcceptance(s, c, c.previous, c.accept);
+          const meta = updated.scenes.find((v) => v.index === c.index)!;
+          if (c.accept && meta.contentHash && !sameSceneText(meta, await locked.sceneText(c.index))) throw new ChangedScene(c.index);
+          return updated;
+        });
         const scene = next.scenes.find((s) => s.index === c.index)!;
         return send(res, 200, { acceptedAt: scene.acceptedAt ?? null });
       }
