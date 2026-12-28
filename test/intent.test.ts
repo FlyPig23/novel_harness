@@ -356,7 +356,28 @@ describe('对照场次计划验收', () => {
     const book = await seed(0);
     const llm = fake(plan, (await fixture()) + '\n' + line, { checks: [], topics });
     await expect(writeNextScene(book, llm, { direction })).rejects.toThrow(reason);
+    for (const step of ['plan', 'write-1']) {
+      const prompt = llm.calls.find((call) => call.step === step)!.prompt;
+      expect(prompt).toContain('作者限定“只问值班记录”');
+      expect(prompt).toContain('即使对方提到旁人');
+    }
+    expect(llm.calls.find((call) => call.step === 'check-1')!.prompt).toContain('追问关联的另一件事也越界');
     expect(await book.state()).toEqual(emptyState());
+  });
+
+  it('校对指出追问越界，整场重写可以舍弃计划中引向另一件事的铺垫', async () => {
+    const direction = '林晚只问值班记录。';
+    const setup = await fixture();
+    const old = '林晚问：“谁后来搬走了？”';
+    const topics = [{ evidence: '谁后来搬走了？', verdict: '越界', reason: '追问了别人的住处。' }];
+    const fixed = setup + '\n林晚问：“当晚谁值班？”';
+    const llm = fake(plan, setup + '\n' + old, { checks: [], topics }, old, fixed, { checks: [], topics: [] }, ex);
+    const book = await seed(1);
+    const result = await writeNextScene(book, llm, { direction });
+    expect(result.chosenAttempt).toBe(2);
+    expect(llm.calls.find((c) => c.step === 'write-1')!.prompt).not.toContain('上稿追问越界');
+    expect(llm.calls.find((c) => c.step === 'write-2')!.prompt).toContain('跳过计划中引向别的事情的情节点');
+    expect((await book.sceneText(1)).trim()).toBe(fixed);
   });
 
   it('只记真正发给规划的轮换建议，没选的建议不算已计划或已推进', async () => {

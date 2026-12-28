@@ -572,7 +572,7 @@ async function checkScenePart(
   const limit = questionLimit(direction);
   const dates = relativeDays(scene).size > 1;
   const scope = [
-    limit ? '作者限定“' + limit + '”。另填 topics，逐条摘出该人物说出的问句 evidence。verdict 填范围内、越界或不确定。reason 写所问事项。新话题算越界。作者指定的原句、旁人提问、心中所想不算越界。' : '',
+    limit ? '限定“' + limit + '”。另填 topics，逐句摘出本人问话 evidence。reason 写事项和时段。verdict 填范围内、越界或不确定。追问关联的另一件事也越界。作者指定原句、旁人问话和默想除外。' : '',
     dates ? '另填 dates，仅查同一物品或事件的日期矛盾。subject 填共有名词，不带修饰。earlier、later 顺次摘本场两段原文，各含该名词和一个相对日期，代词须带上邻句。reason、verdict 同 checks。跨天、不同动作、口误和猜测不算。没有填 []。' : '',
   ];
   s.text('scope', scope.filter(Boolean).join('\n'), LIMITS.scope);
@@ -1006,6 +1006,10 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
   if (allowedPairs.length) emit({ type: 'step', text: `${assist ? '原稿、要求' : '方向'}或当前重点里把${conflictSummary(allowedPairs)}写在了一起：这一场不查这几处词条冲突` });
   const offLore = (text: string) => loreConflicts(lore.entries, text).filter((c) => !allowedPairs.some((a) => a.name === c.name && a.term === c.term));
   const threads = threadFocus(state, focusDoc, usedDirection);
+  const limit = !assist && questionLimit(usedDirection);
+  const scope = limit ? '\n作者限定“' + limit + '”。每次追问都聚焦这一件事，遵守指定的时段。'
+    + '即使对方提到旁人或另一件事，也不要顺着追问。用回避、试探或追究前后矛盾来推进。'
+    + '如果指定用问句收尾，要让人听得出问的是谁、为什么现在这样问。' : '';
   const planTemplate = await loadPrompt(book, 'plan');
   const hasSuggestions = planTemplate.includes('{{threadsToAdvance}}');
   // 简短的轮换建议有自己的位置，无需再挤掉相关的悬念。部分答案和推翻记录仍须连同问题一起读。
@@ -1042,7 +1046,7 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
     {
       step,
       prompt: fill(planTemplate, {
-        ...planSections.vars, direction: usedDirection || (state.scenes.length ? '根据前文合理发挥。' : '按作者意图开篇。'), sceneChars: String(target), planNote,
+        ...planSections.vars, direction: usedDirection || (state.scenes.length ? '根据前文合理发挥。' : '按作者意图开篇。'), scope, sceneChars: String(target), planNote,
       }),
       temperature: 0.7,
       maxTokens: 1200,
@@ -1254,7 +1258,9 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
     emit({ type: 'draft', attempt });
     const generate = () => llm.call({
       step: `${writeStep}-${attempt}`,
-      prompt: fill(writeTemplate, { ...writeSections.vars, ...planVars, ...assistVars, retryNote }),
+      prompt: fill(writeTemplate, { ...writeSections.vars, ...planVars, ...assistVars, retryNote,
+        scope: scope && earlierIssues.some((issue) => issue.fact === limit)
+          ? scope + '上稿追问越界。跳过计划中引向别的事情的情节点，连同引出它的铺垫一起改。' : scope }),
       maxTokens: Math.ceil((target / CHARS_PER_TOKEN) * 2) + 300,
       onDelta: (d) => emit({ type: 'delta', text: d }),
     });

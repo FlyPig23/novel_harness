@@ -146,7 +146,7 @@ const disclaim = /(?:没|没有|还没|未|并未|不曾|不敢|不会|不要|�
 /** 只在作者限制了询问范围时，请检查者逐句核对实际问了什么。 */
 export const questionLimit = (direction: string) => direction.match(/(?<![不别])只(?:能|许|可|准)?(?:追问|询问|问及|问|打听)[^，。！？；\n]{2,50}/u)?.[0];
 export const TopicSchema = z.array(z.object({
-  evidence: z.string(), verdict: z.enum(['范围内', '越界', '不确定']), reason: z.string(),
+  evidence: z.string(), reason: z.string(), verdict: z.enum(['范围内', '越界', '不确定']),
 })).default([]);
 
 export function topicChecks(direction: string, text: string, topics: z.infer<typeof TopicSchema>): Check[] {
