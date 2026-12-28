@@ -59,6 +59,8 @@ describe('记忆的原文、人物视角和有效期', () => {
     ['林晚没有听见钟声，林晚听清了口令。', 'unaware', '林晚没听见口令', false],
     ['林晚没有听见钟声，林晚听清了口令。', 'knows', '林晚知道口令', true],
     ['林晚只知道开门的时间，周叙才知道口令。', 'knows', '林晚知道口令', false],
+    ['林晚愣了一下，她只记得那座灯塔，却从未注意过脚下的具体位置。', 'unaware', '林晚未注意过灯塔的具体位置', true],
+    ['林晚没有注意到岸边的记号，周叙却早已看清了。', 'knows', '林晚知道岸边的记号', false],
     ['林晚听清了四个字，偏偏没有听见口令。', 'knows', '林晚知道口令', false],
     ['林晚听清了船库的开门口令，四个字是雨过天青。', 'knows', '林晚知道船库的口令是雨过天青', true],
     ['林晚拿走铜钥匙，周叙得到了银钥匙。', 'world', '林晚得到了银钥匙', false],
@@ -489,6 +491,20 @@ describe('伏笔从推进到结案再被推翻', () => {
 });
 
 describe('证据的关联范围', () => {
+  it.each([false, true])('核对重复输出整批结论时只读一次，局部冲突只拒绝对应那项 %s', async (conflict) => {
+    const a = '监控拍到老金把匿名信投进了信箱。';
+    const b = '老金的雨伞挂在门口。';
+    const answer = approve('老金', a);
+    const fact = approve('老金的雨伞', b, 'F0');
+    const other = conflict ? { ...answer, verdict: 'uncertain', missing: '看不清是谁' } : { ...answer };
+    const { next } = await save(await seed(), a + b, extract({
+      hookUpdates: [{ id: 'H1', part: 1, kind: 'answer', text: '老金', evidence: a }],
+      facts: [{ text: '老金的雨伞在门口', kind: 'world', evidence: b }],
+    }), [answer, fact, other, { ...fact }, answer]);
+    expect(next.hooks[0]!.events?.length ?? 0).toBe(conflict ? 0 : 1);
+    expect(next.facts).toHaveLength(1);
+  });
+
   it('悬念答案和核对引文略去换行时，按原稿还原逐字摘录', async () => {
     const line = '录像拍到投信人是老金，\r\n  邮局的夜班门卫。';
     const evidence = line.replace(/\s/gu, '');

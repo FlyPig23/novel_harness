@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import type { Book, State, Origin } from './book.js';
 import { fill, loadPrompt, type Sections } from './context.js';
@@ -120,10 +121,15 @@ export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extrac
         admission.duplicates.set(n, h.id);
       }
     }
-    const counts = new Map<string, number>();
-    for (const c of review.checks) counts.set(c.key, 1 + (counts.get(c.key) ?? 0));
-    for (const raw of review.checks) {
-      if (!keys.has(raw.key) || counts.get(raw.key) !== 1 || !raw.evidence.trim()) continue;
+    // 模型偶尔会把整个数组再抄一遍。完全相同的只读一次，任意一项不同都不采信这个编号。
+    const checks = new Map<string, typeof review.checks[number] | null>();
+    for (const c of review.checks) {
+      if (!keys.has(c.key)) continue;
+      const already = checks.get(c.key);
+      checks.set(c.key, already === undefined || isDeepStrictEqual(already, c) ? c : null);
+    }
+    for (const raw of checks.values()) {
+      if (!raw?.evidence.trim()) continue;
       // 与最终入库共用定位规则。模型常会略去段间换行，核对时还原连续原文。
       const span = scene.includes(raw.evidence.trim()) ? undefined : quoteSpan(scene, raw.evidence);
       const c = span ? { ...raw, evidence: scene.slice(span.start, span.end) } : raw;
