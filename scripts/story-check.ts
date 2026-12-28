@@ -15,7 +15,7 @@ import { Book, DEFAULT_CONFIG, emptyState, type State } from '../src/book.js';
 import { Llm } from '../src/llm.js';
 import { extractSceneState, relationOptions, writeNextScene } from '../src/pipeline.js';
 import { askBook } from '../src/session.js';
-import { countChars } from '../src/text.js';
+import { countChars, normalize } from '../src/text.js';
 import { activeAnswers } from '../src/threads.js';
 import { currentWorld } from '../src/world.js';
 import { fake } from '../test/helpers/audit-s.js';
@@ -211,6 +211,7 @@ try {
     }
   }
   if (run('ask')) for (const test of twins) {
+    let first = '';
     for (const version of [0, 1] as const) {
       const book = await twinBook(join(root, test.id + version), test, version);
       for (const missing of version === 0 ? [false, true] : [false]) {
@@ -219,9 +220,16 @@ try {
         const question = missing ? test.missing : test.question;
         const output = await askBook(book, llm, question);
         const cited = new RegExp('第\\s*' + test.scene + '\\s*场').test(output);
-        // 这里仅自动核对出处和缺失信息，回答是否准确要看实际文字。
-        const ok = missing ? output.includes('资料里没有') : cited;
-        await report('ask', id, llm, ok, { question, output, reference: missing ? null : test.variants[version] }, output);
+        // 两本书都在同一场给出答案。光引对场号，或两次原样回答同一句话，不能算分清了两个版本。
+        const prompt = llm.calls.find((c) => c.step === 'ask')?.prompt ?? '';
+        const checks = missing ? { missing: output.includes('资料里没有') } : {
+          cited, source: prompt.includes(test.variants[version]),
+          isolated: !prompt.includes(test.variants[version === 0 ? 1 : 0]),
+          ...(version === 1 ? { changed: normalize(output) !== first } : {}),
+        };
+        if (!missing && version === 0) first = normalize(output);
+        await report('ask', id, llm, Object.values(checks).every(Boolean),
+          { question, output, checks, reference: missing ? null : test.variants[version] }, output);
       }
     }
   }

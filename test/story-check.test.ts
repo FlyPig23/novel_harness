@@ -4,8 +4,27 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, expect, it } from 'vitest';
 import { cleanup, tempDir } from './helpers/audit-s.js';
+import { twins } from './helpers/twins.js';
 
 afterEach(cleanup);
+
+it('两本书同一场给出相反答案，引用正确但回答完全一样也应提示复查', async () => {
+  const dir = await tempDir('nh-replay-twins-');
+  const out = join(dir, 'results');
+  for (const t of twins) for (const suffix of ['0', '1', 'missing']) {
+    const id = t.id + '-' + suffix;
+    const output = suffix === 'missing' ? '资料里没有。' : '第' + t.scene + '场' + (suffix === '1' ? '！' : '。');
+    await writeFile(join(dir, id + '.json'), JSON.stringify({ id, outputs: [output], steps: [{ step: 'ask' }] }));
+  }
+  const run = promisify(execFile)(process.execPath, [
+    '--import', 'tsx', 'scripts/story-check.ts', '--group', 'ask', '--replay', dir, '--out', out,
+  ]);
+  await expect(run).rejects.toMatchObject({ code: 1 });
+  for (const t of twins) {
+    const row = JSON.parse(await readFile(join(out, t.id + '-1.json'), 'utf8'));
+    expect(row).toMatchObject({ ok: false, checks: { cited: true, source: true, isolated: true, changed: false } });
+  }
+}, 30000);
 
 const replay = (dir: string, ...flags: string[]) => promisify(execFile)(process.execPath, [
   '--import', 'tsx', 'scripts/story-check.ts', '--group', 'updates', '--replay', dir, ...flags,
