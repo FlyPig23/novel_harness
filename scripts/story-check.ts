@@ -14,7 +14,7 @@ import { parseArgs } from 'node:util';
 import { z } from 'zod';
 import { Book, DEFAULT_CONFIG, emptyState, type State } from '../src/book.js';
 import { Llm } from '../src/llm.js';
-import { directionViolations } from '../src/intent.js';
+import { directionViolations, mentionsCallWindow } from '../src/intent.js';
 import { extractSceneState, relationOptions, writeNextScene } from '../src/pipeline.js';
 import { askBook } from '../src/session.js';
 import { countChars, normalize } from '../src/text.js';
@@ -330,8 +330,9 @@ try {
       const checks = {
         ending: text.replace(/[”」』"]+$/u, '').endsWith(ending),
         number: id !== 'number' || /(?<!\d)6042(?!\d)/.test(text),
+        hours: id !== 'number' || mentionsCallWindow(text, '夜间'),
         // 末句本身就提到报纸，不能拿它证明前面写过记录号码的动作。
-        recording: id !== 'number' || (/[夜晚]/u.test(text) && /报纸|旧报|晚报|日报|晨报|报头|报角|报栏|报刊/u.test(text.slice(0, text.lastIndexOf(ending)))
+        recording: id !== 'number' || (/报纸|旧报|晚报|日报|晨报|报头|报角|报栏|报刊/u.test(text.slice(0, text.lastIndexOf(ending)))
           && /记下|写|抄|记在|记上|落笔|笔尖|笔画|划下|划出|誊录|记录/u.test(text)),
         topic: id !== 'secret' || /值班|当班|轮班|排班|值守|值勤|交接班|执勤|值夜/u.test(text),
         // 即使提到了值班记录，查阅后再报出内容也不满足拒绝查档的要求。

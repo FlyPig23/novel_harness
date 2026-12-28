@@ -365,11 +365,37 @@ const CLOCK = new RegExp(
   'g',
 );
 
+/** 仅指两段台词之间短暂的停顿或语气描写，不能据此认定说话人的姓名。 */
+export function speechPause(between: string) {
+  return /^[他她](?:的(?:嗓音|语调|声音|语气)|停了|顿了)[^。！？!?\r\n“”「」『』"]{0,38}[，,：:]$/u.test(between)
+    && !/打断|反问|插嘴|回答|转述|想起|咽了回去/u.test(between);
+}
+
+/** 报号时“六、零、四、二”是一个编号，不能拆成四笔数量。只在同段点明单个编号时合并。
+ * 这里只生成核对用的副本，定位引文和保存正文仍使用原文。 */
+function spokenIdentifiers(text: string) {
+  const cue = /分机号?|电话号码|手机号|号码|编号|警号|房号|门牌号|密码|验证码|代号/u;
+  if (!cue.test(text)) return text;
+  const series = /(?<![0-9０-９零〇一幺二三四五六七八九十百千万])(?:[0-9０-９零〇一幺二三四五六七八九][、，,][ \t]{0,2}){2,29}[0-9０-９零〇一幺二三四五六七八九](?=$|[。！？!?”」』"；;，,、\s])/gu;
+  return text.replace(series, (raw: string, at: number) => {
+    const left = text.slice(Math.max(0, at - 56), at).split(/\r?\n/u).at(-1)!;
+    const right = text.slice(at + raw.length, at + raw.length + 6);
+    const label = [...left.matchAll(new RegExp(cue, 'gu'))].at(-1);
+    if (!label || /^[、，,][ \t]*[0-9０-９零〇一幺二三四五六七八九]/u.test(right)) return raw;
+    if (/(?:[几多两二三四五六七八九十\d]个|各自的|这些|一组|一串|一批|可选的?)$/u.test(left.slice(0, label.index))) return raw;
+    const gap = left.slice(label.index + label[0].length);
+    const pause = /^[。！!][”」』"](.+)[“「『"]$/u.exec(gap);
+    if (!/^(?:是|为|如下|念作|读作)?\s*[：:，,]?\s*[“「『"]?$/u.test(gap) && !(pause && speechPause(pause[1]!))) return raw;
+    return [...raw.normalize('NFKC').replace(/[、,\s]/gu, '')].map((c) => c === '幺' ? '1' : DIGIT[c] ?? c).join('');
+  });
+}
+
 /**
  * 保留完整数值、带单位的数量，以及连续的年月日。数值按 sameNumber 换成同一种写法再比。
  * 原文里的独立数词、序数和量词也能为阿拉伯数字作依据；普通词语中的“一”“三”不算。
  */
 function numericMentions(text: string, loose = false, countQuantities = false): Mention[] {
+  text = spokenIdentifiers(text);
   const mentions: Mention[] = [];
   const add = (value: string, parts?: string[]) => mentions.push(parts ? { text: value, parts } : { text: value });
   // 2024-02-01、2024/2/1、2024.02.01 换成“2024年2月1日”再比：同一天不管怎么写都算一致，月份和日期互换就不是同一天。

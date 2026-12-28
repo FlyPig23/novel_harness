@@ -330,6 +330,20 @@ describe('记忆的原文、人物视角和有效期', () => {
     }
   });
 
+  it('两段报号台词中间只有代词时保留原句和位置，不擅自补出姓名', () => {
+    const evidence = '“听着，我现在给你报一个分机号。”他的语调平稳，像是在念一组普通的数字，“六、零、四、二。只在这个时间段有效。记下来，别挂断。”';
+    const text = '周叙告知分机号为6042且限时有效';
+    const check = (line: string, summary = text, verified = true) => checkFact(emptyState(), origin('雨停了。' + line),
+      { text: summary, kind: 'claim', holder: '周叙', evidence: line }, [], verified);
+    const fact = check(evidence);
+    expect(fact).toMatchObject({ text: evidence, evidence, kind: 'claim',
+      origin: { scene: 1, revision: 'r1', start: 4, end: 4 + evidence.length } });
+    expect(fact?.holder).toBeUndefined();
+    expect(check(evidence, text.replace('6042', '6024'))).toBeUndefined();
+    expect(check(evidence, text, false)).toBeUndefined();
+    expect(check(evidence.replace('他的语调平稳，像是在念一组普通的数字', '他顿了顿，林晚打断了他'))).toBeUndefined();
+  });
+
   it.each([
     ['林晚说：“我记得那晚是你签的字。”', '林晚', '周叙承认那晚是他签的字', false],
     ['“我记得那晚是你签的字。”林晚说。', '小晚', '周队亲口承认那晚是他签的字', false],

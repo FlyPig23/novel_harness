@@ -4,7 +4,7 @@ import { parseTerm } from './kin.js';
 import { DREAM, WAKING, enclosing, localDream, taggedSpeech, unspokenQuote, type Span } from './narration.js';
 import type { Character, Fact, Origin, State } from './book.js';
 import { cleanRelation, findCharacter, formsOf, sameRelation, type RelationClaim } from './relations.js';
-import { clip, normalize, numbersGrounded } from './text.js';
+import { clip, normalize, numbersGrounded, speechPause } from './text.js';
 import { changedBinding, quantityConflict } from './bindings.js';
 
 export const FactKindSchema = z.enum(['world', 'claim', 'belief', 'dream', 'knows', 'unaware', 'uncertain']);
@@ -381,6 +381,17 @@ function speechProof(source: Source, proof: { evidence: string; origin: Origin }
   }
 }
 
+/** “我报分机号。”他停了一下，“六、零、四、二。”中间只有代词。
+ * 两段台词可以作为未署名的原话保留，不能把几个人的对话拼成一次发言。 */
+function continuedSpeech(state: State, evidence: string, names: string[]) {
+  const lines = [...evidence.matchAll(dialogueQuotes)];
+  if (lines.length !== 2 || lines[0]!.index !== 0 || !evidence.endsWith(lines[1]![0])) return false;
+  const between = evidence.slice(lines[0]![0].length, lines[1]!.index);
+  return speechPause(between)
+    && !state.characters.some((person) => formsOf(person).some((n) => between.includes(n)))
+    && !names.some((n) => evidence.includes(n));
+}
+
 /** “我记得是你签的”只证明说话人这么说过，不能改述成对方承认。
  * 明确转述另一人的发言时，引文里还要有那个人和相应的发言动作。 */
 function unsupportedSpeaker(state: State, source: Source, proof: Proof, text: string, owner: string[]) {
@@ -514,7 +525,8 @@ export function checkFact(state: State, source: Source, candidate: FactClaim, re
   if (verified && candidate.kind === 'claim' && holderText && !candidate.replaces) {
     const speech = speechProof(source, proof, names);
     if (speech?.attributed) proof = speech.attributed;
-    else if (speech && proof.evidence.length <= 100 && modality(source, proof.origin, proof.evidence) === 'claim') {
+    else if (proof.evidence.length <= 100 && (speech || continuedSpeech(state, proof.evidence, names))
+      && modality(source, proof.origin, proof.evidence) === 'claim') {
       return { text: proof.evidence, ...proof, scene: source.index, kind: 'claim' };
     }
   }

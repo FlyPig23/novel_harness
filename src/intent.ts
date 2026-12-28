@@ -139,6 +139,28 @@ export function phraseCounts(text: string, direction: string): Violation[] {
   return out;
 }
 
+/** “林晚”“晚报”和故事发生在雨夜都不能说明什么时候有人接听。 */
+export function mentionsCallWindow(text: string, period: string) {
+  const times = [
+    /夜间|夜里|晚上|晚间|入夜|夜晚|夜班|深夜|半夜|午夜|凌晨|天黑|晚[零一二三四五六七八九十\d]/u,
+    /白天|日间|白昼|白班|天亮后/u, /周末|双休|周六|周日|星期[六天日]/u, /工作日|周一到周五|周一至周五/u,
+  ];
+  const time = times.find((pattern) => pattern.test(period));
+  const lines = text.split(/[。！？!?”」』\r\n；;]|[，,](?!(?:那边|这边|对面)?(?:才|就有人接|拨打))/u);
+  return !!time && lines.some((line) => time.test(line)
+    && /接听|有人接|接电话|接通|接线|才接|能接|只接|打得通|打通|拨通|拨打|能打|有效|生效|开通|专用|值守|可以打/u.test(line)
+    && !/没(?:有)?人接|不(?:会|能)?接|无人接|无效|不通|不生效|不能打|无法|不许|接听不了|不在/u.test(line));
+}
+
+/** 指定号码和接听时段是两项不同要求。只在报号处能唯一定位时建议改这一段。 */
+export function callWindow(text: string, direction: string): Violation[] {
+  const limit = /(?:仅|只)(?:限|在|有|能|能在)?(夜间|晚上|夜里|晚间|白天|日间|周末|工作日)(?:才|能|可以){0,2}(?:有人接(?:听|电话)?|接听|接通|接电话|打通)/u.exec(direction);
+  if (!limit || !/分机|电话|联络|热线|号码/u.test(direction) || mentionsCallWindow(text, limit[1]!)) return [];
+  const anchors = spokenQuotes(text).filter((m) => /分机|号码|热线|电话号|电话[是为：:]/u.test(m[1]!));
+  if (anchors.length !== 1 || direction.includes(anchors[0]![1]!)) return [];
+  return [{ at: anchors[0]!.index, reason: '作者要求“' + limit[0] + '”。在报号的台词里交代接听时段，保留原号码' }];
+}
+
 /** 只提醒新写稿里孤立出现、与在场人物相差一个字的说话人姓名。相同姓氏有多个人时不猜。
  * 只作为一次修订建议，不自动替换姓名，不据此拒绝保存。 */
 export function speakerSpelling(text: string, cast: string[], knownText: string): Violation[] {

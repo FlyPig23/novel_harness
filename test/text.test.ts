@@ -69,6 +69,24 @@ describe('longestCopy', () => {
 });
 
 describe('事实核对', () => {
+  it.each([
+    ['分机号：六、零、四、二。', '6042'],
+    ['“我告诉你一个号码。”她停了一下，“六，幺，四，二。”', '6142'],
+    ['房号是６, ０, ４, ２。', '6042'],
+  ])('单个编号可按逐位报号的原文核对 %s', (line, digits) => {
+    expect(numbersGrounded('编号' + digits, line)).toBe(true);
+    expect(numbersGrounded(line, '编号' + digits)).toBe(true);
+    expect(numbersGrounded('编号' + digits.slice(0, -1), line)).toBe(false);
+    expect(numbersGrounded('编号6024', line)).toBe(false);
+  });
+
+  it.each(['多个号码是六、零、四、二。', '几个号码分别是六、零、四、二。', '分机号123。\n“六、零、四、二。”',
+    '号码写在这里。六、零、四、二。', '编号是六、零、四、二、一。', '编号是六、零。四、二。', '他们排在六、零、四、二。',
+    '“告诉你一个号码。”她停了一下，他打断了她，“六、零、四、二。”'])(
+    '不从多项、无标记或跨句数字拼出一个编号 %s', (line) => {
+      expect(numbersGrounded('编号6042', line)).toBe(false);
+    });
+
   const source = '照片背面有一行铅笔字：“她还在等你。十月十七日，老地方。”今天是十月十五日。';
 
   it('日期写错会被发现（实测模型把十月写成过十一月）', () => {

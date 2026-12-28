@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Book, emptyState } from '../src/book.js';
 import { changedBinding, quantityConflict } from '../src/bindings.js';
-import { directionViolations, mistakenEndingCheck, paragraphToRepair, performedTurns, phraseCounts, questionLimit, speakerSpelling, stopAtEnding, topicChecks, trimEndingCue } from '../src/intent.js';
+import { callWindow, directionViolations, mentionsCallWindow, mistakenEndingCheck, paragraphToRepair, performedTurns, phraseCounts, questionLimit, speakerSpelling, stopAtEnding, topicChecks, trimEndingCue } from '../src/intent.js';
 import { assistProblems, checkScene, failedSceneOf, writeNextScene } from '../src/pipeline.js';
 import { cleanup, fake, tempDir } from './helpers/audit-s.js';
 
@@ -246,6 +246,44 @@ describe('作者原话贯穿写作与验收', () => {
       expect(phraseCounts(line, '让他说错字数')).toEqual([]);
       expect(phraseCounts(line, '逐字写' + line)).toEqual([]);
     }
+  });
+
+  it.each([
+    ['林晚接听电话，用晚报记下了号码。', false],
+    ['窗外下了一夜雨。这个分机白天有人接。', false],
+    ['夜间没人接听，白天才有人接。', false],
+    ['晚上没有人接。白天能拨通。', false],
+    ['“分机号6042。只在这个时间段有效。”', false],
+    ['分机夜间专用，白天不接电话。', true],
+    ['只有晚上七点到凌晨两点，那边才有人接。', true],
+    ['听我说，只接夜里的分机。', true],
+    ['夜里才能拨通。', true],
+  ] as const)('接听时段要有明确依据 %s', (line, expected) => {
+    expect(mentionsCallWindow(line, '夜间')).toBe(expected);
+  });
+
+  it('只在有唯一报号台词和明确接听要求时才建议补写', () => {
+    const direction = '给她一个只在周末有人接听的号码。';
+    const line = '“分机号6042。”';
+    expect(callWindow(line, direction)).toHaveLength(1);
+    expect(callWindow(line + '“还有一个号码。”', direction)).toEqual([]);
+    expect(callWindow(line + '“星期六有人接。”', direction)).toEqual([]);
+    expect(callWindow(line, '把号码报给她。')).toEqual([]);
+    expect(callWindow(line, direction + '逐字写' + line)).toEqual([]);
+    expect(callWindow('他把号码写在纸上。', direction)).toEqual([]);
+  });
+
+  it('报号时漏了接听时段，只补写报号这一段', async () => {
+    const book = await seed(1);
+    const prefix = await fixture() + '\n';
+    const after = '\n林晚在报纸上写下6042。';
+    const old = '“分机号6042。只在这个时间段有效。”';
+    const fixed = '“分机号6042，夜间才有人接。”';
+    const llm = fake(plan, prefix + old + after, fixed, { checks: [] }, ex);
+    await writeNextScene(book, llm, { direction: '周叙报出只在夜间接听的分机号，号码必须是 6042。' });
+    expect(llm.calls.map((c) => c.step)).toEqual(['plan', 'write-1', 'repair-2', 'check-2', 'extract']);
+    expect(llm.calls[2]!.prompt).toContain('只在夜间接听');
+    expect((await book.sceneText(1)).trim()).toBe(prefix + fixed + after);
   });
 
   it('数字标错只改含那句话的段落，保留原话和前后文', async () => {
