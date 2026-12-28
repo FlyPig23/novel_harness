@@ -51,6 +51,21 @@ function sharedReply(scene: string, u: Update, second: string, answer: string) {
   if (joined.length <= 280) return joined;
 }
 
+/** “甲在外地，不可能到场”里，第二次核对可能补出了否定句的主语。
+ * 只接回同一句逗号之前唯一的姓名，且去掉这个名字后结论必须就是那句否定。 */
+function deniedAction(state: State, scene: string, text: string, fragment: string, reviewed: string) {
+  const quote = fragment.trim();
+  if (!/^(?:不可能|无法|并未|从未|没有|没能|未能|不曾|未曾)/u.test(quote)) return;
+  const at = scene.indexOf(quote);
+  if (at < 1 || at !== scene.lastIndexOf(quote)) return;
+  const prefix = scene.slice(0, at).split(/[。！？!?\r\n]/u).at(-1)!.trimStart();
+  if (!/^[^，,：:；;“”]{2,60}[，,]$/u.test(prefix) || !reviewed.includes(prefix + quote)) return;
+  const matches = state.characters.filter((c) => formsOf(c).some((n) => prefix.includes(n)));
+  if (matches.length !== 1) return;
+  if (formsOf(matches[0]!).some((n) => prefix.startsWith(n) && !prefix.startsWith(n + '的')
+    && normalize(text) === normalize(n + quote))) return prefix + quote;
+}
+
 /** 核对只看问题和成稿，不给模型看规划目标和第一轮对答案的猜测。 */
 export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extract, scene: string, s: Sections,
   slot?: ExtractionSlot, pendingScenes?: ReadonlyMap<number, string | null>) {
@@ -231,6 +246,10 @@ export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extrac
         }
         admission.facts.add(i);
         // 第二次核对可能给出了含人物姓名的完整原句。只接受确实在原文中的连续引文。
+        if (f.kind === 'world' && !f.holder) {
+          const anchored = deniedAction(state, scene, f.text, f.evidence, c.evidence);
+          if (anchored) admission.factQuotes.set(i, anchored);
+        }
         if (!admission.factQuotes.has(i) && c.evidence.length <= 280 && (!scene.includes(f.evidence) ||
           (f.holder && c.evidence.includes(f.holder) && !f.evidence.includes(f.holder)))) {
           admission.factQuotes.set(i, c.evidence.trim());

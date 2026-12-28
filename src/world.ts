@@ -505,6 +505,9 @@ export function supersede(prev: Fact, fact: Fact, state: State): boolean {
   const was = subject(prev.text);
   const now = subject(fact.text);
   if (was && now && was !== now && !/移交|交给|转交|转让|转给|接过|接手|夺走|抢走|易主/.test(fact.evidence)) return false;
+  // 同一人的反证已用完全相同的原句撤销了悬念答案。可另存经复核的反证，保留原撤销记录。
+  if (was && was === now && prev.until && prev.until.start === fact.origin.start && prev.until.end === fact.origin.end
+    && prev.until.evidence === fact.evidence && NEGATION.test(fact.text)) return true;
   const topic = (s: string) => names.reduce((t, n) => t.replaceAll(n, ' '), s)
     .replace(/现在|已经|之前|后来|不再|从未|终于|知道|听清|看到|拿着|拿走|手里|得到|手上/g, ' ');
   const place = /住在|居住|搬到|迁往|搬去|搬进|住址|地址/;

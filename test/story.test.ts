@@ -553,6 +553,46 @@ describe('伏笔从推进到结案再被推翻', () => {
 });
 
 describe('证据的关联范围', () => {
+  it('同一反证能撤销答案并记下否定结论，即使旧卡省略了动作的修饰词', async () => {
+    const book = await seed();
+    const a = '昨晚亲手把匿名信投进信箱的人是老金。';
+    const characters = [{ name: '老金', status: '', traits: '', aliases: [] }];
+    const identity = '老金是投匿名信的人';
+    await save(book, a, extract({
+      characters, facts: [{ kind: 'world', text: identity, evidence: a }],
+      hookUpdates: [{ part: 1, id: 'H1', kind: 'answer', text: '老金', evidence: a }],
+    }), [approve('老金', a), approve(identity, a, 'F0')]);
+    const denial = '不可能亲手投信';
+    const proof = '老金昨晚身在国外，' + denial;
+    const scene = '技术组发现录像造假。' + proof + '。';
+    const result = await save(book, scene, extract({
+      facts: [{ kind: 'world', text: '老金' + denial, evidence: denial, replaces: 'F0' }],
+      hookUpdates: [{ part: 1, id: 'H1', kind: 'retract', text: denial, evidence: proof }],
+    }), [approve(denial, proof), approve(proof, scene, 'F0')]);
+    expect(result.next.facts[0]!.until).toMatchObject({ scene: 3, reason: 'retracted', evidence: proof });
+    const current = result.next.facts.filter(currentWorld);
+    expect(current).toHaveLength(1);
+    expect(current[0]).toMatchObject({ text: '老金' + denial, evidence: proof, origin: { scene: 3, start: scene.indexOf(proof) } });
+    expect(result.next.hooks[0]?.status).toBe('open');
+  });
+
+  it.each([
+    ['林晚和周叙都在外地，', true],
+    ['林晚的朋友还在外地，', true],
+    ['周叙说起林晚，', true],
+    ['林晚还在外地。', true],
+    ['林晚还在外地，', false],
+  ])('只有独立核对给出唯一明确的姓名时才能补回否定分句的主语 %s', async (before, full) => {
+    const book = await seed();
+    const characters = ['林晚', '周叙'].map((name) => ({ name, status: '', traits: '', aliases: [] }));
+    await save(book, '林晚和周叙在门口停下。', extract({ characters }), []);
+    const evidence = '不可能亲手投信';
+    const { next } = await save(book, before + evidence + '。', extract({
+      facts: [{ kind: 'world', text: '林晚' + evidence, evidence }],
+    }), [approve(evidence, (full ? before : '') + evidence, 'F0')]);
+    expect(next.facts.filter(currentWorld)).toHaveLength(0);
+  });
+
   it('同段中的搬家不会清空另一人的状态，保留表情符号与回车换行的准确位置', () => {
     const old = '林晚住在紫荆街。';
     const unrelated = '周叙伤了左臂。';
