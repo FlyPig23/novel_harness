@@ -8,9 +8,30 @@ import { askBook } from '../src/session.js';
 import { replacedFacts } from '../src/world.js';
 import { cleanup, fake, tempDir } from './helpers/audit-s.js';
 import { longBook } from './helpers/longbook.js';
-import { movedBook, movedQuery, moves, twinBook, twins } from './helpers/twins.js';
+import { dreamVisit, movedBook, movedQuery, moves, twinBook, twins, visitBook, visitQuery, visits } from './helpers/twins.js';
 
 afterEach(cleanup);
+
+it.each(visits)('同一次提问既要找回最新住址，也要区分现实到访和梦境 $id', async (visit) => {
+  const book = await visitBook(await tempDir(), visit);
+  const llm = fake('答复。', '另一问。');
+  await askBook(book, llm, visitQuery);
+  await askBook(book, llm, '林晚知道船库口令吗？');
+  expect(llm.calls.map((c) => c.step)).toEqual(['ask', 'ask']);
+  expect(llm.calls[1]!.prompt).not.toContain('这条线索只能证明');
+  const prompt = llm.calls[0]!.prompt;
+  const passages = prompt.split('【较早场次里相关的原文】')[1]!.split('【')[0]!.trim();
+  const facts = prompt.split('【已经确立的事实】')[1]!.split('【')[0]!.trim();
+  expect(passages.length).toBeLessThanOrEqual(LIMITS.passages);
+  expect(facts.length).toBeLessThanOrEqual(LIMITS.facts);
+  expect(facts).toContain(moves[2].text);
+  expect(facts).not.toContain(dreamVisit);
+  expect(passages).toContain(dreamVisit);
+  expect(passages).toContain(moves[2].text);
+  expect(prompt).toContain('“她在现实中去过琉璃街九号吗？”的这条线索只能证明做过这个梦');
+  expect(prompt).not.toContain('住在哪里？”的这条线索');
+  for (const v of visits) if (v.text) expect(passages.includes(v.text)).toBe(visit.id === v.id);
+}, 15_000);
 
 it.each(['镇卫生院为什么断药？', '洪水冲断了桥柱，后来怎样了？'])('从“%s”沿原文跨场找全因果，不挤掉最近的变化', async (direction) => {
   const book = await longBook(await tempDir(), 200, []);

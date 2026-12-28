@@ -16,7 +16,7 @@ import { loreSection, parseLore } from './lore.js';
 import { ASSIST_NAME, REMOVED_BEFORE, blankStart, draftProblem, failedSceneOf, focusForPrompt, keepText, writeNextScene, type AssistMode, type PipelineEvent, type Rejected, type SceneReport } from './pipeline.js';
 import { authoredFor, authoredLines } from './relations.js';
 import { reanchorRemoved, findRecords, putBackFact, putBackHook, removeFact, removeHook, type Found } from './removed.js';
-import { Memory, namesIn } from './retrieve.js';
+import { bigrams, Memory, namesIn } from './retrieve.js';
 import { clip, countChars, normalize, tailParagraphs } from './text.js';
 
 export type Action =
@@ -366,6 +366,33 @@ async function whereUndone(book: Book, u: Undone): Promise<string> {
   return parts.length ? `${parts.join('；')}。` : '';
 }
 
+/** 把容易误作现实的线索放回它对应的那一问。只复用本次选中的记录，不能凭一条梦境推断现实的相反结论。 */
+function questionScope(state: State, s: Sections, parts: string[]) {
+  const shown = s.trace.find((t) => t.name === 'perspectives')?.picks ?? [];
+  const sources = shown.flatMap(({ key }) => {
+    const f = state.facts[Number(key.slice(1))];
+    if (!f?.origin || f.until || (f.kind !== 'dream' && f.kind !== 'belief' && f.kind !== 'claim')) return [];
+    const limit = { dream: '做过这个梦', belief: '人物这样想', claim: '有人这样说过' }[f.kind];
+    return [{ f, limit }];
+  });
+  if (!sources.length) return '';
+  const names = new Set(state.characters.flatMap((c) => [c.name, ...(c.aliases ?? [])].flatMap((n) => bigrams(n))));
+  const rule = '\n4. 核对以下各问。若问的是现实中有无此事，先引用一条独立的现实依据，再给结论。'
+    + '肯定和否定都找不到现实依据时，这一问直接答“资料里没有交代，无法判断”，再说明现有线索的性质。';
+  let out = '';
+  for (const part of parts) {
+    const terms = [...new Set(bigrams(part))].filter((g) => !names.has(g));
+    const best = sources.map(({ f, limit }) => ({ f, limit, score: terms.filter((g) => f.text.includes(g)).length }))
+      .sort((a, b) => b.score - a.score)[0];
+    if (!best?.score) continue;
+    const { f, limit } = best;
+    const row = '\n“' + part.trim() + '？”的这条线索只能证明' + limit
+      + '（第' + f.scene + '场）：' + f.text;
+    if (rule.length + out.length + row.length <= LIMITS.scope) out += row;
+  }
+  return out ? rule + out : '';
+}
+
 /** 根据状态回答问题：输入有上限，不把全文塞进去。 */
 export async function askBook(book: Book, llm: Llm, question: string, onDelta?: (d: string) => void): Promise<string> {
   let state = await book.state();
@@ -388,7 +415,10 @@ export async function askBook(book: Book, llm: Llm, question: string, onDelta?: 
     mem = await Memory.load(book, state, options);
   }
   const query = mem.query([{ text: question, weight: 1 }]);
-  const selectedFacts = await selectFacts(book, await book.config(), mem, clip(question, LIMITS.question), llm);
+  const ask = clip(question, LIMITS.question);
+  const parts = ask.split(/[。！？?；;\n]/u).map((v) => v.trim()).filter(Boolean);
+  const pins = mem.questionPins(parts);
+  const selectedFacts = await selectFacts(book, await book.config(), mem, ask, llm);
   const focus = focusForPrompt(await book.controlDoc('focus'), state);
   const s = new Sections()
     .text('intent', await book.controlDoc('intent'), LIMITS.intent)
@@ -396,18 +426,18 @@ export async function askBook(book: Book, llm: Llm, question: string, onDelta?: 
     .picked('characters', mem.characters, { max: LIMITS.characters, query, pinned: namesIn(state, question), newestShare: 0.3 })
     .picked('relations', mem.relations, { max: LIMITS.relations, query, pinned: mem.relationPins(namesIn(state, question)) })
     .picked('hooks', mem.hooks, { max: LIMITS.hooks, query, newestShare: 0.3 })
-    .picked('facts', mem.facts, { max: LIMITS.facts, query, pinned: selectedFacts, newestShare: 0.2 })
+    .picked('facts', mem.facts, { max: LIMITS.facts, query, pinned: [...new Set([...selectedFacts, ...pins.facts])], newestShare: 0.2 })
     .picked('summaries', mem.summaries, { max: LIMITS.summaries, query, newestShare: 0.4, display: 'oldest' })
-    .story(mem, query);
-  if (notice) s.picked('passages', mem.passages, { max: LIMITS.passages, query, fill: false });
-  else s.passages(mem, query, clip(question, LIMITS.question));
+    .story(mem, query, pins.perspectives);
+  if (notice) s.picked('passages', mem.passages, { max: LIMITS.passages, query, pinned: pins.passages, fill: false });
+  else s.passages(mem, query, ask, pins.passages);
   s.text('question', question, LIMITS.question);
   s.add('recent', recent, usedRecent);
   // 问到的词条：作者写定的写法也是回答的依据
   const lore = loreSection(parseLore(await book.controlDoc('lore')).entries, [question], LIMITS.lore);
   s.add('lore', lore.allChars, lore.text);
   const rec = await llm.call({
-    step: 'ask', prompt: fill(await loadPrompt(book, 'ask'), s.vars), temperature: 0.3, maxTokens: 800,
+    step: 'ask', prompt: fill(await loadPrompt(book, 'ask'), { ...s.vars, scope: questionScope(state, s, parts) }), temperature: 0.3, maxTokens: 800,
     ...(onDelta ? { onDelta } : {}),
   });
   return notice + rec.output.trim();

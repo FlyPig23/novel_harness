@@ -20,9 +20,9 @@ import { countChars, normalize } from '../src/text.js';
 import { activeAnswers } from '../src/threads.js';
 import { currentWorld } from '../src/world.js';
 import { fake } from '../test/helpers/audit-s.js';
-import { movedBook, movedQuery, moves, twinBook, twins } from '../test/helpers/twins.js';
+import { dreamVisit, movedBook, movedQuery, moves, twinBook, twins, visitBook, visitQuery, visits } from '../test/helpers/twins.js';
 
-const groups = ['plot', 'genres', 'archive', 'causes', 'chain', 'world', 'ask', 'updates', 'writing', 'all'] as const;
+const groups = ['plot', 'genres', 'archive', 'causes', 'chain', 'world', 'ask', 'updates', 'visits', 'writing', 'all'] as const;
 const { values } = parseArgs({ options: {
   model: { type: 'string', default: DEFAULT_CONFIG.model },
   url: { type: 'string', default: DEFAULT_CONFIG.baseUrl },
@@ -226,6 +226,27 @@ try {
       const output = await askBook(book, llm, question);
       const ok = output.includes(marker) && (!reference || output.replace(/\s/g, '').includes('第' + reference.scene + '场'));
       await report('updates', id, llm, ok, { question, output, reference }, output);
+    }
+  }
+  if (run('visits')) {
+    const seen = new Set<string>();
+    for (const visit of visits) {
+      const book = await visitBook(join(root, visit.id), visit);
+      const llm = await client(visit.id);
+      const output = await askBook(book, llm, visitQuery);
+      const prompt = llm.calls.find((c) => c.step === 'ask')?.prompt ?? '';
+      const source = prompt.split('【较早场次里相关的原文】')[1]?.split('【')[0] ?? '';
+      const answer = output.replace(/[\s*]/gu, '');
+      const checks = {
+        sources: source.includes(moves[2].text) && source.includes(dreamVisit)
+          && visits.every((v) => !v.text || source.includes(v.text) === (v.id === visit.id)),
+        address: answer.includes('黄鹂巷八号') && answer.includes('第163场'),
+        visit: visit.text ? answer.includes('第176场') : /资料里没有|无法判断|无法确定|没有交代|未交代/.test(answer),
+        changed: !seen.has(normalize(output)),
+      };
+      seen.add(normalize(output));
+      await report('visits', visit.id, llm, Object.values(checks).every(Boolean),
+        { question: visitQuery, output, checks, reference: visit.text || null }, output);
     }
   }
   if (run('ask')) for (const test of twins) {

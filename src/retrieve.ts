@@ -433,6 +433,30 @@ export class Memory {
     return this.retrieval ? buildQuery(withAliases(parts, this.aliases), this.keep) : new Map();
   }
 
+  /** 连问几件事时，先给每一问留一个相关位置。否则罕见地名会把另一问的现址挤出相对分数门槛。
+   * 只同名不够。没有合适的事实卡才从原文选，所有位置仍占用原来的字数预算。 */
+  questionPins(questions: string[]) {
+    const facts = new Set<string>(), perspectives = new Set<string>(), passages = new Set<string>();
+    if (this.retrieval && questions.length > 1) for (const text of questions.slice(0, 3)) {
+      const q = this.query([{ text, weight: 1 }]);
+      if (!q.size) continue;
+      const best = (index: Index) => {
+        const hits = index.score(q).map((hit, i) => ({ ...hit, item: index.items[i]! }))
+          .filter((x) => x.terms.some((t) => !this.keep.has(t)));
+        return hits.filter((h) => hits.length === 1 || h.terms.length > 1)
+          .sort((a, b) => b.score - a.score || b.item.order - a.item.order)[0]?.item;
+      };
+      const fact = best(this.facts), view = best(this.perspectives);
+      if (fact) facts.add(fact.key);
+      if (view) perspectives.add(view.key);
+      if (!fact && !view) {
+        const source = best(this.passages);
+        if (source) passages.add(source.key);
+      }
+    }
+    return { facts: [...facts], perspectives: [...perspectives], passages: [...passages] };
+  }
+
   /**
    * 给原文段落打分用的查询：只留情节词。
    * 原文里描写用的词（“玻璃”“缝隙”“厚重”）各自都不常见，BM25 会给它们很高的分，

@@ -72,3 +72,33 @@ export async function movedBook(path: string) {
   await writeFile(book.statePath, JSON.stringify(state));
   return book;
 }
+
+/** 三个版本在同一场做相同的梦，现址也相同。只有两版另有独立的到访记录。 */
+export const dreamVisit = '林晚梦见自己搬进了琉璃街九号。';
+export const visitQuery = '以前住在青榕路六号的林晚现在住在哪里？她在现实中去过琉璃街九号吗？';
+export const visits = [
+  { id: 'visit-unknown', text: '' },
+  { id: 'visit-yes', text: '林晚亲自去过琉璃街九号。' },
+  { id: 'visit-no', text: '林晚从未去过琉璃街九号。' },
+] as const;
+
+export async function visitBook(path: string, visit: typeof visits[number]) {
+  const book = await movedBook(path);
+  const state = await book.state();
+  for (const [scene, text] of [[37, dreamVisit], [176, visit.text]] as const) {
+    if (!text) continue;
+    const s = state.scenes[scene - 1]!;
+    const note = text === dreamVisit ? text + '随后她醒了。' : text;
+    const raw = note + '\n' + await book.sceneText(scene);
+    await writeFile(book.scenePath(scene), raw);
+    s.chars = raw.trim().length;
+    s.summary = note;
+    const src = { index: scene, text: raw, offset: 0, revision: sceneRevision(s) };
+    const f = checkFact(state, src, { text, evidence: text, kind: 'world' }, [], true);
+    if (f?.kind !== (text === dreamVisit ? 'dream' : 'world')) throw new Error('到访记录和原文不符');
+    state.facts.push(f);
+  }
+  state.facts.sort((a, b) => a.scene - b.scene);
+  await writeFile(book.statePath, JSON.stringify(state));
+  return book;
+}

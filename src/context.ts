@@ -126,9 +126,9 @@ export class Sections {
     });
   }
 
-  story(mem: Memory, query: Query): this {
+  story(mem: Memory, query: Query, viewpoints: string[] = []): this {
     return this.picked('entities', mem.entities, { max: LIMITS.entities, query, fill: false })
-      .picked('perspectives', mem.perspectives, { max: LIMITS.perspectives, query, newestShare: 0.25 })
+      .picked('perspectives', mem.perspectives, { max: LIMITS.perspectives, query, pinned: viewpoints, newestShare: 0.25 })
       .picked('outcomes', mem.outcomes, { max: LIMITS.outcomes, query, newestShare: 0.3, followChanges: true, display: 'oldest' });
   }
 
