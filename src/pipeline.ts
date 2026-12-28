@@ -507,7 +507,11 @@ function loreInto(s: Sections, entries: LoreEntry[], sources: string[], replace 
 
 const TurnCheck = JudgeSchema.extend({ performed: TurnSchema.default({ choice: '', cost: '', result: '' }) });
 const TopicCheck = TurnCheck.extend({ topics: TopicSchema });
-const DatePairs = z.array(JudgeSchema.shape.checks.element.extend({ subject: z.string() })).default([]);
+// checks.fact 只能引前文资料。用独立字段让模型能同时引用本场的两句，避免套用旧规则填“暂无”。
+const DatePairs = z.array(z.object({
+  subject: z.string(), earlier: z.string(), later: z.string(),
+  reason: z.string(), verdict: JudgeSchema.shape.checks.element.shape.verdict,
+})).default([]);
 const turnText = (t: Turn) => '选择：' + t.choice + '\n代价：' + t.cost + '\n结果：' + t.result;
 export interface CheckResult { counted: Issue[]; dropped: Check[]; sections: Sections; lore: LoreSection; performed?: Turn }
 
@@ -569,7 +573,7 @@ async function checkScenePart(
   const dates = relativeDays(scene).size > 1;
   const scope = [
     limit ? '作者限定“' + limit + '”。另填 topics，逐条摘出该人物说出的问句 evidence。verdict 填范围内、越界或不确定。reason 写所问事项。新话题算越界。作者指定的原句、旁人提问、心中所想不算越界。' : '',
-    dates ? '另填 dates，仅查本场同一物品或事件的日期矛盾。subject 填共有名词，不带修饰。fact、evidence 顺次摘两段原文，各含该名词和一个相对日期，代词须带上邻句。reason、verdict 同 checks。跨天、不同动作、口误和猜测不算。没有填 []。' : '',
+    dates ? '另填 dates，仅查同一物品或事件的日期矛盾。subject 填共有名词，不带修饰。earlier、later 顺次摘本场两段原文，各含该名词和一个相对日期，代词须带上邻句。reason、verdict 同 checks。跨天、不同动作、口误和猜测不算。没有填 []。' : '',
   ];
   s.text('scope', scope.filter(Boolean).join('\n'), LIMITS.scope);
   // 裁判引用的“资料”只能来自真正发给它的这几段
@@ -588,7 +592,8 @@ async function checkScenePart(
   if (dates && 'dates' in out) {
     const pairs = DatePairs.parse(out.dates);
     const valid: Check[] = [];
-    for (const pair of pairs) {
+    for (const { earlier, later, ...record } of pairs) {
+      const pair = { ...record, fact: earlier, evidence: later };
       const checkedPair = datedPair(scene, pair);
       if (checkedPair) valid.push(checkedPair);
       else checked.dropped.push(pair);

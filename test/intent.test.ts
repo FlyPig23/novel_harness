@@ -210,6 +210,7 @@ describe('同场日期要有两处能对上的证据', () => {
   const fact = '林晚拿出那张车票，发车日期是前天。';
   const evidence = '车票上的发车日期是昨天。';
   const conflict = { fact, evidence, subject: '车票', verdict: '矛盾', reason: '同一张车票的发车日期不同。' };
+  const pair = { earlier: fact, later: evidence, subject: conflict.subject, verdict: conflict.verdict, reason: conflict.reason };
   it('提问范围取到上限时仍能看到完整的日期校对要求', async () => {
     const llm = fake({ checks: [], dates: [], topics: [] });
     const direction = '林晚只能询问' + '班'.repeat(50);
@@ -218,10 +219,11 @@ describe('同场日期要有两处能对上的证据', () => {
     expect(part.sections.vars.scope).toMatch(/没有填 \[\]。$/u);
   });
   it('在原有校对里核对，不把新稿当成外部事实，复核标记为建议', async () => {
-    const llm = fake({ checks: [conflict], dates: [conflict, conflict] });
+    const llm = fake({ checks: [conflict], dates: [pair, pair] });
     const part = await checkScene(await seed(0), llm, emptyState(), fact + '\n' + evidence);
     expect(llm.calls).toHaveLength(1);
     expect(llm.calls[0]!.prompt).toContain('另填 dates');
+    expect(llm.calls[0]!.prompt).toContain('earlier、later');
     expect(part.counted).toEqual([{ type: '矛盾', fact: '本场前文“' + fact + '”', claim: conflict.reason, evidence }]);
     expect(part.dropped).toHaveLength(2);
   });
@@ -229,7 +231,7 @@ describe('同场日期要有两处能对上的证据', () => {
     const prev = '她翻出那封旧信件。';
     const first = '那是她前天读过的信。';
     const last = '今天是十五号。那封信件是昨天才写的。';
-    const check = { fact: first, evidence: last, subject: '旧信件', verdict: '矛盾', reason: '信件写成前就读过了。' };
+    const check = { earlier: first, later: last, subject: '旧信件', verdict: '矛盾', reason: '信件写成前就读过了。' };
     const llm = fake({ checks: [], dates: [check] });
     const part = await checkScene(await seed(0), llm, emptyState(), prev + first + last);
     expect(part.counted).toEqual([{ type: '矛盾', fact: '本场前文“' + prev + first + '”', claim: check.reason, evidence: last }]);
@@ -243,7 +245,7 @@ describe('同场日期要有两处能对上的证据', () => {
     ['她翻出旧信件。', '今天又下雨了。那封信件是昨天才写的。'],
   ])('不越过别的物品、梦境或不明确的日期去找指代 %s%s', async (prev, last) => {
     const first = '那是她前天读过的信。';
-    const llm = fake({ checks: [], dates: [{ ...conflict, fact: first, evidence: last, subject: '旧信件' }] });
+    const llm = fake({ checks: [], dates: [{ ...pair, earlier: first, later: last, subject: '旧信件' }] });
     const part = await checkScene(await seed(0), llm, emptyState(), prev + first + last);
     expect(part.counted).toEqual([]);
   });
@@ -257,16 +259,16 @@ describe('同场日期要有两处能对上的证据', () => {
     [fact, '她在梦中看到车票上的发车日期是昨天。'],
   ])('区分故事中的变化、指代、推测和口误 %s%s', async (first, last) => {
     const text = first + last;
-    const llm = fake({ checks: [], dates: [{ ...conflict, evidence: last }] });
+    const llm = fake({ checks: [], dates: [{ ...pair, later: last }] });
     const part = await checkScene(await seed(0), llm, emptyState(), text);
     expect(part.counted).toHaveLength(0);
   });
   it('日期部分不能引用不存在的原句、同一处原句或把原句顺序颠倒', async () => {
     const llm = fake({ checks: [], dates: [
-      { ...conflict, evidence: '车票上的发车日期是明天。' },
-      { ...conflict, evidence: fact },
-      { ...conflict, fact: evidence, evidence: fact },
-      { ...conflict, reason: '前后没有矛盾' },
+      { ...pair, later: '车票上的发车日期是明天。' },
+      { ...pair, later: fact },
+      { ...pair, earlier: evidence, later: fact },
+      { ...pair, reason: '前后没有矛盾' },
     ] });
     const part = await checkScene(await seed(0), llm, emptyState(), fact + evidence);
     expect(part.counted).toEqual([]);
