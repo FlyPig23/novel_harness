@@ -128,10 +128,26 @@ function quotedRequirements(direction: string) {
   });
 }
 
-const boundary = (prefix: string) => /(^|[。！？!?\s“「『"：:…])$/u.test(prefix);
+const boundary = (prefix: string) => /(^|[。！？!?\r\n“「『"：:…])[ \t　]*$/u.test(prefix);
 function endsWithSentence(text: string, phrase: string) {
   const body = text.trimEnd().replace(/[”」』"]+$/u, '');
   return body.endsWith(phrase) && boundary(body.slice(0, -phrase.length));
+}
+
+/** 模型有时给作者逐字指定的末句加上“我问的是，”。只去掉末句引号内单独的引导语，
+ * 前面可有已知人物的称呼。带否定、条件、动作或其他信息的句子交给修订。 */
+export function trimEndingCue(direction: string, text: string, names: string[]) {
+  const ends = quotedRequirements(direction).filter((r) => r.ending && !r.negative);
+  if (ends.length !== 1 || !/逐字|原样|一字不/.test(ends[0]!.before)) return text;
+  const { phrase } = ends[0]!;
+  const at = text.indexOf(phrase);
+  if (at < 0 || at !== text.lastIndexOf(phrase) || !/[。！？!?]$/u.test(phrase)
+    || !/^[”」』"]\s*$/u.test(text.slice(at + phrase.length))) return text;
+  const before = text.slice(0, at);
+  if (!/[“「『"][^”」』"\r\n]*$/u.test(before)) return text;
+  const cue = before.match(/[“「『"。！？!?]([ \t　]*([\p{Script=Han}]{2,4}[，,]\s*)?我(?:真正|想|要|只想|刚才)?(?:问|说)的是[，,]\s*)$/u);
+  if (!cue || (cue[2] && !names.includes(cue[2].trim().slice(0, -1)))) return text;
+  return before.slice(0, -cue[1]!.length) + text.slice(at);
 }
 
 /** 明确的末句已写出来，模型又续了一小段。只在新生成的稿件中收尾，原输出仍在调用记录里。 */
@@ -179,7 +195,7 @@ export function directionViolations(direction: string, text: string, names: stri
     if (ending) {
       if (negative) continue;
       if (!endsWithSentence(text, phrase)) {
-        blocked.push({ reason: '最后一句须逐字写“' + phrase + '”，写完停笔', at: Math.max(0, text.trimEnd().length - 1) });
+        blocked.push({ reason: '最后一句须逐字写“' + phrase + '”，单独成句，前面不加称呼或其他词，写完停笔', at: Math.max(0, text.trimEnd().length - 1) });
       } else if (before.includes('逐字') && !phrase.includes('逐字')) {
         // 指令有时被写成旁白，用“逐字写下的话”引出电话里听见的声音。书信、读稿和听写保留原样。
         const at = text.lastIndexOf(phrase);

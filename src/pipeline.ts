@@ -20,7 +20,7 @@ import { authoredLines, findCharacter, formsOf, mergeCharacters, mergeRelations,
 import { matchRemovedHooks, removedAgain } from './removed.js';
 import { ClaimSchema, FactClaimSchema, archiveDescription, checkFact, ground, relationProof, supportedDescription, supersede, type Source } from './world.js';
 import { ChangeClaimSchema, UpdateSchema, focusTargets, recordChanges, recordUpdates, repeatedHook, retractionReason, threadFocus } from './threads.js';
-import { directionViolations, mistakenEndingCheck, paragraphToRepair, performedTurns, questionLimit, speakerSpelling, stopAtEnding, TopicSchema, topicChecks } from './intent.js';
+import { directionViolations, mistakenEndingCheck, paragraphToRepair, performedTurns, questionLimit, speakerSpelling, stopAtEnding, TopicSchema, topicChecks, trimEndingCue } from './intent.js';
 import { changedBinding } from './bindings.js';
 import { selectFacts } from './selector.js';
 import { AliasClaimSchema, recordAliases } from './entities.js';
@@ -1188,6 +1188,7 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
   };
   let retryNote = '';
   let repair: ReturnType<typeof paragraphToRepair>;
+  const triedRepairs = new Set<string>();
   const cast = state.characters.flatMap((c) => [c.name, ...(c.aliases ?? [])]);
   const namesInContext = [usedDirection, planText, plan.newCharacter, ...Object.values(writeSections.vars)].join('\n');
   const authorConflicts = (issues: Issue[] | undefined, text: string) => (issues ?? []).filter((i) =>
@@ -1235,13 +1236,14 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
     if (repair) {
       emit({ type: 'step', text: '上一版只有一个段落需要改，保留其他段落。' });
       const { prefix, line, suffix, problem } = repair;
+      triedRepairs.add(problem);
       const prompt = fill(await loadPrompt(book, 'repair'), {
         line, problem: clip(problem, LIMITS.problem), before: tailParagraphs(prefix, LIMITS.before), after: clip(suffix, LIMITS.after), direction: usedDirection,
       });
       try {
         const alt = await llm.call({ step: 'repair-' + attempt, prompt, maxTokens: Math.max(200, line.length * 2), temperature: 0.3 });
         const replacement = alt.output.trim();
-        if (alt.stopReason !== 'length' && replacement && !/[\n\r]/.test(replacement)
+        if (alt.stopReason !== 'length' && replacement && replacement !== line.trim() && !/[\n\r]/.test(replacement)
           && replacement.length <= Math.max(160, line.length * 2) && !prefix.includes(replacement) && !suffix.includes(replacement)) {
           rec = { ...alt, output: prefix + replacement + suffix };
           emit({ type: 'delta', text: rec.output });
@@ -1254,6 +1256,11 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
     }
     rec ??= await generate();
     let text = singleSpaced(rec.output);
+    const plain = assist ? text : trimEndingCue(usedDirection, text, cast);
+    if (plain !== text) {
+      emit({ type: 'step', text: '已去掉指定末句前多出的引导语，保留作者原话。' });
+      text = plain;
+    }
     const problems: string[] = [];
     const stopped = assist ? text : stopAtEnding(usedDirection, text);
     if (stopped !== text) {
@@ -1318,6 +1325,7 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
     blocked.push(...violations.map((v) => v.reason));
     if (!assist && (problems.length === constraints.length + spelling.length || (issues?.length && violations.length === issues.length))) {
       repair = paragraphToRepair(text, [...constraints, ...spelling, ...violations]);
+      if (repair && triedRepairs.has(repair.problem)) repair = undefined;
     }
     attempts.push({ blocked, attempt, chars, selfRepeat: rep.selfRepeat, overlapPrev: rep.overlapPrev, copyChars: rep.longestCopy.length, problems, ...(issues ? { issues } : {}), ...(conflicts.length ? { loreConflicts: conflicts } : {}), ...(kept !== undefined ? { kept } : {}), text, score, checked, unusable });
     if (problems.length === 0) break;

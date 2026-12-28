@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Book, emptyState } from '../src/book.js';
 import { changedBinding, quantityConflict } from '../src/bindings.js';
-import { directionViolations, paragraphToRepair, performedTurns, questionLimit, speakerSpelling, stopAtEnding, topicChecks } from '../src/intent.js';
+import { directionViolations, paragraphToRepair, performedTurns, questionLimit, speakerSpelling, stopAtEnding, topicChecks, trimEndingCue } from '../src/intent.js';
 import { assistProblems, failedSceneOf, writeNextScene } from '../src/pipeline.js';
 import { cleanup, fake, tempDir } from './helpers/audit-s.js';
 
@@ -64,6 +64,7 @@ describe('作者原话贯穿写作与验收', () => {
     [ending, '电话那头只说：“倒过来。”', false],
     [ending, '“你把照片倒过来。”电话断了。', false],
     [ending, '“我想让你把照片倒过来。”', false],
+    [ending, '“我想让， 你把照片倒过来。”', false],
     [ending, '对方催她：“你把照片倒过来。”', true],
     [ending, '电话那头传来一声叹息，紧接着是那句逐字写下的话：“你把照片倒过来。”', false],
     [ending, '最后一句逐字写：“你把照片倒过来。”', false],
@@ -152,6 +153,39 @@ describe('作者原话贯穿写作与验收', () => {
     }
     expect(llm.calls.find((c) => c.step === 'check-2')?.prompt).toContain(after.trim());
     expect(paragraphToRepair(before, [{ reason: 'a', at: 0 }, { reason: 'b', at: before.length - 1 }])).toBeUndefined();
+  });
+
+  it('指定末句前只去掉无信息的口头引导语，保留独立的上一句，原始输出不动', async () => {
+    const direction = '最后一句逐字写“那你替谁签了字？”，到这里停笔。';
+    const final = '那你替谁签了字？';
+    const prefix = '她低声问：“你没到场？';
+    expect(trimEndingCue(direction, prefix + '周叙，我问的是，' + final + '”', cast)).toBe(prefix + final + '”');
+    for (const before of ['我问的不是，', '老高，我问的是，', '他问的是，', '如果没有人，', '你刚才问过，那我问的是，']) {
+      const line = prefix + before + final + '”';
+      expect(trimEndingCue(direction, line, cast)).toBe(line);
+    }
+    const book = await seed(0);
+    const setup = await fixture();
+    const raw = setup + '\n' + prefix + '我问的是，' + final + '”';
+    const llm = fake(plan, raw, { checks: [] }, ex);
+    await writeNextScene(book, llm, { direction });
+    const saved = (await book.sceneText(1)).trim();
+    expect(saved).toBe(setup + '\n' + prefix + final + '”');
+    expect(llm.calls.find((c) => c.step === 'write-1')?.output).toBe(raw);
+    expect(llm.calls.find((c) => c.step === 'check-1')?.prompt).toContain(saved);
+  });
+
+  it.each([true, false])('修订原样返回或仍未满足同一要求时，不重复发相同局部修订任务 %s', async (noop) => {
+    const setup = await fixture();
+    const last = '“你只要看就行。”';
+    const final = setup + '\n“你把照片倒过来。”';
+    const book = await seed(2);
+    const llm = fake(plan, setup + '\n' + last, noop ? last : '“看清楚了吗？”', final, { checks: [] }, ex);
+    const report = await writeNextScene(book, llm, { direction: ending });
+    expect(report.chosenAttempt).toBe(noop ? 2 : 3);
+    expect(llm.calls.map((c) => c.step)).toEqual(['plan', 'write-1', 'repair-2', noop ? 'write-2' : 'write-3',
+      noop ? 'check-2' : 'check-3', 'extract']);
+    expect((await book.sceneText(1)).trim()).toBe(final);
   });
 
   it('所有稿都违反指定末句，正文和记忆保持原样，未通过的稿件单独留底', async () => {
