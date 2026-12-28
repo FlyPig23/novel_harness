@@ -109,6 +109,38 @@ describe('作者原词、事实出处和紧接的原文', () => {
     expect(pick(index, { max: 80, fill: false, passageHints: [b] }).picks).toEqual([{ ...b, recovered: true }]);
   });
 
+  it('无引文的旧卡只回查已选且在原场唯一出现的全文，不给卡片补写证据', async () => {
+    const book = await make();
+    const state = await book.state();
+    const key = 'F' + state.facts.length;
+    const fact = { scene: 7, text: clue.slice(0, -1) };
+    state.facts.push(fact);
+    const chosen = [{ key, why: 'relevant' as const }];
+    const read = async () => Memory.load(book, state, { passages: true });
+    const initial = await read();
+    expect(initial.passageHints(question, [])!.some((h) => h.why === 'legacy')).toBe(false);
+    const hints = initial.passageHints(question, chosen)!;
+    expect(hints).toContainEqual(expect.objectContaining({ key: 'P7-1', why: 'legacy' }));
+    expect(state.facts.at(-1)).toEqual({ scene: 7, text: clue.slice(0, -1) });
+    await writeFile(book.scenePath(17), clue);
+    for (const text of [clue + padding + '\n' + clue, '青瓷耳坠就在她手边。']) {
+      await writeFile(book.scenePath(7), text);
+      expect((await read()).passageHints(question, chosen)!.some((h) => h.why === 'legacy')).toBe(false);
+    }
+    await writeFile(book.scenePath(7), clue);
+    state.facts.at(-1)!.evidence = '旧引文已经被删掉了。';
+    expect((await read()).passageHints(question, chosen)!.some((h) => h.why === 'legacy')).toBe(false);
+  });
+
+  it('旧卡不能挤掉明确出处的后一句，单独回查旧卡时也带上后一句', () => {
+    const idx = new Index(['P1-1', 'P1-2', 'P2-1', 'P2-2'].map((key, order) =>
+      ({ key, line: '等长原文', text: '等长原文', order })));
+    const a = { key: 'P1-1', why: 'evidence' as const };
+    const b = { key: 'P2-1', why: 'legacy' as const };
+    expect(pick(idx, { max: 10, fill: false, passageHints: [a, b] }).picks.map((p) => p.key)).toEqual(['P1-2', 'P1-1']);
+    expect(pick(idx, { max: 10, fill: false, passageHints: [b] }).picks.map((p) => p.key)).toEqual(['P2-2', 'P2-1']);
+  });
+
   it('引文跨段落、换行或同场多次出现时按修订和区间定位，两块放不下就不单独拿前半句', async () => {
     const book = await make();
     const state = await book.state();

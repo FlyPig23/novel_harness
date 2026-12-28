@@ -125,7 +125,7 @@ export class Index {
 // ---------- 挑选 ----------
 
 /** 为什么选中：必须有、最新、最早（还没解决的老悬念）、和这一场有关、名额没用完时按新旧补上。 */
-export type Why = 'pinned' | 'newest' | 'oldest' | 'relevant' | 'fill' | 'literal' | 'evidence' | 'adjacent';
+export type Why = 'pinned' | 'newest' | 'oldest' | 'relevant' | 'fill' | 'literal' | 'evidence' | 'adjacent' | 'legacy';
 
 export interface Pick {
   key: string;
@@ -177,21 +177,28 @@ export function pick(index: Index, o: PickOptions): { lines: string[]; picks: Pi
 
   const pinned = (o.pinned ?? []).filter((k) => byKey.has(k));
   for (const k of pinned) take(byKey.get(k)!, { key: k, why: 'pinned' });
-  for (const hint of o.passageHints ?? []) {
+  const takeHint = (hint: Pick) => {
     if (hint.together) {
       const needed = hint.together.filter((key) => !chosen.has(key)).map((key) => byKey.get(key));
-      if (needed.reduce((total, c) => total + (c ? c.line.length + 1 : 0), used) > o.max) continue;
+      if (needed.reduce((total, c) => total + (c ? c.line.length + 1 : 0), used) > o.max) return;
     }
     const c = byKey.get(hint.key);
     if (c) take(c, { ...hint, recovered: true });
-  }
+  };
+  const hints = o.passageHints ?? [];
+  const legacy = hints.filter((h) => h.why === 'legacy');
+  for (const h of hints) if (h.why !== 'legacy') takeHint(h);
+  // 旧事实没有独立引文。与正文逐字相符时可以补入，但在已核实的原句及其下文之后排队。
+  const priority = hints.some((h) => chosen.has(h.key));
+  if (!priority) legacy.forEach(takeHint);
 
   // 取完字面命中和事实出处，再尝试带上首条后面的转折或更正。
   // 按相邻的块号找，不能跨场，也不能越过已经在最近原文里展示的块。
-  const firstHint = o.passageHints?.find((h) => chosen.has(h.key));
+  const firstHint = hints.find((h) => chosen.has(h.key));
   const match = firstHint?.key.match(/^(P\d+)-(\d+)$/);
   const next = match && byKey.get(match[1] + '-' + (Number(match[2]) + 1));
   if (next) take(next, { key: next.key, why: 'adjacent', recovered: true });
+  if (priority) legacy.forEach(takeHint);
 
   const newest = [...items].sort((a, b) => b.order - a.order);
   let newestUsed = 0;
@@ -301,7 +308,8 @@ function indexQuotes(
     return spans.filter((s) => s.start < end && s.end > start).map((s) => s.key);
   };
   for (const row of rows) {
-    const ids = keys(state.facts[row]!);
+    const f = state.facts[row]!;
+    const ids = keys(f.evidence || f.origin ? f : { evidence: f.text });
     if (ids.length) links.set(row, ids);
   }
   // 旧线索仍可用于回忆。只给与失效证据相交的段落加提示，不标记整场，也不让提示参与打分。
@@ -412,12 +420,13 @@ export class Memory {
     const q = this.query([{ text: authorText, weight: 1 }]);
     if (!this.retrieval || !this.passages.items.length || (!q.size && !selectedFacts.some((f) => f.why === 'pinned'))) return undefined;
     const hints: Pick[] = [];
-    const link = (row: number, terms?: string[]) => {
+    const link = (row: number, terms?: string[], why: 'evidence' | 'legacy' = 'evidence') => {
+      if (why === 'evidence' && !this.state.facts[row]!.evidence) return;
       const keys = this.quoteLinks.get(row);
       if (!keys) return;
       for (const key of keys) {
         if (hints.some((h) => h.key === key) || !this.passages.items.some((p) => p.key === key)) continue;
-        hints.push({ key, why: 'evidence', terms, ...(keys.length > 1 ? { together: keys } : {}) });
+        hints.push({ key, why, terms, ...(keys.length > 1 ? { together: keys } : {}) });
       }
     };
     const rare = new Map([...q].filter(([g]) => !this.plotTerms.has(g)));
@@ -465,6 +474,16 @@ export class Memory {
       const passage = chunks.map((chunk, i) => ({ chunk, ...scores[i]! })).filter((x) => x.terms.length >= 2)
         .sort((a, b) => b.score - a.score)[0]?.chunk;
       if (passage && !hints.some((h) => h.key === passage.key)) hints.push({ key: passage.key, why: 'evidence' });
+    }
+    // 只查本次选中的旧卡，整条记录在本场只能出现一次。把段落交给读者，不回填出处或修改事实。
+    let recovered = 0;
+    for (const hit of ranked) {
+      if (hit.score < ranked[0]!.score * 0.35 || recovered >= 2) break;
+      const item = this.facts.items[hit.i]!;
+      if (this.state.facts[item.order]!.evidence || extra.has(item.key)) continue;
+      const before = hints.length;
+      link(item.order, hit.terms, 'legacy');
+      if (hints.length > before) recovered++;
     }
     return hints;
   }
@@ -519,7 +538,7 @@ export class Memory {
     if (o.passages) {
       const byScene = new Map<number, number[]>();
       for (const [i, fact] of state.facts.entries()) {
-        if (!fact.evidence) continue;
+        if (!fact.evidence && (fact.origin || fact.text.replace(/\s/gu, '').length < 4)) continue;
         const rows = byScene.get(fact.scene) ?? [];
         rows.push(i);
         byScene.set(fact.scene, rows);
