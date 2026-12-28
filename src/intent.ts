@@ -1,7 +1,7 @@
 /** 作者可以自由描述方向。这里只拦有明确原话、数值或正文证据的冲突。 */
 import { clip, monthDays, normalize, numbersGrounded, numbersNotIn } from './text.js';
 import { z } from 'zod';
-import type { Check } from './metrics.js';
+import type { Check, Issue } from './metrics.js';
 import type { Turn } from './book.js';
 import { quantityConflict } from './bindings.js';
 import { bigrams } from './retrieve.js';
@@ -542,6 +542,26 @@ function missingTransfer(instruction: string, text: string, at: number, digits: 
   return !prior.split(/[，。！？\r\n]/u).some((line) => sent.test(line) && !/(?:没|未|没有|尚未|不肯|还没)(?:有|来得及)?(?:报|念|说|读|听|告诉|收到)/u.test(line));
 }
 
+const concealment = /(?:瞒住|隐瞒|不提(?:起)?|不透露|不能提及)(?:那张|那件|关于)?([^，。！？、；\n]{2,16}?)(?:的事(?:情)?|这件事|(?=[，。！？、；\n]|$))/gu;
+
+/** 只有校对把另一段台词推断为间接泄密，才请独立读者核对。直说秘密的原话不在此复核。 */
+export function disputedDisclosure(direction: string, text: string, issue: Issue) {
+  const fact = issue.fact.trim();
+  const evidence = issue.evidence.trim();
+  if (issue.type !== '矛盾' || !direction.includes(fact) || /[，。！？、；\n]/u.test(fact)
+    || evidence.length < 4 || text.indexOf(evidence) !== text.lastIndexOf(evidence)) return;
+  const requirement = [...fact.matchAll(concealment)][0];
+  const secret = requirement?.[1];
+  if (!secret || !fact.endsWith(requirement[0])) return;
+  const line = spokenQuotes(text).find((q) => q[1]!.includes(evidence))?.[1];
+  if (!line || line.includes(secret)) return;
+  return { fact, evidence, secret };
+}
+
+export const DisclosureSchema = z.object({
+  received: z.string(), evidence: z.string(), verdict: z.enum(['可以得知', '另有所指', '不确定']),
+});
+
 export function directionViolations(direction: string, text: string, names: string[] = []): Violation[] {
   if (!direction.trim()) return [];
   const blocked: Violation[] = [];
@@ -602,7 +622,7 @@ export function directionViolations(direction: string, text: string, names: stri
     }
   }
   // 只检查能在同段内归到指定说话人的直接引语。旁白提到秘密、对方追问，都不能据此认定泄密。
-  for (const m of direction.matchAll(/(?:瞒住|隐瞒|不提(?:起)?|不透露|不能提及)(?:那张|那件|关于)?([^，。！？、；\n]{2,16}?)(?:的事(?:情)?|这件事|(?=[，。！？、；\n]|$))/gu)) {
+  for (const m of direction.matchAll(concealment)) {
     const before = direction.slice(0, m.index).split(/[，。！？；\n]/).at(-1)!;
     const actor = names.filter((n) => before.includes(n)).sort((a, b) => before.lastIndexOf(b) - before.lastIndexOf(a))[0];
     if (!actor || no.test(before) || /并未|不再|放弃/.test(before)) continue;

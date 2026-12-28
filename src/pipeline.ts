@@ -20,7 +20,7 @@ import { authoredLines, findCharacter, formsOf, mergeCharacters, mergeRelations,
 import { matchRemovedHooks, removedAgain } from './removed.js';
 import { ClaimSchema, FactClaimSchema, archiveDescription, checkFact, ground, relationProof, supportedDescription, supersede, type Source } from './world.js';
 import { ChangeClaimSchema, UpdateSchema, focusTargets, recordChanges, recordUpdates, repeatedHook, retractionReason, threadFocus } from './threads.js';
-import { callWindow, datedPair, decisionCheck, DecisionSchema, directionViolations, keepLine, mistakenEndingCheck, paragraphToRepair, performedTurns, phraseCounts, questionAttribution, questionLimit, questionReviewSchema, refusal, refusalSuggestion, relativeDays, reviewedTopics, speakerSpelling, stopAtEnding, TopicSchema, topicChecks, trimEndingCue, unsupportedOutcome, type Violation } from './intent.js';
+import { callWindow, datedPair, decisionCheck, DecisionSchema, directionViolations, DisclosureSchema, disputedDisclosure, keepLine, mistakenEndingCheck, paragraphToRepair, performedTurns, phraseCounts, questionAttribution, questionLimit, questionReviewSchema, refusal, refusalSuggestion, relativeDays, reviewedTopics, speakerSpelling, stopAtEnding, TopicSchema, topicChecks, trimEndingCue, unsupportedOutcome, type Violation } from './intent.js';
 import { changedBinding } from './bindings.js';
 import { narrativeSpans, summaryNote, unansweredExcerpt, type Span } from './narration.js';
 import { selectFacts } from './selector.js';
@@ -634,6 +634,29 @@ async function checkScenePart(
   // 计划从不作为判断矛盾的资料。成稿取证要和计划分开保存。
   const mistakes = out.checks.filter((c) => mistakenEndingCheck(direction, fullScene, c) || dialogue?.misassigned(c));
   const checked = countIssues([...out.checks.filter((c) => !mistakes.includes(c)), ...topics, ...decisions], scene, reference);
+  // 不采纳初检对隐情来源的猜测。只有复核能引回同一句话，并明确说清它另有所指，
+  // 才撤掉这条指控。复核失败、无法归属、原话直接提到秘密都保留原判断。
+  if (scene === fullScene && checked.counted.length === 1) {
+    const issue = checked.counted[0]!;
+    const dispute = disputedDisclosure(direction, scene, issue);
+    if (dispute && dispute.fact.length <= LIMITS.scope && s.vars.direction!.includes(dispute.fact)
+      && s.vars.scene!.includes(dispute.evidence)) {
+      const prompt = fill(await loadPrompt(book, 'verify-disclosure'), {
+        direction: s.vars.direction!, scene: s.vars.scene!, line: dispute.evidence, scope: dispute.fact,
+      });
+      try {
+        const review = await llm.json({ step: 'verify-disclosure-' + step, prompt, temperature: 0.1, maxTokens: 460 }, DisclosureSchema, 0);
+        const quote = review.evidence.trim();
+        if (review.verdict === '另有所指' && quote.length >= 4 && dispute.evidence.includes(quote)
+          && review.received.trim() && !review.received.includes(dispute.secret)) {
+          checked.counted.length = 0;
+          mistakes.push({ fact: issue.fact, evidence: issue.evidence, reason: issue.claim, verdict: '矛盾' });
+        }
+      } catch (e) {
+        if (!(e instanceof LlmError)) throw e;
+      }
+    }
+  }
   // 通用校对有时引用完整方向，专题校对只引其中的限制。同一条越界台词只扣一次。
   if (limit && topics.length) {
     const phrases = topics.map((c) => normalize(c.evidence))

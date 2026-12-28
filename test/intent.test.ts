@@ -746,6 +746,53 @@ describe('对照场次计划验收', () => {
     expect(await book.state()).toEqual(emptyState());
   });
 
+  it.each([
+    ['另有所指', '纸质记录上只有一个签名', '纸质记录上', false],
+    ['可以得知', '桌上放着失踪者的相片', '纸质记录上', true],
+    ['不确定', '不确定', '纸质记录上', true],
+    ['另有所指', '纸质记录上只有一个签名', '这句并不存在', true],
+    ['另有所指', '她收到了一张照片', '纸质记录上', true],
+    ['另有所指', '', '纸质记录上', true],
+    ['坏回复', '', '', true],
+  ] as const)('独立复核间接泄密的台词，须有同一句证据方可排除误判 %s / %s / %s', async (verdict, received, quote, counted) => {
+    const fact = '林晚决定瞒住照片的事';
+    const evidence = '我记得档案里那份纸质记录上只有一个签名';
+    const scene = '林晚说：“' + evidence + '。”';
+    const issue = { fact, reason: '从她见过记录推断她暴露了来源', evidence, verdict: '矛盾' };
+    const llm = fake({ checks: [issue] }, { verdict, received, evidence: quote });
+    const result = await checkScene(await seed(0), llm, emptyState(), scene, 'check', cast, undefined, '', fact + '。');
+    expect(llm.calls[1]!.step).toBe('verify-disclosure-check');
+    expect(llm.calls[1]!.prompt).toContain(evidence);
+    expect(llm.calls[1]!.prompt).not.toContain(issue.reason);
+    expect(result.counted).toHaveLength(counted ? 1 : 0);
+    if (!counted) expect(result.dropped).toContainEqual(issue);
+  });
+
+  it.each([
+    ['我拿到照片了', '林晚说：“我拿到照片了。”'],
+    ['门外有人在等', '林晚说：“门外有人在等，他们也见过照片。”'],
+    ['我看见了那张旧相片', '林晚说：“我看见了那张旧相片。”\n小吴说：“我看见了那张旧相片。”'],
+    ['林晚递出那张相片', '林晚递出那张相片。'],
+  ])('直接点名秘密、引文不唯一或叙述动作，不让二次判断豁免 %s', async (evidence, scene) => {
+    const fact = '林晚不透露照片的事';
+    const llm = fake({ checks: [{ fact, reason: '泄密', evidence, verdict: '矛盾' }] });
+    const result = await checkScene(await seed(0), llm, emptyState(), scene, 'check', cast, undefined, '', fact);
+    expect(llm.calls).toHaveLength(1);
+    expect(result.counted).toHaveLength(1);
+  });
+
+  it('换称谓泄密，独立复核指出暗指的东西后仍不能保存', async () => {
+    const fact = '林晚决定瞒住照片的事';
+    const evidence = '那张合影就在这里';
+    const book = await seed(0);
+    const llm = fake(plan, await fixture() + '\n林晚说：“' + evidence + '。”', {
+      checks: [{ fact, reason: '合影就是她不该透露的东西', evidence, verdict: '矛盾' }] },
+      { received: '林晚手里有合影', verdict: '可以得知', evidence });
+    await expect(writeNextScene(book, llm, { direction: fact })).rejects.toThrow('合影就是她不该透露的东西');
+    expect(llm.calls.at(-1)!.step).toBe('verify-disclosure-check-1');
+    expect((await book.state()).scenes).toEqual([]);
+  });
+
   it('校对指出追问越界，整场重写可以舍弃计划中引向另一件事的铺垫', async () => {
     const direction = '林晚只问值班记录。';
     const setup = await fixture();
