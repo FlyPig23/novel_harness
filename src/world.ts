@@ -347,9 +347,18 @@ export function checkFact(state: State, source: Source, candidate: FactClaim, re
     }
   }
   const { evidence, origin } = proof;
-  if ((!candidate.kind || candidate.kind === 'world') && subjectPronoun.test(initial) && evidence === initial
-    && state.characters.some((c) => formsOf(c).some((n) => text.startsWith(n)))) {
-    return reject('原句只用代词，找不到唯一对应的主语');
+  if ((!candidate.kind || candidate.kind === 'world') && subjectPronoun.test(initial) && evidence === initial) {
+    const actor = state.characters.flatMap(formsOf).find((n) => text.startsWith(n));
+    if (actor) {
+      // 代词后的内容逐字一致，仍可按原句查回档案号等细节。舍弃模型补出的人名，不能用它替代任何旧事实。
+      const bare = (s: string) => s.replace(/[。！？!?]$/u, '');
+      const verbatim = bare(text.slice(actor.length)) === bare(initial.replace(subjectPronoun, ''));
+      if (!candidate.replaces && verbatim && initial.length <= 100 && modality(source, origin, evidence) === 'world') {
+        reject('原句只用代词，保留未证实的原话，不认定主语');
+        return { text: evidence, ...proof, scene: source.index, kind: 'uncertain' };
+      }
+      return reject('原句只用代词，找不到唯一对应的主语');
+    }
   }
   if (quantityConflict(text, evidence)) return reject('数量和所引原文对不上');
   if (!commonPhrase(text, evidence) || ((!candidate.kind || candidate.kind === 'world') && entityMismatch(state, text, evidence, verified))) return reject('人物或内容和所引原文对不上');

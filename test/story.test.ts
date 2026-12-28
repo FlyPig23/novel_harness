@@ -648,9 +648,29 @@ describe('别名和没有说全的证据', () => {
     ] as const) {
       for (const evidence of [action, before + action]) {
         const fact = checkFact(state, origin(before + action), { text: owner + action.slice(1), kind: 'world', evidence }, [], true);
-        expect(fact?.evidence).toBe(ok ? before + action : undefined);
+        if (ok) expect(fact).toMatchObject({ kind: 'world', evidence: before + action });
+        else if (evidence === action) expect(fact).toMatchObject({ kind: 'uncertain', text: action, evidence: action });
+        else expect(fact).toBeUndefined();
       }
     }
+  });
+
+  it('未证实的代词线索不进事实区，不准替代旧记录，也不能让被拒的主语借摘要回来', async () => {
+    const book = await seed();
+    const evidence = '她读到档案号4027';
+    const text = '林晚读到档案号4027';
+    const raw = '林晚推开了门。\n' + evidence + '。';
+    const proposal = { text, evidence };
+    const data = extract({ characters: people, facts: [proposal], summary: text });
+    const { next } = await save(book, raw, data, []);
+    const memory = await Memory.load(book, next);
+    expect(next.facts).toHaveLength(1);
+    expect(next.facts[0]).toMatchObject({ text: evidence, evidence, kind: 'uncertain' });
+    expect(next.scenes.at(-1)?.summary).not.toContain(text);
+    expect(memory.facts.items).toHaveLength(0);
+    expect(memory.perspectives.items[0]?.line).toContain('未证实：' + evidence);
+    expect(checkFact(next, origin(raw), { ...proposal, replaces: 'F0' }, [], true)).toBeUndefined();
+    expect(checkFact(next, origin(raw), { ...proposal, text: '林晚销毁档案号4027' }, [], true)).toBeUndefined();
   });
 
   it('连续的同一代词、承接上句的结果和点明身份的前句可以一起定位', () => {
