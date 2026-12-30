@@ -8,14 +8,33 @@ import { modality, omittedDenial, prospective, relatedActor, type Source } from 
 type Proof = { origin: Origin; evidence: string };
 
 const wh = /(?:for what reason|for whom|by whom|at what time|on what date|in what way|who(?:m|se)?|where|when|why|what|which|how|whether)\b/i;
-const asks = new RegExp('^(?:' + wh.source + '|(?:did|does|do|is|are|was|were|has|had|have|can|could|will|would)\\b)', 'i');
-const questionBreak = new RegExp(/[?;]\s*(?:(?:and|but)\s+)?(?=\w)/.source + '|'
-  + /(?:,\s*(?:(?:and|but)\s+)?|\s+and\s+)/.source + '(?=' + wh.source + ')', 'i');
+const auxiliary = /^(?:did|does|do|is|are|was|were|has|had|have|can|could|will|would)\b\s*/i;
+const startsQuestion = new RegExp('^' + wh.source, 'i');
+const questionBreak = /[?;,]\s*(?:(?:and|but)\s+)?|\s+(?:and|but)\s+/gi;
+
+// A second auxiliary needs its own subject. "and was seen" continues the
+// original question, while "and was she seen" opens a separate one.
+function invertedQuestion(part: string) {
+  const aux = auxiliary.exec(part);
+  if (!aux) return false;
+  const rest = part.slice(aux[0].length);
+  return /^(?:[A-Z][\p{L}'’-]*|he|she|it|they|we|you|there|anyone|someone|everyone|nobody|either|both|neither)\s+\p{L}/u.test(rest)
+    || /^(?:the|a|an|this|that|these|those|his|her|their|my|our|your|its)\s+\p{L}+\s+\p{L}/iu.test(rest);
+}
+
 export function englishQuestions(text: string) {
-  // Split only at the start of another question. Keep lists ("Mara and Ben") intact.
-  const parts = text.split(questionBreak)
-    .map((p) => p.trim()).filter(Boolean);
-  if (parts.length < 2 || parts.length > 6 || !parts.every((p) => asks.test(p))) return [text];
+  const parts: string[] = [];
+  let start = 0;
+  for (const match of text.matchAll(questionBreak)) {
+    const end = match.index + match[0].length;
+    const next = text.slice(end);
+    const independent = /^[?;]/.test(match[0]) ? auxiliary.test(next) : invertedQuestion(next);
+    if (!startsQuestion.test(next) && !independent) continue;
+    parts.push(text.slice(start, match.index).trim());
+    start = end;
+  }
+  parts.push(text.slice(start).trim());
+  if (parts.length < 2 || parts.length > 6 || !parts.every((p) => startsQuestion.test(p) || auxiliary.test(p))) return [text];
   return parts;
 }
 
@@ -141,6 +160,7 @@ const prospectiveResult = /\b(?:in order to|so (?:as to|that)|hoping to|aim(?:ed
 const deniedLink = /(?:\b(?:not|never|cannot|nor|neither|hardly)|n['’]t)\s+(?:actually |directly |really |have |be |been )*(?:because|due to|the (?:reason|cause)|therefore|consequently|as a result|caus\w*|lead to|led to|prompt\w*|trigger\w*|result\w* (?:in|from)|forc\w*|make|made|mean)\b|\b(?:unrelated to|had nothing to do with|independently of|unaffected by|no (?:causal )?(?:connection|link)|no effect)\b/i;
 const punctuation = /^[\s.,!?:;—–-]+|[,:;\s]+$/gu;
 const connector = (pattern: RegExp) => new RegExp('^(?:' + pattern.source + ')$', 'i');
+const reasons = new RegExp(reason.source, 'gi');
 const joinsReason = connector(reason);
 const joinsConsequence = connector(consequence);
 const joinsAction = connector(forward);
@@ -172,6 +192,24 @@ export function englishExplanation(line: string) {
     && !/\b(?:denied|false|falsified|disproved|debunked|unconfirmed|ruled out|refuted|speculated)\b/i.test(line);
 }
 
+/** An obligation ("had to stop") can point back to the preceding event,
+ * unless the sentence itself names a different cause. Include any words
+ * the extractor clipped after the result, stopping at the sentence boundary. */
+function otherReason(source: Source, cause: string, effect: Proof, prefix: string) {
+  const end = effect.origin.end - source.offset;
+  const tail = /[.!?;]\s*$/.test(effect.evidence) ? ''
+    : source.text.slice(end, end + 280).split(/[.!?;\r\n]/, 1)[0]!;
+  const line = prefix + effect.evidence + tail;
+  if (deniedLink.test(line)) return true;
+  for (const link of line.matchAll(reasons)) {
+    const named = line.slice(link.index + link[0].length).split(/[,;.!?\r\n]/, 1)[0]!.trim();
+    if (/^(?:this|that|it)$/i.test(named)) continue;
+    const terms = new Set(subjectsRemoved(cause, []));
+    if (!subjectsRemoved(named, []).some((term) => terms.has(term))) return true;
+  }
+  return false;
+}
+
 /** Use both quoted spans plus the actual connector in the manuscript. A model
  * may quote either side without "because", e.g. "B happened because A did". */
 export function englishCausality(source: Source, cause: Proof, effect: Proof, earlier: boolean) {
@@ -184,7 +222,9 @@ export function englishCausality(source: Source, cause: Proof, effect: Proof, ea
   const beforeA = earlier ? '' : prefix(cause);
   const beforeB = prefix(effect);
   const joined = (earlier ? a + '\n' + beforeB + b : prefix(left) + left.evidence + gap + right.evidence);
-  if (prospective.test(joined) || prospectiveResult.test(joined) || deniedLink.test(joined)
+  // Will and May are also names. A modal cannot govern a past-tense verb.
+  const action = joined.replace(/\b(?:May|Will)(?=\s+(?:(?:therefore|thus|then|consequently|finally)\s+)?(?:[a-z]+ed|was|did|knew|hid|held|kept|had|gave|took|saw|left|went|came|fell|broke|lost|stole|wrote|bought|heard|told|said)\b)/g, 'she');
+  if (prospective.test(action) || prospectiveResult.test(action) || deniedLink.test(joined)
     || /\b(?:if|unless|maybe|perhaps|probably|possibly|supposedly|allegedly)\b/i.test(joined)) return false;
   if (omittedDenial.test(beforeA) || omittedDenial.test(beforeB)) return false;
   // Do not bridge another independent event to steal its "therefore".
@@ -207,6 +247,7 @@ export function englishCausality(source: Source, cause: Proof, effect: Proof, ea
     && [first, last].every((mode) => mode === 'claim' || mode === 'world' || mode === 'belief')) return true;
   if (first !== 'world' || last !== 'world') return false;
   const result = (between + ' ' + b).trimStart();
+  if (otherReason(source, a, effect, earlier ? beforeB : '')) return false;
   if (reference.test(result)) return true;
   if (startsWithReason.test(result)) {
     // For a distant scene the provided effect may repeat the cause first.

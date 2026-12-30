@@ -35,7 +35,7 @@ bin/nh serve ./my-book
 
 Open the URL printed in the terminal. Try `Lin Wan finds a photograph in her father's coat pocket.` Then ask `Where did Lin Wan find the photograph?`
 
-The **English / 简体中文** button changes the interface. **Book language** sets the language for new scenes, story records and answers. Existing prose stays as written. Use `--language zh` for a Chinese book.
+The **English / 简体中文** button switches the editor, including progress updates and error messages. **Book language** sets the language for new scenes, story records and answers. Existing prose stays as written. Use `--language zh` for a Chinese book.
 
 <details>
 <summary>Open an existing English manuscript</summary>
@@ -69,6 +69,8 @@ bin/nh export ./my-book -o manuscript.txt
 
 <details>
 <summary>Optional settings and model servers</summary>
+
+To check an English draft for repetition, run `bin/nh check draft.txt --language en`. To compare the harness with a model writing from the full manuscript, run `bin/nh eval ./results --seed opening.txt --facts notes.md --language en --model YOUR_MODEL`. Open `results/report.html` to see the comparison.
 
 For a 32K context window, set `OLLAMA_CONTEXT_LENGTH=32768` before starting Ollama. If you edit files in `scenes/` directly, run `bin/nh rebuild-memory ./my-book` to refresh the records.
 

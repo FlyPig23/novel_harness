@@ -8,7 +8,7 @@ import { findCharacter, formsOf } from './relations.js';
 import { bigrams, type Memory } from './retrieve.js';
 import { checkFact } from './world.js';
 import { english, englishClauses, englishTerms, hasName } from './english-evidence.js';
-import { directKnowledgeTopic, explicitKnowledge } from './english-memory.js';
+import { directKnowledgeTopic, explicitKnowledge, limitedKnowledge } from './english-memory.js';
 
 const knowledge = /^(?:是否|已经|是|怎么|如何|从哪[儿里]|到底|当时|早就|真的|还|不|并不|才|才会){0,4}(?:知道|知情|知晓|得知|获悉|确认)/u;
 const knowledgeEn = /^\s+(?:(?:still|already|ever|then|finally|now|not|had|has|have|was|is|were|really|actually|yet)\s+)*(?:know[s]?|known|knew|hear[d]?|learn(?:ed|t)?|aware|unaware|find out|found out|discover(?:ed)?)\b/i;
@@ -108,7 +108,7 @@ export async function answerWithEvidence(book: Book, llm: Llm, state: State, sec
     const proof = linked && sameSceneText(meta, text) && checkFact(state, {
       text, index: meta.index, revision: sceneRevision(meta), offset: 0, spans: narrativeSpans(text),
     }, { text: evidence, evidence, kind, holder: name }, []);
-    if (proof && proof.kind === kind) {
+    if (proof && proof.kind === kind && !(en && kind === 'knows' && limitedKnowledge(evidence))) {
       if (en) return name + (kind === 'knows' ? ' knew.' : ' was unaware.') + '\nScene ' + meta.index + ' — “' + proof.evidence + '”';
       return name + (kind === 'knows' ? '已知情。' : '当时并不知情。') + '\n第' + meta.index + '场原文“' + proof.evidence + '”';
     }

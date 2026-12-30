@@ -264,10 +264,12 @@ const BARE = new RegExp(
 export function requestedLorePairs(entries: LoreEntry[], directions: string, authored = ''): LoreConflict[] {
   const allowed = new Map<string, LoreConflict>();
   const forbidden = new Set<string>();
+  const englishBan = /\b(?:do not|don['’]t|shouldn['’]t|mustn['’]t|must not|should not|cannot|can['’]t|never|avoid|forbid|forbidden|without|no|keep\b[^.!?\n]{0,120}\b(?:away from|separate from|apart)|leave out|exclude)\b/;
+  const englishTogether = /\b(?:same paragraph|together|co[- ]?occur|either of them|the following|these two|like this)\b/;
   const prohibition = /不要|不能|不可|不许|不准|不得|不应|不该|绝不|禁止|严禁|避免|切忌|务必别|千万别|勿|别(?:再|把|将|让|写|用|提|放|出现|描写|安排)/;
-  for (const sentence of directions.split(/[。！？!?；;\r\n]+/)) {
+  for (const sentence of directions.split(/[。！？!?；;\r\n]+|\.(?=\s|$)/)) {
     const parts = sentence.split(/[，,]/).map(low);
-    const negativeClauses = parts.map((part, at) => ({ part, at })).filter(({ part }) => prohibition.test(part));
+    const negativeClauses = parts.map((part, at) => ({ part, at })).filter(({ part }) => prohibition.test(part) || englishBan.test(part));
     for (const hit of loreConflicts(entries, sentence)) {
       const key = `${hit.name}\u0000${hit.term}`;
       const term = low(hit.term);
@@ -276,7 +278,7 @@ export function requestedLorePairs(entries: LoreEntry[], directions: string, aut
       let last = -1;
       if (negativeClauses.length) parts.forEach((part, at) => { if (part.includes(term) || part.includes(trigger)) last = at; });
       const disallowed = negativeClauses.some(({ part, at }) => part.includes(term) || part.includes(trigger)
-        || /同段|同一段|同时出现|写在一起|放在一起|这样写/.test(part) || BARE.test(part) || (at < last && AHEAD.test(part)));
+        || englishTogether.test(part) || /同段|同一段|同时出现|写在一起|放在一起|这样写/.test(part) || BARE.test(part) || (at < last && AHEAD.test(part)));
       if (disallowed) forbidden.add(key);
       else if (!allowed.has(key)) allowed.set(key, hit);
     }

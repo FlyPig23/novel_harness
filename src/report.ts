@@ -1,9 +1,9 @@
 /** 评测报告：汇总表、趋势、三张折线图（SVG）、每轮明细和裁判找到的矛盾。 */
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { Book } from './book.js';
+import { Book, type Language } from './book.js';
 import { loadPrompt, promptCap } from './context.js';
-import { ARM_NAMES, type Arm, type EvalMeta, type RoundResult } from './eval.js';
+import { armName, type Arm, type EvalMeta, type RoundResult } from './eval.js';
 
 /** 色板来自 dataviz 参考色板的前两个槽位，浅色和深色背景都通过了校验。 */
 const COLORS: Record<Arm, { light: string; dark: string }> = {
@@ -12,7 +12,7 @@ const COLORS: Record<Arm, { light: string; dark: string }> = {
 };
 const ARMS: Arm[] = ['harness', 'baseline'];
 
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
 const num = (x: number) => Math.round(x).toLocaleString('en-US');
 const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : NaN);
@@ -27,12 +27,15 @@ export interface Series { arm: Arm; values: number[] }
 
 /** 单个 y 轴的折线图。图例始终显示；两条线的末端分得开时再加线尾标注。 */
 export function lineChart(o: {
+  language?: Language;
   title: string; unit: string; series: Series[]; format: (v: number) => string;
   /** 数值都是整数（条数）：纵轴取 4 的倍数，四等分的刻度才都是整数，标签和网格线对得上 */
   integer?: boolean;
   /** 一条水平参考线，比如 harness 单次输入的上限 */
   ref?: { value: number; label: string };
 }): string {
+  const lang = o.language ?? 'zh';
+  const en = lang === 'en';
   const W = 680, H = 320, L = 64, R = 120, T = 72, B = 44;
   const pw = W - L - R, ph = H - T - B;
   const rounds = Math.max(1, ...o.series.map((s) => s.values.length));
@@ -44,10 +47,13 @@ export function lineChart(o: {
 
   const grid = ticks.map((t) => `<line class="grid" x1="${L}" x2="${L + pw}" y1="${y(t)}" y2="${y(t)}"/>`
     + `<text class="muted" x="${L - 8}" y="${y(t) + 4}" text-anchor="end">${esc(o.format(t))}</text>`).join('');
-  const xLabels = Array.from({ length: rounds }, (_, i) => `<text class="muted" x="${x(i)}" y="${T + ph + 20}" text-anchor="middle">${i + 1}</text>`).join('');
+  const stride = Math.ceil(rounds / 13);
+  const xLabels = Array.from({ length: rounds }, (_, i) => i % stride && i !== rounds - 1 ? '' : `<text class="muted" x="${x(i)}" y="${T + ph + 20}" text-anchor="middle">${i + 1}</text>`).join('');
   const lines = o.series.map((s) => {
     const pts = s.values.map((v, i) => `${x(i)},${y(v)}`).join(' ');
-    const dots = s.values.map((v, i) => `<circle class="dot-${s.arm}" cx="${x(i)}" cy="${y(v)}" r="4"><title>${esc(`${ARM_NAMES[s.arm]} · 第 ${i + 1} 轮：${o.format(v)}${o.unit}`)}</title></circle>`).join('');
+    const describe = (v: number, i: number) => en ? `${armName(s.arm, lang)} · Round ${i + 1} · ${o.format(v)}${o.unit}`
+      : `${armName(s.arm, lang)} · 第 ${i + 1} 轮：${o.format(v)}${o.unit}`;
+    const dots = s.values.map((v, i) => `<circle class="dot-${s.arm}" cx="${x(i)}" cy="${y(v)}" r="4"><title>${esc(describe(v, i))}</title></circle>`).join('');
     return `<polyline class="line-${s.arm}" points="${pts}"/>${dots}`;
   }).join('');
 
@@ -55,14 +61,14 @@ export function lineChart(o: {
   const ends = o.series.filter((s) => s.values.length).map((s) => ({ s, yy: y(s.values.at(-1)!) }));
   const separated = ends.length < 2 || Math.abs(ends[0]!.yy - ends[1]!.yy) >= 16;
   const endLabels = separated ? ends.map(({ s, yy }) =>
-    `<text class="secondary" x="${x(s.values.length - 1) + 10}" y="${yy + 4}">${esc(ARM_NAMES[s.arm])} ${esc(o.format(s.values.at(-1)!))}</text>`).join('') : '';
+    `<text class="secondary" x="${x(s.values.length - 1) + 10}" y="${yy + 4}">${esc(armName(s.arm, lang))} ${esc(o.format(s.values.at(-1)!))}</text>`).join('') : '';
   const ref = o.ref
     ? `<line class="ref" x1="${L}" x2="${L + pw}" y1="${y(o.ref.value)}" y2="${y(o.ref.value)}"/>`
       + `<text class="muted" x="${L + 6}" y="${y(o.ref.value) - 6}">${esc(o.ref.label)}</text>`
     : '';
   const legend = o.series.map((s, i) =>
     `<line class="line-${s.arm}" x1="${L + i * 140}" x2="${L + i * 140 + 18}" y1="50" y2="50"/>`
-    + `<text class="secondary" x="${L + i * 140 + 24}" y="54">${esc(ARM_NAMES[s.arm])}</text>`).join('');
+    + `<text class="secondary" x="${L + i * 140 + 24}" y="54">${esc(armName(s.arm, lang))}</text>`).join('');
 
   const css = (mode: 'light' | 'dark') => ARMS.map((a) => `.line-${a}{stroke:${COLORS[a][mode]}}.dot-${a}{fill:${COLORS[a][mode]}}`).join('');
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${esc(o.title)}">
@@ -79,7 +85,7 @@ circle{stroke:var(--surface);stroke-width:2}
 <text class="title" x="${L}" y="28">${esc(o.title)}</text>
 ${legend}${grid}
 <line class="axis" x1="${L}" x2="${L + pw}" y1="${y(0)}" y2="${y(0)}"/>
-${xLabels}<text class="muted" x="${L + pw}" y="${H - 6}" text-anchor="end">轮次</text>
+${xLabels}<text class="muted" x="${L + pw}" y="${H - 6}" text-anchor="end">${en ? 'Round' : '轮次'}</text>
 ${ref}${lines}${endLabels}
 </svg>
 `;
@@ -88,144 +94,200 @@ ${ref}${lines}${endLabels}
 const by = (results: RoundResult[], arm: Arm) => results.filter((r) => r.arm === arm).sort((a, b) => a.round - b.round);
 const cumulative = (xs: number[]) => xs.reduce<number[]>((acc, v) => [...acc, (acc.at(-1) ?? 0) + v], []);
 
-/** harness 写作中的一致性检查：每轮写了几版、检查结果，以及被拦下重写时裁判对第一版和最终稿的判断。 */
-function consistencySection(rows: RoundResult[]): string {
+/** Render Markdown and a self-contained, script-free HTML file from the same
+ * labels and values. Model output is text, never a fragment of HTML. */
+class Report {
+  private md: string[] = [];
+  private html: string[] = [];
+
+  constructor(readonly language: Language, readonly title: string) { this.heading(title, 1); }
+
+  heading(value: string, level = 2) {
+    this.md.push('#'.repeat(level) + ' ' + value);
+    this.html.push(`<h${level}>${esc(value)}</h${level}>`);
+  }
+
+  paragraph(value: string) {
+    this.md.push(value);
+    this.html.push('<p>' + esc(value) + '</p>');
+  }
+
+  list(lines: string[]) {
+    this.md.push(lines.map((s) => '- ' + s).join('\n'));
+    this.html.push('<ul>' + lines.map((s) => '<li>' + esc(s) + '</li>').join('') + '</ul>');
+  }
+
+  chart(file: string, title: string, svg: string) {
+    this.md.push(`![${title}](charts/${file})`);
+    this.html.push('<figure>' + svg + '</figure>');
+  }
+
+  table(head: string[], rows: (string | number)[][]) {
+    const line = (values: (string | number)[]) => '| ' + values.map((v) => String(v).replaceAll('|', '\\|').replace(/\r?\n/g, ' ')).join(' | ') + ' |';
+    this.md.push([line(head), '|' + '---|'.repeat(head.length), ...rows.map(line)].join('\n'));
+    const body = rows.map((r) => '<tr>' + r.map((v) => '<td>' + esc(String(v)) + '</td>').join('') + '</tr>').join('');
+    this.html.push('<div class="scroll"><table><thead><tr>' + head.map((v) => '<th scope="col">' + esc(v) + '</th>').join('')
+      + '</tr></thead><tbody>' + body + '</tbody></table></div>');
+  }
+
+  async write(outDir: string) {
+    const path = join(outDir, 'report.md');
+    const html = `<!doctype html>
+<html lang="${this.language === 'en' ? 'en' : 'zh-CN'}"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${esc(this.title)}</title>
+<style>
+:root{color-scheme:light dark;--paper:#fcfcfb;--ink:#222220;--rule:#deded9;--sub:#55554e;--accent:#2563a4}
+@media(prefers-color-scheme:dark){:root{--paper:#1a1a19;--ink:#f0efec;--rule:#393938;--sub:#c3c2b7;--accent:#78b6ff}}
+body{background:var(--paper);color:var(--ink);font:16px/1.65 system-ui,sans-serif;margin:0 auto;padding:4vw;max-width:980px}
+h1{font-size:clamp(2rem,5vw,3rem);line-height:1.1;letter-spacing:-.035em}h2{margin-top:2em}h3{color:var(--accent)}
+p,li{max-width:80ch;color:var(--sub);overflow-wrap:anywhere}li+li{margin-top:.55em}
+.scroll{overflow-x:auto}table{width:100%;border-collapse:collapse;text-align:right;font-size:.91rem;font-variant-numeric:tabular-nums}
+th,td{padding:.62em .85em;border-bottom:1px solid var(--rule)}th:first-child,td:first-child{text-align:left}th{color:var(--accent)}
+figure{margin:1.25rem 0;overflow:auto;break-inside:avoid}figure svg{display:block;width:100%;height:auto;max-width:780px;min-width:530px}
+</style></head><body><main>${this.html.join('\n')}</main></body></html>\n`;
+    await Promise.all([writeFile(path, this.md.join('\n\n') + '\n'), writeFile(join(outDir, 'report.html'), html)]);
+    return path;
+  }
+}
+
+function consistencySection(report: Report, rows: RoundResult[]) {
   const withDrafts = rows.filter((r) => r.drafts);
-  if (!withDrafts.length) return '';
-  const fmtDrafts = (r: RoundResult) => r.drafts!.map((d) =>
-    d.checkIssues === null ? `第 ${d.attempt} 版：${d.problems.join('、') || '未检查'}` : `第 ${d.attempt} 版：${d.checkIssues ? `矛盾 ${d.checkIssues} 处` : '通过'}`).join('；');
+  if (!withDrafts.length) return;
+  const en = report.language === 'en';
+  const fmtDrafts = (r: RoundResult) => r.drafts!.map((d) => {
+    if (en) return `Draft ${d.attempt} · ` + (d.checkIssues === null ? d.problems.join(', ') || 'Unchecked'
+      : d.checkIssues ? `${d.checkIssues} flagged` : 'Passed');
+    return d.checkIssues === null ? `第 ${d.attempt} 版：${d.problems.join('、') || '未检查'}` : `第 ${d.attempt} 版：${d.checkIssues ? `矛盾 ${d.checkIssues} 处` : '通过'}`;
+  }).join(en ? ' / ' : '；');
   const caught = withDrafts.filter((r) => (r.drafts![0]?.checkIssues ?? 0) > 0);
   const paired = withDrafts.filter((r) => r.firstDraftIssues);
   const firstSum = paired.reduce((n, r) => n + r.firstDraftIssues!.length, 0);
   const finalSum = paired.reduce((n, r) => n + r.issues.length, 0);
-  const remaining = withDrafts.filter((r) => { const d = r.drafts!.find((x) => x.attempt === r.chosenAttempt); return (d?.checkIssues ?? 0) > 0; }).length;
-  return `## 写作中的一致性检查（harness）
-
-- 第一版被一致性检查拦下：${caught.length} / ${withDrafts.length} 轮。
-- 最终保存的版本仍被检查认为有矛盾：${remaining} 轮（重写次数用完了，选了问题最少的一版）。
-- 最终稿不是第一版的 ${paired.length} 轮里，裁判对第一版判出 ${firstSum} 条矛盾，对最终稿判出 ${finalSum} 条。
-
-| 轮 | 各版检查结果 | 用了第几版 | 裁判：第一版 → 最终稿 |
-|---|---|---|---|
-${withDrafts.map((r) => `| ${r.round} | ${fmtDrafts(r)} | ${r.chosenAttempt} | ${r.firstDraftIssues ? `${r.firstDraftIssues.length} → ${r.issues.length}` : '-'} |`).join('\n')}
-
-`;
+  const remaining = withDrafts.filter((r) => (r.drafts!.find((x) => x.attempt === r.chosenAttempt)?.checkIssues ?? 0) > 0).length;
+  report.heading(en ? 'Harness continuity checks' : '写作中的一致性检查（harness）');
+  report.list(en ? [
+    `The checker flagged the first draft in ${caught.length} of ${withDrafts.length} rounds.`,
+    `${remaining} saved drafts still had continuity warnings.`,
+    `Across ${paired.length} revised rounds, the judge found ${firstSum} contradictions in first drafts and ${finalSum} in final drafts.`,
+  ] : [
+    `第一版被一致性检查拦下：${caught.length} / ${withDrafts.length} 轮。`,
+    `最终保存的版本仍被检查认为有矛盾：${remaining} 轮。`,
+    `最终稿不是第一版的 ${paired.length} 轮里，裁判对第一版判出 ${firstSum} 条矛盾，对最终稿判出 ${finalSum} 条。`,
+  ]);
+  report.table(en ? ['Round', 'Checks by draft', 'Saved draft', 'Judge · first → final'] : ['轮', '各版检查结果', '用了第几版', '裁判：第一版 → 最终稿'],
+    withDrafts.map((r) => [r.round, fmtDrafts(r), r.chosenAttempt ?? '-', r.firstDraftIssues ? `${r.firstDraftIssues.length} → ${r.issues.length}` : '-']));
 }
 
 export async function writeReport(outDir: string, meta: EvalMeta, results: RoundResult[]): Promise<string> {
+  const language = meta.language ?? 'zh';
+  const en = language === 'en';
   const arms = ARMS.filter((a) => results.some((r) => r.arm === a));
   const rows = Object.fromEntries(arms.map((a) => [a, by(results, a)])) as Record<Arm, RoundResult[]>;
+  const names = arms.map((a) => armName(a, language));
   await mkdir(join(outDir, 'charts'), { recursive: true });
-  // harness 单次调用输入的上限：各个模板算出的上限里取最大值
   const home = new Book(outDir);
-  const cap = Math.max(...(await Promise.all(['plan', 'write', 'check', 'extract'].map(async (n) => promptCap(await loadPrompt(home, n))))));
-
-  const charts = [
-    {
-      file: 'prompt-size.svg', title: '单次调用的最大输入（字）', unit: ' 字', format: num,
-      pick: (r: RoundResult[]) => r.map((x) => x.maxPromptChars),
-    },
-    {
-      file: 'overlap.svg', title: '和前文的重合（越低越好）', unit: '', format: (v: number) => pct(v),
-      pick: (r: RoundResult[]) => r.map((x) => x.overlapPrev),
-    },
-    {
-      file: 'issues.svg', title: '累计和设定矛盾的条数（越低越好）', unit: ' 条', format: (v: number) => String(Math.round(v)), integer: true,
-      pick: (r: RoundResult[]) => cumulative(r.map((x) => x.issues.length)),
-    },
-  ];
-  for (const c of charts) {
-    const svg = lineChart({
-      title: c.title, unit: c.unit, format: c.format, series: arms.map((a) => ({ arm: a, values: c.pick(rows[a]) })),
-      ...('integer' in c && c.integer ? { integer: true } : {}),
-      ...(c.file === 'prompt-size.svg' && arms.includes('harness') ? { ref: { value: cap, label: `harness 单次输入的上限：${num(cap)} 字` } } : {}),
-    });
-    await writeFile(join(outDir, 'charts', c.file), svg);
+  const cap = Math.max(...(await Promise.all(['plan', 'write', 'check', 'extract'].map(async (n) => promptCap(await loadPrompt(home, n, language))))));
+  const report = new Report(language, en ? 'Evaluation report' : '评测报告');
+  const started = meta.startedAt.slice(0, 16).replace('T', ' ');
+  report.paragraph(en
+    ? `${meta.model} · Opening of ${num(meta.seedChars)} characters · Target of ${num(meta.sceneChars)} characters per round · ${meta.rounds} planned rounds · ${started} UTC`
+    : `模型 ${meta.model}｜开头 ${meta.seedChars} 字｜每轮目标 ${meta.sceneChars} 字｜计划 ${meta.rounds} 轮｜开始于 ${started} UTC`);
+  report.paragraph(en ? 'Both methods use the same opening and model. Only the judge sees the reference facts. Length targets exclude whitespace.'
+    : '两组使用同一个开头、同一个模型。设定表只给裁判，用来找矛盾。');
+  const setup = meta.harnessImport;
+  if (setup) report.paragraph(en
+    ? `The harness imported the opening in ${setup.calls} calls and ${(setup.ms / 1000).toFixed(0)} seconds. The figures below exclude that step.`
+    : `harness 组开始前导入开头用了 ${setup.calls} 次调用、${(setup.ms / 1000).toFixed(0)} 秒，没有计入下面的表。`);
+  if (meta.rejudging) report.paragraph(en ? 'Rejudging is incomplete. Finish it before comparing the results.' : '重评尚未完成，请完成后再比较两组数据。');
+  if (!arms.length) {
+    report.paragraph(en ? 'No completed rounds yet.' : '还没有完成的轮次。');
+    return report.write(outDir);
   }
 
-  const col = (f: (r: RoundResult[]) => string) => arms.map((a) => f(rows[a])).join(' | ');
-  const head = `| 指标 | ${arms.map((a) => ARM_NAMES[a]).join(' | ')} |\n|---|${arms.map(() => '---').join('|')}|`;
-  const summary = [
-    head,
-    `| 完成轮数 | ${col((r) => String(r.length))} |`,
-    `| 平均字数偏差 | ${col((r) => pct(mean(r.map((x) => x.lengthDev))))} |`,
-    `| 平均内部重复 | ${col((r) => pct(mean(r.map((x) => x.selfRepeat))))} |`,
-    `| 平均和前文重合 | ${col((r) => pct(mean(r.map((x) => x.overlapPrev))))} |`,
-    `| 平均用词多样性（不重复的 4 字片段占比） | ${col((r) => pct(mean(r.map((x) => x.distinct4))))} |`,
-    `| 正文以外的话（轮数） | ${col((r) => String(r.filter((x) => x.metaText).length))} |`,
-    `| 和设定矛盾（条，均有原文依据） | ${col((r) => String(r.reduce((n, x) => n + x.issues.length, 0)))} |`,
-    `| 其中超自然 | ${col((r) => String(r.reduce((n, x) => n + x.issues.filter((i) => i.type === '超自然').length, 0)))} |`,
-    `| 单次调用最大输入：第 1 轮 → 最后一轮（字） | ${col((r) => (r.length ? `${num(r[0]!.maxPromptChars)} → ${num(r.at(-1)!.maxPromptChars)}` : '-'))} |`,
-    `| 每轮调用次数 | ${col((r) => mean(r.map((x) => x.calls)).toFixed(1))} |`,
-    `| 每轮平均耗时 | ${col((r) => `${(mean(r.map((x) => x.ms)) / 1000).toFixed(0)} 秒`)} |`,
-    `| 输入 / 输出 token 合计 | ${col((r) => `${num(r.reduce((n, x) => n + x.inputTokens, 0))} / ${num(r.reduce((n, x) => n + x.outputTokens, 0))}`)} |`,
-  ].join('\n');
-
+  const metric = (label: string, f: (r: RoundResult[]) => string | number) => [label, ...arms.map((a) => f(rows[a]))];
+  const seconds = en ? ' s' : ' 秒';
+  const supernatural = (type: string) => type === 'supernatural' || type === '超自然';
+  report.heading(en ? 'Summary' : '汇总');
+  report.table([en ? 'Metric' : '指标', ...names], [
+    metric(en ? 'Completed rounds' : '完成轮数', (r) => r.length),
+    metric(en ? 'Mean deviation from target length' : '平均字数偏差', (r) => pct(mean(r.map((x) => x.lengthDev)))),
+    metric(en ? 'Mean repetition within scenes' : '平均内部重复', (r) => pct(mean(r.map((x) => x.selfRepeat)))),
+    metric(en ? 'Mean overlap with earlier text' : '平均和前文重合', (r) => pct(mean(r.map((x) => x.overlapPrev)))),
+    metric(en ? 'Mean share of distinct four-character sequences' : '平均用词多样性（不重复的 4 字片段占比）', (r) => pct(mean(r.map((x) => x.distinct4)))),
+    metric(en ? 'Rounds with commentary outside the story' : '正文以外的话（轮数）', (r) => r.filter((x) => x.metaText).length),
+    metric(en ? 'Contradictions with verified quotations' : '和设定矛盾（条，均有原文依据）', (r) => r.reduce((n, x) => n + x.issues.length, 0)),
+    metric(en ? 'Of which supernatural' : '其中超自然', (r) => r.reduce((n, x) => n + x.issues.filter((i) => supernatural(i.type)).length, 0)),
+    metric(en ? 'Largest prompt in characters · first → last' : '单次调用最大输入：第 1 轮 → 最后一轮（字）', (r) => `${num(r[0]!.maxPromptChars)} → ${num(r.at(-1)!.maxPromptChars)}`),
+    metric(en ? 'Calls per round' : '每轮调用次数', (r) => mean(r.map((x) => x.calls)).toFixed(1)),
+    metric(en ? 'Mean duration per round' : '每轮平均耗时', (r) => (mean(r.map((x) => x.ms)) / 1000).toFixed(0) + seconds),
+    metric(en ? 'Total input / output tokens' : '输入 / 输出 token 合计', (r) => `${num(r.reduce((n, x) => n + x.inputTokens, 0))} / ${num(r.reduce((n, x) => n + x.outputTokens, 0))}`),
+  ]);
   const half = (r: RoundResult[], f: (x: RoundResult) => number) => {
     const k = Math.floor(r.length / 2);
     return r.length < 2 ? '-' : `${pct(mean(r.slice(0, k).map(f)))} → ${pct(mean(r.slice(k).map(f)))}`;
   };
-  const trend = [
-    `| 前半 → 后半 | ${arms.map((a) => ARM_NAMES[a]).join(' | ')} |\n|---|${arms.map(() => '---').join('|')}|`,
-    `| 内部重复 | ${col((r) => half(r, (x) => x.selfRepeat))} |`,
-    `| 和前文重合 | ${col((r) => half(r, (x) => x.overlapPrev))} |`,
-    `| 用词多样性 | ${col((r) => half(r, (x) => x.distinct4))} |`,
-  ].join('\n');
+  report.heading(en ? 'Trends' : '前半和后半对比');
+  report.table([en ? 'First half → second half' : '前半 → 后半', ...names], [
+    metric(en ? 'Repetition' : '内部重复', (r) => half(r, (x) => x.selfRepeat)),
+    metric(en ? 'Overlap' : '和前文重合', (r) => half(r, (x) => x.overlapPrev)),
+    metric(en ? 'Diversity' : '用词多样性', (r) => half(r, (x) => x.distinct4)),
+  ]);
+  report.heading(en ? 'Charts' : '图');
+  const charts = [
+    {
+      file: 'prompt-size.svg', title: en ? 'Largest prompt per round (characters)' : '单次调用的最大输入（字）', unit: en ? ' characters' : ' 字', format: num,
+      pick: (r: RoundResult[]) => r.map((x) => x.maxPromptChars),
+    },
+    {
+      file: 'overlap.svg', title: en ? 'Overlap with earlier text' : '和前文的重合（越低越好）', unit: '', format: (v: number) => pct(v),
+      pick: (r: RoundResult[]) => r.map((x) => x.overlapPrev),
+    },
+    {
+      file: 'issues.svg', title: en ? 'Cumulative contradictions' : '累计和设定矛盾的条数（越低越好）', unit: en ? '' : ' 条', format: (v: number) => String(Math.round(v)), integer: true,
+      pick: (r: RoundResult[]) => cumulative(r.map((x) => x.issues.length)),
+    },
+  ];
+  for (const c of charts) {
+    const ref = c.file === 'prompt-size.svg' && arms.includes('harness')
+      ? { value: cap, label: en ? `Harness template limit · ${num(cap)} characters` : `harness 单次输入的上限：${num(cap)} 字` } : undefined;
+    const svg = lineChart({ language, title: c.title, unit: c.unit, format: c.format, integer: c.integer, ref,
+      series: arms.map((a) => ({ arm: a, values: c.pick(rows[a]) })) });
+    await writeFile(join(outDir, 'charts', c.file), svg);
+    report.chart(c.file, c.title, svg);
+  }
 
-  const detail = arms.map((a) => [
-    `### ${ARM_NAMES[a]}`,
-    '| 轮 | 字数 | 内部重复 | 和前文重合 | 用词多样性 | 矛盾 | 单次最大输入（字） | 调用 | 耗时 |',
-    '|---|---|---|---|---|---|---|---|---|',
-    ...rows[a].map((x) => `| ${x.round} | ${x.chars} | ${pct(x.selfRepeat)} | ${pct(x.overlapPrev)} | ${pct(x.distinct4)} | ${x.issues.length} | ${num(x.maxPromptChars)} | ${x.calls} | ${(x.ms / 1000).toFixed(0)} 秒 |`),
-  ].join('\n')).join('\n\n');
-
-  const checkSection = consistencySection(rows.harness ?? []);
-
-  const issues = arms.flatMap((a) => rows[a].flatMap((x) => x.issues.map((i) => `- ${ARM_NAMES[a]} 第 ${x.round} 轮（${i.type}）：${i.claim}　正文：“${i.evidence}”　设定：“${i.fact}”`)));
-  const dropped = arms.map((a) => `${ARM_NAMES[a]} ${rows[a].reduce((n, x) => n + x.droppedIssues, 0)} 条`).join('，');
-  const limitChars = Math.round(32768 * 1.6 - meta.sceneChars * 2);
-
-  const md = `# 评测报告
-
-模型 \`${meta.model}\`｜开头 ${meta.seedChars} 字｜每轮目标 ${meta.sceneChars} 字｜计划 ${meta.rounds} 轮｜开始于 ${meta.startedAt.slice(0, 16).replace('T', ' ')} UTC
-
-两组用同一个开头、同一个模型。两组都不提供作者意图和设定表；设定表只给裁判，用来找矛盾。
-${meta.harnessImport ? `harness 组开始前导入开头用了 ${meta.harnessImport.calls} 次调用、${(meta.harnessImport.ms / 1000).toFixed(0)} 秒，没有计入下面的表。\n` : ''}
-## 汇总
-
-${summary}
-
-## 前半和后半对比
-
-${trend}
-
-## 图
-
-![单次调用的最大输入](charts/prompt-size.svg)
-
-![和前文的重合](charts/overlap.svg)
-
-![累计矛盾](charts/issues.svg)
-
-## 每一轮
-
-${detail}
-
-${checkSection}## 裁判找到的矛盾
-
-${issues.length ? issues.join('\n') : '（没有）'}
-
-裁判列出、但没有计入的可疑之处（结论是不矛盾、说明里自我否定，或者引用对不上）：${dropped}。
-
-## 怎么读这份报告
-
-- **样本量：** 每组只跑了 1 次。模型输出有随机性，要下结论需要多跑几次、换几个开头。
-- **裁判的局限：** 裁判是同一个本地模型，可能漏报，也可能误报。只有依据在正文里能找到的问题才计入。
-- **短篇时的信息差：** 书很短时，直接续写组能看到全文，信息比 harness 多。它的单次输入约等于全书字数，会一直增长：全书超过约 ${num(cap)} 字后，就超过了 harness 的上限；按每 token 约 1.6 个字估算，超过约 ${num(limitChars)} 字后，就会超出 32K 上下文，开头被悄悄截掉。harness 的单次输入最多 ${num(cap)} 字，书再长也不会超过。
-- **成本：** harness 每轮要做规划、写作、一致性检查、提取至少四次调用，重复太多或有矛盾时还会重写，所以耗时和 token 都比直接续写多。
-- **写作中的检查和裁判是同一个模型：** 写作中的检查只能看到从正文里提取的资料，看不到设定表；但两者的提示词规矩相近，裁判判出的矛盾变少，有一部分可能只是因为躲开了这个模型自己会挑的毛病。
-`;
-  const path = join(outDir, 'report.md');
-  await writeFile(path, md);
-  return path;
+  report.heading(en ? 'Round details' : '每一轮');
+  for (const arm of arms) {
+    report.heading(armName(arm, language), 3);
+    report.table(en ? ['Round', 'Characters', 'Repetition', 'Overlap', 'Diversity', 'Contradictions', 'Largest prompt', 'Calls', 'Time']
+      : ['轮', '字数', '内部重复', '和前文重合', '用词多样性', '矛盾', '单次最大输入（字）', '调用', '耗时'],
+    rows[arm].map((x) => [x.round, x.chars, pct(x.selfRepeat), pct(x.overlapPrev), pct(x.distinct4), x.issues.length,
+      num(x.maxPromptChars), x.calls, (x.ms / 1000).toFixed(0) + seconds]));
+  }
+  consistencySection(report, rows.harness ?? []);
+  report.heading(en ? 'Contradictions found by the judge' : '裁判找到的矛盾');
+  const issues = arms.flatMap((a) => rows[a].flatMap((x) => x.issues.map((i) => en
+    ? `${armName(a, language)} · Round ${x.round} · ${supernatural(i.type) ? 'Supernatural' : 'Contradiction'} — ${i.claim} Manuscript “${i.evidence}” Reference “${i.fact}”`
+    : `${armName(a, language)} 第 ${x.round} 轮（${i.type}）：${i.claim}　正文：“${i.evidence}”　设定：“${i.fact}”`)));
+  if (issues.length) report.list(issues);
+  else report.paragraph(en ? 'None.' : '（没有）');
+  const dropped = arms.map((a) => `${armName(a, language)} ${rows[a].reduce((n, x) => n + x.droppedIssues, 0)}${en ? '' : ' 条'}`).join(en ? ', ' : '，');
+  report.paragraph(en ? `Excluded checks — ${dropped}. Cleared concerns, duplicate citations and unsupported claims do not count.`
+    : `裁判列出、但没有计入的可疑之处（结论是不矛盾、说明里自我否定，或者引用对不上）：${dropped}。`);
+  report.heading(en ? 'Reading the results' : '怎么读这份报告');
+  report.list(en ? [
+    'Each method ran once. Try several openings and repeat the evaluation to estimate variation.',
+    'The judge can miss contradictions or misread a passage. Each counted issue has a matching quotation in the reference facts and the scene.',
+    `The baseline includes the full manuscript in each prompt. The largest of the harness planning, drafting, checking and extraction templates allows ${num(cap)} characters. The model’s token limit depends on the text.`,
+    'Harness calls include planning, drafting, checking, extraction and any retries. Judge calls are excluded.',
+    'The writing checker only sees information from the book. When the same model also judges the final drafts, the two checks may share blind spots.',
+  ] : [
+    '每组只跑了 1 次。模型输出有随机性，要下结论需要多跑几次、换几个开头。',
+    '裁判可能漏报，也可能误报。只有设定和正文中的引文都能核对的问题才计入。',
+    `直接续写每轮发送全文，输入随书稿增长。harness 的规划、写作、检查和提取模板中，最大输入为 ${num(cap)} 字。实际占用的 token 数取决于正文。`,
+    'harness 每轮有规划、写作、检查、提取和可能的重写。表格不含裁判的调用。',
+    '写作中的检查只能看到从正文里提取的资料。它与裁判使用相同模型时，可能漏报同一类问题。',
+  ]);
+  return report.write(outDir);
 }

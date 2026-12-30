@@ -1,4 +1,5 @@
 /** 一本书在磁盘上的样子：配置、控制文档、权威状态、分场正文、运行记录。 */
+import { diagnostic } from './diagnostics.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, access, writeFile } from 'node:fs/promises';
 import { basename, join, relative } from 'node:path';
@@ -297,7 +298,8 @@ export const sameSceneText = (meta: SceneMeta, raw: string) =>
 export class ChangedScene extends Error {
   readonly status = 409;
   constructor(readonly index: number) {
-    super('第 ' + index + ' 场原文在程序外改过，记忆仍是旧版。请用 bin/nh rebuild-memory 书目录 更新记忆。');
+    super(diagnostic('第 ' + index + ' 场原文在程序外改过，记忆仍是旧版。请用 bin/nh rebuild-memory 书目录 更新记忆。',
+      `Scene ${index} was edited outside the app. Run bin/nh rebuild-memory <book> to refresh the story records.`));
   }
 }
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -312,11 +314,13 @@ const notice = (text: string) => { try { process.stderr.write(text + '\n'); } ca
  */
 export async function ensureInsideBook(dir: string, path: string): Promise<void> {
   if ((await resolvesInside(dir, path)) === false) {
-    throw new Error(`${relative(dir, path)} 指向书的文件夹以外，没有读取。要用这份内容，把它复制进书的文件夹`);
+    throw new Error(diagnostic(`${relative(dir, path)} 指向书的文件夹以外，没有读取。要用这份内容，把它复制进书的文件夹`,
+      `${relative(dir, path)} points outside the book. Copy the file into the book folder before using it.`));
   }
 }
 
 /** state.json 丢了、坏了时告诉作者去哪找旧的：都是程序平时留下的，要不要拿来用由作者定，程序不自动覆盖 */
+const BACKUPS_EN = 'The last history/*.json file predates the final scene. See trash/*.state.json or trash/manuscript-*/state.json for earlier backups.';
 const STATE_BACKUPS = 'history/ 里编号最大的 .json 是写最后一场之前的状态；trash/ 下的 *.state.json 和 trash/manuscript-*/state.json 是历次撤回、改稿之前的状态';
 
 const REWRITE_MARK = '.nh-rewrite.json';
@@ -375,7 +379,8 @@ export class Book {
         lock.exec('BEGIN IMMEDIATE');
       } catch (e) {
         if ((e as { errcode?: number }).errcode === 5) { // SQLITE_BUSY
-          throw Object.assign(new Error('这本书正在写入，等当前操作完成后再试。'), { status: 409 });
+          throw Object.assign(new Error(diagnostic('这本书正在写入，等当前操作完成后再试。',
+            `This book is being updated. Wait for the current operation to finish and retry.`)), { status: 409 });
         }
         throw e;
       }
@@ -405,7 +410,7 @@ export class Book {
     await mkdir(dir, { recursive: true });
     const book = new Book(dir);
     await book.withWriteLock(async () => {
-      if (await exists(book.configPath)) throw new Error(`这里已经有一本书了：${dir}`);
+      if (await exists(book.configPath)) throw new Error(diagnostic(`这里已经有一本书了：${dir}`, `A book already exists in ${dir}.`));
       const config = ConfigSchema.parse({ ...DEFAULT_CONFIG, ...overrides, title });
       // book.json 是最后写的，它不在有两种可能：上次建书做到一半（state.json 还没有，或者是空的）；
       // 或者一本写了很久的书丢了 book.json。后一种不能当成新书把 state.json 清空：每一场记了什么全在里面。
@@ -414,13 +419,15 @@ export class Book {
       try {
         old = await readFile(book.statePath, 'utf8');
       } catch (e) {
-        if (!missing(e)) throw new Error(`这里的 state.json 读不了（${errorText(e)}），没有改动任何文件：${dir}`);
+        if (!missing(e)) throw new Error(diagnostic(`这里的 state.json 读不了（${errorText(e)}），没有改动任何文件：${dir}`,
+          `Cannot read state.json in ${dir} (${errorText(e)}). No files were changed.`));
       }
       const texts = (await readdir(join(dir, 'scenes')).catch(() => [] as string[])).filter((f) => /^\d{4,}\.txt$/.test(f));
       if (old === undefined) {
         if (texts.length) {
-          throw new Error(`这里有一本书的正文（scenes/ 里有 ${texts.length} 个场次文件），但缺 book.json 和 state.json，没有改动任何文件：${dir}\n`
-            + `每一场的概括、人物、悬念和事实都记在 state.json 里，不能补一份空的。先把它找回来，再重新 init：${STATE_BACKUPS}。`);
+          throw new Error(diagnostic(`这里有一本书的正文（scenes/ 里有 ${texts.length} 个场次文件），但缺 book.json 和 state.json，没有改动任何文件：${dir}\n`
+            + `每一场的概括、人物、悬念和事实都记在 state.json 里，不能补一份空的。先把它找回来，再重新 init：${STATE_BACKUPS}。`,
+            `Found ${texts.length} scene files in ${dir}, but both book.json and state.json are missing. No files were changed. Restore state.json before initializing. ${BACKUPS_EN}`));
         }
       } else {
         try {
@@ -428,9 +435,10 @@ export class Book {
         } catch (e) {
           // 一场正文都没有时多说一句：建书做到一半断了电，留下的可能就是一份写坏的空状态，这时没有旧状态可换，删掉重来就行。
           // 有正文时不提“删掉”：那份 state.json 哪怕只剩半截，也可能是找回各场记录的唯一线索
-          throw new Error(`这里的 state.json 在，但读不出来（${parseProblem(e)}），没有改动任何文件：${dir}\n`
+          throw new Error(diagnostic(`这里的 state.json 在，但读不出来（${parseProblem(e, 'zh')}），没有改动任何文件：${dir}\n`
             + `可以先拿旧的状态换掉它，再重新 init：${STATE_BACKUPS}。`
-            + (texts.length ? '' : 'scenes/ 里一场正文都没有：这要是一本还没开始写的新书（上次建书做到一半），删掉 state.json 再 init 就行。'));
+            + (texts.length ? '' : 'scenes/ 里一场正文都没有：这要是一本还没开始写的新书（上次建书做到一半），删掉 state.json 再 init 就行。'),
+            `Cannot read state.json in ${dir} (${parseProblem(e, 'en')}). No files were changed. Restore a valid copy before initializing. ${BACKUPS_EN}`));
         }
       }
       await mkdir(join(dir, 'scenes'), { recursive: true });
@@ -445,16 +453,29 @@ export class Book {
     return book;
   }
 
+  /** Reading the interface preference must not prevent undo, export or repair
+   * when the rest of book.json is missing or invalid. Never follow an external link. */
+  async languageHint(): Promise<Language> {
+    try {
+      await ensureInsideBook(this.dir, this.configPath);
+      const raw = await readFile(this.configPath, 'utf8');
+      try { return JSON.parse(raw)?.language === 'en' ? 'en' : 'zh'; }
+      catch { return /(?:^|,)\s*"language"\s*:\s*"en"/m.test(raw.replace(/^\s*\{/, '')) ? 'en' : 'zh'; }
+    } catch { return 'zh'; }
+  }
+
   async config(): Promise<Config> {
-    if (!(await exists(this.configPath))) throw new Error(`不是一本书的文件夹（找不到 book.json）：${this.dir}`);
+    if (!(await exists(this.configPath))) throw new Error(diagnostic(`不是一本书的文件夹（找不到 book.json）：${this.dir}`,
+      `Missing book.json in ${this.dir}. Open a book folder or run bin/nh init first.`));
     await ensureInsideBook(this.dir, this.configPath);
     const text = await readFile(this.configPath, 'utf8');
     try {
       return ConfigSchema.parse({ ...DEFAULT_CONFIG, ...JSON.parse(text) });
     } catch (e) {
-      throw new Error(`book.json 读不出来（${parseProblem(e)}）：${this.configPath}\n`
+      throw new Error(diagnostic(`book.json 读不出来（${parseProblem(e, 'zh')}）：${this.configPath}\n`
         + '可能是手改时写错了，或者写到一半时断电。书稿（state.json、scenes/）没有动。'
-        + '改好它；实在改不好就删掉它再重新 init：已有的 state.json 和正文不会动，配置要重新填。', { cause: e });
+        + '改好它；实在改不好就删掉它再重新 init：已有的 state.json 和正文不会动，配置要重新填。',
+        `Cannot read ${this.configPath} (${parseProblem(e, 'en')}). Check the configuration and repair the JSON. The manuscript and state.json are unchanged.`), { cause: e });
     }
   }
 
@@ -464,7 +485,7 @@ export class Book {
     await ensureInsideBook(this.dir, this.configPath);
     const current = (await this.config()).language ?? 'zh';
     if (base !== undefined && current !== base) {
-      throw Object.assign(new Error('Book language changed. Refresh before saving.'), { status: 409 });
+      throw Object.assign(new Error(diagnostic('书稿语言已改变，请刷新后再保存。', 'Book language changed. Refresh before saving.')), { status: 409 });
     }
     if (current === LanguageSchema.parse(language)) return;
     const raw = JSON.parse(await readFile(this.configPath, 'utf8'));
@@ -478,8 +499,9 @@ export class Book {
       try {
         return StateSchema.parse(JSON.parse(text));
       } catch (e) {
-        throw new Error(`state.json 读不出来（${parseProblem(e)}）：${this.statePath}\n`
-          + `可能是写到一半时断电或者磁盘满了。正文（scenes/）没有动，程序也不会自动拿旧的状态覆盖它；可以自己换回一份旧的：${STATE_BACKUPS}。`, { cause: e });
+        throw new Error(diagnostic(`state.json 读不出来（${parseProblem(e, 'zh')}）：${this.statePath}\n`
+          + `可能是写到一半时断电或者磁盘满了。正文（scenes/）没有动，程序也不会自动拿旧的状态覆盖它；可以自己换回一份旧的：${STATE_BACKUPS}。`,
+          `Cannot read ${this.statePath} (${parseProblem(e, 'en')}). The manuscript is unchanged. Restore a valid state if needed. ${BACKUPS_EN}`), { cause: e });
       }
     });
   }
@@ -533,7 +555,8 @@ export class Book {
         new TextDecoder('utf-8', { fatal: true }).decode(await readFile(p));
       } catch (e) {
         if (!(e instanceof TypeError)) throw e;
-        throw new Error(`${basename(p)} 不是 UTF-8 编码的文本，读进提示词会是乱码，没有往下做。用编辑器把它另存为 UTF-8 再试；或者在网页里把这一栏重新写一遍再保存。`);
+        throw new Error(diagnostic(`${basename(p)} 不是 UTF-8 编码的文本，读进提示词会是乱码，没有往下做。用编辑器把它另存为 UTF-8 再试；或者在网页里把这一栏重新写一遍再保存。`,
+          `${basename(p)} is not valid UTF-8. Save a UTF-8 copy or enter the text again in the editor.`));
       }
     }
   }
@@ -552,17 +575,20 @@ export class Book {
     const state = StateSchema.parse(changes.state);
     const indexes = new Set(state.scenes.map((s) => s.index));
     const slot = (i: number) => {
-      if (!Number.isSafeInteger(i) || i < 1) throw new Error(`场号无效：${i}`);
+      if (!Number.isSafeInteger(i) || i < 1) throw new Error(diagnostic(`场号无效：${i}`, `Invalid scene number ${i}.`));
       return pad(i);
     };
     for (const [i, text] of changes.scenes) {
-      if (indexes.has(i) !== (text !== null)) throw new Error(`第 ${i} 场的正文变更与新状态不符`);
+      if (indexes.has(i) !== (text !== null)) throw new Error(diagnostic(`第 ${i} 场的正文变更与新状态不符`,
+        `Scene ${i} does not match the proposed state.`));
       files.set(`scenes/${slot(i)}.txt`, text);
     }
     const previous = new Set((await this.state()).scenes.map((s) => s.index));
     for (const i of new Set([...indexes, ...previous])) {
-      if (indexes.has(i) !== previous.has(i) && !changes.scenes.has(i)) throw new Error(`缺少第 ${i} 场的正文变更`);
-      if (!previous.has(i) && await exists(this.scenePath(i))) throw new Error(`第 ${i} 场已有未登记的正文，请先核对原稿。`);
+      if (indexes.has(i) !== previous.has(i) && !changes.scenes.has(i)) throw new Error(diagnostic(`缺少第 ${i} 场的正文变更`,
+        `Missing manuscript change for scene ${i}.`));
+      if (!previous.has(i) && await exists(this.scenePath(i))) throw new Error(diagnostic(`第 ${i} 场已有未登记的正文，请先核对原稿。`,
+        `Scene ${i} already has an unregistered file. Check the original before continuing.`));
     }
     const serialize = (snapshot: State) => JSON.stringify(StateSchema.parse(snapshot), null, 2) + '\n';
     for (const [i, snapshot] of changes.history) {
@@ -631,15 +657,17 @@ export class Book {
     if (!this.holdsWriteLock) return this.withWriteLock((book) => book.undo(opts));
     const state = await this.state();
     const last = state.scenes.at(-1);
-    if (!last) throw new Error('这本书还没有任何一场，没有可以撤回的');
+    if (!last) throw new Error(diagnostic('这本书还没有任何一场，没有可以撤回的', `No scenes to undo.`));
     const snap = this.historyPath(last.index);
-    if (!(await exists(snap))) throw new Error(`第 ${last.index} 场没有撤回记录（可能是加入撤回功能之前写的），没法安全撤回`);
+    if (!(await exists(snap))) throw new Error(diagnostic(`第 ${last.index} 场没有撤回记录（可能是加入撤回功能之前写的），没法安全撤回`,
+      `Scene ${last.index} has no undo snapshot. It cannot be undone safely.`));
     const snapshot = await readFile(snap, 'utf8');
     let was: State;
     try {
       was = StateSchema.parse(JSON.parse(snapshot));
     } catch (e) {
-      throw new Error(`第 ${last.index} 场的撤回记录（history/${pad(last.index)}.json）读不出来（${parseProblem(e)}），没法撤回，没有改动任何文件`, { cause: e });
+      throw new Error(diagnostic(`第 ${last.index} 场的撤回记录（history/${pad(last.index)}.json）读不出来（${parseProblem(e, 'zh')}），没法撤回，没有改动任何文件`,
+        `Cannot read the undo snapshot for scene ${last.index} (history/${pad(last.index)}.json, ${parseProblem(e, 'en')}). No files were changed.`), { cause: e });
     }
     // 快照是写这一场之前的样子：作者后来删掉的事实和悬念不能跟着回来。
     // 重写时这一场的删除记录也留着：新稿里从同一句原文再提取出来的那一条靠它挡住（见 removed.ts 的 removedAgain），
@@ -650,7 +678,8 @@ export class Book {
     const prev = rebase(was, removed, last.index, !!opts.rewriting);
     prev.scenes.forEach((scene, i) => syncAcceptance(scene, state.scenes[i]));
     if (prev.scenes.length !== state.scenes.length - 1 || prev.scenes.at(-1)?.index !== state.scenes.at(-2)?.index) {
-      throw new Error(`第 ${last.index} 场的撤回记录和当前状态对不上，没有改动任何文件`);
+      throw new Error(diagnostic(`第 ${last.index} 场的撤回记录和当前状态对不上，没有改动任何文件`,
+        `The undo snapshot for scene ${last.index} does not match the current book. No files were changed.`));
     }
     // 正文文件在不在，要在改任何东西之前弄清楚：以前是状态改完了才发现挪不动，报了错，书却已经少了一场。
     // 不在也照常撤回（拒绝的话，写下一场和撤回都走不通，书就卡住了），只是没有正文可挪，返回里说明。
@@ -696,8 +725,8 @@ export class Book {
   async restore(u: Undone): Promise<{ restored: boolean; reason?: string; leftover?: string }> {
     if (!this.holdsWriteLock) return this.withWriteLock((book) => book.restore(u));
     const now = await readFile(this.statePath, 'utf8').catch(() => '');
-    if (now !== u.after) return { restored: false, reason: '书在撤回以后又被改过' };
-    if (!(await exists(u.trashed))) return { restored: false, reason: `撤回的正文已经不在 trash/ 里了` };
+    if (now !== u.after) return { restored: false, reason: diagnostic('书在撤回以后又被改过', `The book changed after undo`) };
+    if (!(await exists(u.trashed))) return { restored: false, reason: diagnostic(`撤回的正文已经不在 trash/ 里了`, `The original scene is no longer in trash/`) };
     let leftover: string | undefined;
     if (await exists(this.scenePath(u.index))) {
       leftover = u.trashed.replace(/\.txt$/, '.failed.txt');
@@ -736,13 +765,15 @@ export class Book {
     try {
       raw = await readFile(this.rewriteMarkPath, 'utf8');
     } catch (e) {
-      if (!missing(e)) notice(`重写标记 ${REWRITE_MARK} 读不了（${errorText(e)}），这次没有处理它。`);
+      if (!missing(e)) notice(diagnostic(`重写标记 ${REWRITE_MARK} 读不了（${errorText(e)}），这次没有处理它。`,
+        `Cannot read rewrite marker ${REWRITE_MARK} (${errorText(e)}). Recovery skipped.`));
       return;
     }
     // 写到一半的、被改过的标记都按内容不对处理
     const mark = RewriteMarkSchema.safeParse(tryJson(raw));
     if (!mark.success) {
-      notice(`重写标记 ${REWRITE_MARK} 的内容不对，没有照它做任何事，已经删掉；书没有改动。`);
+      notice(diagnostic(`重写标记 ${REWRITE_MARK} 的内容不对，没有照它做任何事，已经删掉；书没有改动。`,
+        `Removed an invalid rewrite marker (${REWRITE_MARK}). The book is unchanged.`));
       await this.clearRewriteMark();
       return;
     }
@@ -756,8 +787,9 @@ export class Book {
       // 下次只会把标记删掉，不再放回。所以这里要把这一点和原稿在哪说清楚，不能只说“会再试”
       const n = mark.data.index;
       const kept = await exists(join(this.dir, 'trash', mark.data.trashed)).catch(() => false);
-      notice(`上次重写第 ${n} 场没有写完，把原来的第 ${n} 场放回去时出错了（${errorText(e)}）。书还停在撤回以后的样子（少第 ${n} 场），下次打开时会再试；`
-        + `在放回之前写了新的一场、撤回或者删改了资料，就不会再自动放回了。${kept ? `原来的正文在 trash/${mark.data.trashed}。` : ''}`);
+      notice(diagnostic(`上次重写第 ${n} 场没有写完，把原来的第 ${n} 场放回去时出错了（${errorText(e)}）。书还停在撤回以后的样子（少第 ${n} 场），下次打开时会再试；`
+        + `在放回之前写了新的一场、撤回或者删改了资料，就不会再自动放回了。${kept ? `原来的正文在 trash/${mark.data.trashed}。` : ''}`,
+        `Could not restore scene ${n} after an interrupted rewrite (${errorText(e)}). Scene ${n} is still missing. Reopen the book before making changes to retry recovery.${kept ? ' Original in trash/' + mark.data.trashed : ''}`));
     }
   }
 
@@ -775,9 +807,11 @@ export class Book {
     const giveUp = async (why: string) => {
       const parts: string[] = [];
       for (const [p, what] of [[trashed, '原来的正文'], [backups[0]!, '撤回前的状态'], [backups[1]!, '撤回记录']] as const) {
-        if (await exists(p)) parts.push(`${what}在 ${relative(this.dir, p)}`);
+        if (await exists(p)) parts.push(diagnostic(`${what}在 ${relative(this.dir, p)}`,
+          `${what === '原来的正文' ? 'Original' : what === '撤回前的状态' ? 'State' : 'Undo snapshot'} in ${relative(this.dir, p)}`));
       }
-      return `上次重写第 ${n} 场没有写完，${why}，没有自动放回，书没有改动。${parts.length ? `${parts.join('；')}。` : ''}`;
+      return diagnostic(`上次重写第 ${n} 场没有写完，${why}，没有自动放回，书没有改动。${parts.length ? `${parts.join('；')}。` : ''}`,
+        `An interrupted rewrite left scene ${n} unrestored. ${why}. No files were changed. ${parts.join('. ')}`);
     };
     /** 只读书里的文件；不存在返回 undefined */
     const read = async (p: string): Promise<Buffer | undefined | 'outside'> => {
@@ -786,20 +820,21 @@ export class Book {
       return inside ? readFile(p) : 'outside';
     };
     const [before, snapshot] = [await read(backups[0]!), await read(backups[1]!)];
-    if (before === 'outside' || snapshot === 'outside') return giveUp('撤回时留的备份指向书的文件夹以外');
-    if (!before || !snapshot) return giveUp('撤回时留的两份备份不全');
+    if (before === 'outside' || snapshot === 'outside') return giveUp(diagnostic('撤回时留的备份指向书的文件夹以外', `The undo backup points outside the book`));
+    if (!before || !snapshot) return giveUp(diagnostic('撤回时留的两份备份不全', `An undo backup is missing`));
     const prior = StateSchema.safeParse(tryJson(before.toString('utf8')));
     if (!prior.success || prior.data.scenes.at(-1)?.index !== n || !StateSchema.safeParse(tryJson(snapshot.toString('utf8'))).success) {
-      return giveUp('撤回时留的备份和这一场对不上');
+      return giveUp(diagnostic('撤回时留的备份和这一场对不上', `The undo backup does not match this scene`));
     }
     const u: Undone = { index: n, trashed, before: before.toString('utf8'), after: now.toString('utf8'), snapshot: snapshot.toString('utf8'), backups };
     const old = await resolvesInside(this.dir, trashed);
-    if (old === false) return giveUp('trash/ 里的正文指向书的文件夹以外');
+    if (old === false) return giveUp(diagnostic('trash/ 里的正文指向书的文件夹以外', `The archived scene points outside the book`));
     if (old) {
       // 原稿还在 trash/：走 restore，它会把没存完的新稿挪成 .failed.txt
       const r = await this.restore(u);
-      if (!r.restored) return giveUp(r.reason ?? '放不回去');
-      return `上次重写没有写完，已把第 ${n} 场原样放回${r.leftover ? `；没存完的新稿移到了 ${relative(this.dir, r.leftover)}` : ''}。`;
+      if (!r.restored) return giveUp(r.reason ?? diagnostic('放不回去', `Could not restore the scene`));
+      return diagnostic(`上次重写没有写完，已把第 ${n} 场原样放回${r.leftover ? `；没存完的新稿移到了 ${relative(this.dir, r.leftover)}` : ''}。`,
+        `Restored scene ${n} after an interrupted rewrite.${r.leftover ? ' Incomplete new draft moved to ' + relative(this.dir, r.leftover) : ''}`);
     }
     // 原稿不在 trash/：撤回或放回只做了一半（状态改了，正文还在 scenes/ 里）时，补上状态就是完整的一场。
     // 要确认 scenes/ 里那份就是原稿，撤回记录也是原来的：位置上也可能是没存完的新稿，不能把旧状态套上去
@@ -809,11 +844,11 @@ export class Book {
     if (original && Buffer.isBuffer(history) && history.equals(snapshot)) {
       await writeAtomic(this.statePath, u.before);
       await Promise.all(backups.map((b) => rm(b, { force: true }).catch(() => {})));
-      return `上次重写没有写完，已把第 ${n} 场原样放回。`;
+      return diagnostic(`上次重写没有写完，已把第 ${n} 场原样放回。`, `Restored scene ${n} after an interrupted rewrite.`);
     }
-    return giveUp(text === undefined ? '被撤回的正文已经不在 trash/ 里了'
-      : original ? `scenes/${pad(n)}.txt 是原来的正文，但撤回记录 history/${pad(n)}.json 不在或者对不上`
-        : `被撤回的正文不在 trash/ 里，scenes/${pad(n)}.txt 也不是那一份`);
+    return giveUp(text === undefined ? diagnostic('被撤回的正文已经不在 trash/ 里了', `The original scene is no longer in trash/`)
+      : original ? diagnostic(`scenes/${pad(n)}.txt 是原来的正文，但撤回记录 history/${pad(n)}.json 不在或者对不上`, `The snapshot history/${pad(n)}.json is missing or does not match scenes/${pad(n)}.txt`)
+        : diagnostic(`被撤回的正文不在 trash/ 里，scenes/${pad(n)}.txt 也不是那一份`, `Neither trash/ nor scenes/${pad(n)}.txt contains the original`));
   }
 
   /**
@@ -861,7 +896,7 @@ export class Book {
 
   /** 读回 drafts/ 里的一份原稿；name 是 saveDraft 返回的文件名 */
   async readDraft(name: string): Promise<string> {
-    if (!/^[\w-]+\.txt$/.test(name)) throw new Error(`原稿的文件名不对：${name}`);
+    if (!/^[\w-]+\.txt$/.test(name)) throw new Error(diagnostic(`原稿的文件名不对：${name}`, `Invalid draft file name ${name}.`));
     const path = join(this.dir, 'drafts', name);
     await ensureInsideBook(this.dir, path);
     return readFile(path, 'utf8');

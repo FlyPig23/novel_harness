@@ -31,6 +31,26 @@ describe('English evidence and historical perspective', () => {
     ['The man beside Mara knew the passphrase.', '', ''],
     ['Mara heard the passphrase from Ben’s recording.', 'Mara', ''],
     ['Ben and Mara both knew the passphrase.', 'Mara Ben', ''],
+    ['Neither Ben nor Mara knew the passphrase.', '', 'Mara Ben'],
+    ['Neither Mara nor Ben knew the passphrase.', '', 'Mara Ben'],
+    ['No one, not even Mara, knew the passphrase.', '', ''],
+    ['Only Ben, not Mara, knew the passphrase.', 'Ben', ''],
+    ['Ben, unlike Mara, knew the passphrase.', 'Ben', ''],
+    ['Ben—not Mara—knew the passphrase.', 'Ben', ''],
+    ['It was false that Mara knew the passphrase.', '', ''],
+    ['Ben denied that Mara knew the passphrase.', '', ''],
+    ['Ben wrote that Mara knew the passphrase.', '', ''],
+    ['Ben doubted that Mara knew the passphrase.', '', ''],
+    ['Mara barely knew the passphrase.', '', ''],
+    ['Mara knew of the passphrase, not its contents.', '', ''],
+    ['Mara knew about the passphrase but never heard the words.', '', ''],
+    ['Mara learned that there was a passphrase.', '', ''],
+    ['Mara learned only half the passphrase.', '', ''],
+    ['Mara knew only the first letter of the passphrase.', '', ''],
+    ['Mara knew the location of the passphrase.', '', ''],
+    ['Mara knew a lie about the passphrase.', '', ''],
+    ['Mara knew that Ben had changed the passphrase.', '', ''],
+    ['Had Mara known the passphrase, the vault would be open.', '', ''],
     ['Ben knows the passphrase, but Mara does not know the passphrase.', 'Ben', 'Mara'],
     ['Mara knew Ben had heard the passphrase.', 'Ben', ''],
     ['Mara never knew whether Ben had heard the passphrase.', '', ''],
@@ -74,6 +94,9 @@ describe('English evidence and historical perspective', () => {
     const other = record('Ben did not know the boathouse passphrase.', 1, 'Ben', 'unaware');
     s.facts.push(before, different, other);
     const after = record('Mara learned the boathouse passphrase from Ben.', 2, 'Mara', 'knows');
+    const about = record('Mara learned of the boathouse passphrase.', 2, 'Mara', 'knows');
+    expect(supersede(before, about, s)).toBe(false);
+    expect(supersede(different, after, s)).toBe(false);
     retirePriorKnowledge(s, after);
     expect(before.until).toMatchObject({ scene: 2, revision: 'r2', reason: 'replaced', evidence: after.evidence });
     expect(different.until).toBeUndefined();
@@ -193,6 +216,25 @@ describe('English evidence and historical perspective', () => {
     later.facts = later.facts.slice(-1);
     expect(await directKnowledgeAnswer(book, later, q)).toBeUndefined();
   });
+
+  it.each(['knew of', 'learned of', 'knew about', 'was aware of', 'heard about'])(
+    'does not answer a question about the secret itself from “Mara %s the passphrase”', async (verb) => {
+      const book = await Book.create(await tempDir(), 'Mara', { language: 'en' });
+      const line = 'Mara ' + verb + ' the boathouse passphrase.';
+      const scene = line + ' The actual words remained a secret.';
+      const { next } = applyExtract(cast(), { ...blank(line), facts: [{ kind: 'knows', text: line, holder: 'Mara', evidence: line }] }, scene, 1, 'imported');
+      await book.commit(scene, next);
+      expect(next.facts[0]?.text).toBe(line);
+      expect(await directKnowledgeAnswer(book, next, q)).toBeUndefined();
+      expect(await askBook(book, fake('The actual words are unknown.'), q)).toBe('The actual words are unknown.');
+      expect(fact(line, { kind: 'knows', holder: 'Mara', text: 'Mara knows the boathouse passphrase.' })).toBeUndefined();
+    });
+
+  it.each(['Neither Ben nor ', 'It was false that ', 'Ben denied that ', 'Ben doubted that ', 'Ben wrote that '])(
+    'checks for a missing qualifier immediately before a quoted statement (%s)', (prefix) => {
+      const line = 'Mara knew the passphrase.';
+      expect(fact(prefix + line, { text: line, evidence: line, kind: 'knows', holder: 'Mara' })).toBeUndefined();
+    });
 
   it('drops the old disclosure after truncation, including when its scene number is reused', async () => {
     const { book, late, target, write } = await knowledgeHistory();

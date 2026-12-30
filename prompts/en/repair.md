@@ -15,4 +15,6 @@ Revise only the indicated passage of this English novel. Read its surrounding pa
 ## After
 {{after}}
 
-Fix the stated problem while retaining all unrelated details. Do not repeat adjacent paragraphs. Keep any required final line verbatim and at the actual end. Return just the revised English paragraph.
+Make the smallest edit that resolves the stated problem. Preserve unrelated words and actions, speaker identity, dates, numbers and secrecy. If a question is out of scope, keep the pause or movement that connects the surrounding passages without inventing another question or an answer. Preserve any required line verbatim. When the passage is the ending, stop exactly at the required moment.
+
+Return one revised English paragraph on one line. Surrounding paragraphs are context only. Omit instructions and commentary.

@@ -10,7 +10,7 @@ import {
   english, englishBelief, englishClauses, englishNegation, englishNoKnow, englishOmittedDenial,
   englishPending, englishPronoun, englishRelative, hasName, quoteMarks, shareTopic,
 } from './english-evidence.js';
-import { directKnowledgeTopic, englishBeliever, englishKnower, englishMismatch, englishReaction, englishRelation, englishScope, englishSubject, explicitKnowledge, plainPhysicalAction, topics } from './english-memory.js';
+import { directKnowledgeTopic, englishBeliever, englishKnower, englishMismatch, englishReaction, englishRelation, englishScope, englishSubject, explicitKnowledge, limitedKnowledge, plainPhysicalAction, topics } from './english-memory.js';
 
 export const FactKindSchema = z.enum(['world', 'claim', 'belief', 'dream', 'knows', 'unaware', 'uncertain']);
 export type FactKind = z.infer<typeof FactKindSchema>;
@@ -633,6 +633,10 @@ export function checkFact(state: State, source: Source, candidate: FactClaim, re
     else if (NO_KNOW.test(evidence) || MAYBE.test(text) || (en && (englishNoKnow.test(evidence) || englishBelief.test(text)))) kind = 'uncertain';
   }
   if (kind === 'knows' || kind === 'unaware') {
+    if (en) {
+      const left = source.text.slice(Math.max(0, scoped.start - source.offset - 120), scoped.start - source.offset).split(/[.!?;\n]/).at(-1)!;
+      if (/\b(?:neither|nor|unlike|except|not(?: even)?|rather than|as opposed to|denied(?: that)?|falsely)\s*$/i.test(left)) return reject('引文遗漏了影响人物认知的限定词');
+    }
     const owner = holder ? formsOf(holder) : [holderText ?? ''];
     const about = heldKnowledge(state, text, evidence, owner, verified, kind === 'unaware');
     const stated = text.match(cognition)?.[0];
@@ -713,6 +717,14 @@ export function supersede(prev: Fact, fact: Fact, state: State): boolean {
   }
   if (was && now && was !== now && !/移交|交给|转交|转让|转给|接过|接手|夺走|抢走|易主|\b(?:gave|handed|transferred|took|seized|received|passed|sold|stole|returned)\b/i.test(fact.evidence)) return false;
   const en = english(fact.evidence);
+  // Even an explicit replacement ID cannot turn knowing about a secret into
+  // knowing its contents, or retire a similarly named but different secret.
+  if (en && knowledge.includes(before) && fact.holder) {
+    const who = formsOf(findCharacter(state.characters, fact.holder) ?? { name: fact.holder });
+    const prior = directKnowledgeTopic(prev.evidence ?? prev.text, who, names);
+    const next = directKnowledgeTopic(fact.evidence, who, names);
+    if (prior && ((next && prior !== next) || (after === 'knows' && limitedKnowledge(fact.evidence)))) return false;
+  }
   // 同一人的反证已用完全相同的原句撤销了悬念答案。可另存经复核的反证，保留原撤销记录。
   if (was && was === now && prev.until && prev.until.start === fact.origin.start && prev.until.end === fact.origin.end
     && prev.until.evidence === fact.evidence && (en ? englishNegation : NEGATION).test(fact.text)) return true;
@@ -969,7 +981,13 @@ export function relationProof(state: State, src: Source, r: RelationClaim) {
   const relation = cleanRelation(r.relation, r.a, r.b);
   const a = findCharacter(state.characters, r.a);
   const b = findCharacter(state.characters, r.b);
-  if (!a || !b || !relation || !proof.evidence.includes(relation)) return;
+  if (!a || !b || !relation || !proof.evidence.toLowerCase().includes(relation.toLowerCase())) return;
+  if (english(proof.evidence)) {
+    const before = src.text.slice(0, proof.origin.start - src.offset).split(/[.!?;\n]/).at(-1)!;
+    const after = src.text.slice(proof.origin.end - src.offset);
+    if (englishNegation.test(before) || /\b(?:false|untrue|wrong|denied|denies|pretended|pretends)\b/i.test(before)
+      || /^(?:['’]s\b|-\w)/.test(after)) return;
+  }
   if (!statesRelation(proof.evidence, relation, formsOf(a), formsOf(b))) return;
   return proof;
 }

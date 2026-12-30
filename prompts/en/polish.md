@@ -30,4 +30,4 @@ Line-edit the supplied scene in English. Return only the edited prose.
 ## Revision instructions
 {{retryNote}}
 
-Keep the characters, viewpoint, events, facts, tone, tense and ending. Preserve the meaning and attribution of dialogue. Fix awkward sentences, word choice and repetition without adding scenes, explanations or revelations. Keep close to the original length of {{draftChars}} non-space characters. Output only polished English prose.
+Keep the characters, viewpoint, events, facts, tone, tense and ending. Preserve the meaning and attribution of dialogue, including refusals, negation, uncertainty and the limits of each person's knowledge. Keep every name, date, number, amount and unit attached to the same person or event. Follow explicit instructions about secrecy, questions and verbatim lines. Fix awkward sentences, word choice and repetition without adding scenes, explanations or revelations. Keep close to the original length of {{draftChars}} non-space characters. Output only polished English prose.

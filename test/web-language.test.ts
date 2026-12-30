@@ -25,7 +25,7 @@ function editor() {
     setDocDraft: (_: string, text: string) => { docDrafts.focus = text; }, openDocs: nop, num: String,
     busy: false, otherBook: null, searchedTerm: '', fullQuery: { setAttribute: nop }, fullSearch: { querySelector: () => ({}) },
     updateRecovery: nop, updateSubmitted: nop, countDraft: nop, lengthNote: nop, showBusy: nop, redrawSide: nop,
-    setBusy: nop, addCard: () => ({ append: nop }), el: nop,
+    readerView: null, updateSceneActions: nop, setBusy: nop, addCard: () => ({ append: nop }), el: () => ({ setAttribute: nop }),
   };
   const functions = runInNewContext([language, ...source, '({ initialLanguage, setInterface, rememberLanguage, changeLanguage, manuscriptSize, ui, wireText, infoMessage, plotRows, plotPaths, eventLabel, focusHook })'].join('\n'), ctx);
   return { ...ctx, functions, control, shell, draft, stored };
@@ -111,6 +111,25 @@ describe('interface and manuscript languages', () => {
     const previous = trace(last, false);
     expect(previous[0].links[0].evidence).toBe('Storm');
     expect(trace(previous[0], true)[0]).toBe(last);
+  });
+
+  it('keeps tentative answers open and hides later evidence for a relationship in both languages', () => {
+    const { functions: f } = editor();
+    const info = { state: {
+      scenes: [{ index: 1 }, { index: 2 }, { index: 3 }], facts: [],
+      relations: [{ a: 'Kit', b: 'Sol', relation: 'aunt', since: 1, evidence: 'Kit is Sol’s aunt.',
+        otherProofs: [{ evidence: 'Later confirmation.', origin: { scene: 3 } }] }],
+      hooks: [{ id: 'H1', opened: 1, text: 'Who?', events: [
+        { kind: 'answer', origin: { scene: 2 }, part: 1, evidence: 'Kit?', tentative: true },
+      ] }],
+    } };
+    for (const [language, label] of [['zh', '提出 · 仍待答'], ['en', 'Raised · Open']]) {
+      f.setInterface(language);
+      const before = JSON.stringify(f.plotRows(info, 2));
+      expect(before).toContain(label);
+      expect(before).not.toContain('Later confirmation.');
+      expect(JSON.stringify(f.plotRows(info))).toContain('Later confirmation.');
+    }
   });
 
   it('uses the manuscript language for thread controls and replaces the prior instruction after a switch', () => {

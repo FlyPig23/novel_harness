@@ -1,3 +1,4 @@
+import { diagnostic } from './diagnostics.js';
 import { basename } from 'node:path';
 import { type Book, sceneRevision } from './book.js';
 
@@ -21,7 +22,8 @@ function snippet(line: string, hit: number, length: number): string {
 /** 状态里登记着这一场，正文文件却不在。提示里只写场号和书里的相对位置，不带书在本机的绝对路径。 */
 class SceneFileMissing extends Error {
   constructor(book: Book, index: number, cause: unknown) {
-    super(`第 ${index} 场的正文文件不见了（scenes/${basename(book.scenePath(index))}），没法搜索。请先核对原稿。`, { cause });
+    super(diagnostic(`第 ${index} 场的正文文件不见了（scenes/${basename(book.scenePath(index))}），没法搜索。请先核对原稿。`,
+      `Scene ${index} is missing (scenes/${basename(book.scenePath(index))}). Restore the original file before searching.`), { cause });
   }
 }
 

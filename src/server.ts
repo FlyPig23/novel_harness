@@ -21,6 +21,10 @@ import { LORE_TEXT_MAX, parseLore } from './lore.js';
 import { editParagraph, removeScene, truncateScenes } from './manuscript.js';
 import { searchManuscript } from './manuscript-search.js';
 import { putBackFact, putBackHook, removeFact, removeHook } from './removed.js';
+import { diagnostic, diagnosticText, pairedText, withDiagnostics } from './diagnostics.js';
+import { englishAction, englishNotice, englishRejection } from './notices.js';
+import type { Rejected } from './pipeline.js';
+import type { Language } from './book.js';
 import { describeAction, parseInput, runAction, withDraft } from './session.js';
 import { clip, countChars, diffText } from './text.js';
 
@@ -69,9 +73,10 @@ export function pageSecurityPolicy(html: string): string {
   // 所以要求每一处 <script 都正好是一段找得到头尾的脚本的开头；不是就报错，不送出一张脚本被拦掉的页面
   const mentions = text.match(/<script(?=[\t\n\f />])/gi)?.length ?? 0;
   if (mentions !== found.length) {
-    throw new Error('页面 web/index.html 里的脚本没法按内容放行：除了每段脚本自己的开始标签，别处不能出现 <script 字样'
+    throw new Error(diagnostic('页面 web/index.html 里的脚本没法按内容放行：除了每段脚本自己的开始标签，别处不能出现 <script 字样'
       + '（注释、样式、属性值、输入框里的文字、脚本里的字符串和注释都算），每段脚本也都要有 </script>。'
-      + `现在有 ${mentions} 处 <script，其中能认出来的脚本 ${found.length} 段。把多出来的那几处改个写法（比如写成“script 标签”）。`);
+      + `现在有 ${mentions} 处 <script，其中能认出来的脚本 ${found.length} 段。把多出来的那几处改个写法（比如写成“script 标签”）。`,
+      `Cannot serve web/index.html safely. Found ${mentions} script tags but only ${found.length} complete scripts. Check for stray or unclosed script tags.`));
   }
   const scripts = found.map((m) => `'sha256-${createHash('sha256').update(m[1]!, 'utf8').digest('base64')}'`);
   return [
@@ -86,7 +91,7 @@ export function pageSecurityPolicy(html: string): string {
   ].join('; ');
 }
 
-function send(res: ServerResponse, status: number, body: unknown): void {
+function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...GUARD });
   res.end(JSON.stringify(body));
 }
@@ -96,7 +101,7 @@ function startStream(res: ServerResponse) {
 }
 
 async function readJson(req: IncomingMessage, limit: number): Promise<Record<string, unknown>> {
-  const tooBig = () => Object.assign(new Error('请求太大'), { status: 413 });
+  const tooBig = () => Object.assign(new Error(diagnostic('请求太大', 'Request body too large.')), { status: 413 });
   // 声明的长度大到不值得读完再丢的：不读，直接拒绝，没读的请求体由 Node 在响应结束时丢掉。
   // 只是超过上限的不走这条路：请求体没读完就回应，不保持连接的客户端常常还没读到 413，连接就先被重置了
   if (Number(req.headers['content-length']) > DISCARD_MAX) throw tooBig();
@@ -122,16 +127,18 @@ async function readJson(req: IncomingMessage, limit: number): Promise<Record<str
   try {
     data = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
   } catch {
-    throw Object.assign(new Error('请求需要有效的 JSON'), { status: 400 });
+    throw Object.assign(new Error(diagnostic('请求需要有效的 JSON', 'Invalid JSON in request body.')), { status: 400 });
   }
-  if (typeof data !== 'object' || data === null || Array.isArray(data)) throw Object.assign(new Error('请求格式不对'), { status: 400 });
+  if (typeof data !== 'object' || data === null || Array.isArray(data)) throw Object.assign(new Error(diagnostic('请求格式不对', 'Expected a JSON object.')), { status: 400 });
   return data as Record<string, unknown>;
 }
 
 /** 页面需要的全部状态：书的配置、控制文档、人物、悬念、事实、各场。 */
-async function bookInfo(book: Book, busy: string | null, bookId: string) {
+async function bookInfo(book: Book, busy: string | null, bookId: string, language: Language) {
   const cfg = await book.config();
   const state = await book.state();
+  const loreInfo = parseLore(await book.controlDoc('lore'));
+  if (language === 'en') loreInfo.problems = loreInfo.problems.map(englishNotice);
   return {
     bookId,
     title: cfg.title,
@@ -145,7 +152,7 @@ async function bookInfo(book: Book, busy: string | null, bookId: string) {
     relations: await book.controlDoc('relations'),
     lore: await book.controlDoc('lore'),
     /** 保存下来的词条解析成了哪几条、哪些地方没用上 */
-    loreInfo: parseLore(await book.controlDoc('lore')),
+    loreInfo,
     /** 关掉人物关系时，写作不记也不用 */
     relationsOn: cfg.relations,
     /**
@@ -153,7 +160,13 @@ async function bookInfo(book: Book, busy: string | null, bookId: string) {
      * 这只是一份随时能重查的结果：读不出来（比如 genre-check.json 被手工改坏了）就当成没查过，不能让整本书在网页上打不开。
      * 带 status 的错误（书正在写入的 409）照常抛，页面会稍后再读
      */
-    genreCheck: await readGenreCheck(book, state).catch((e: unknown) => {
+    genreCheck: await readGenreCheck(book, state).then((report) => {
+      for (const scene of report?.scenes ?? []) {
+        if (scene.errorText) scene.error = scene.errorText[language];
+        delete scene.errorText;
+      }
+      return report;
+    }).catch((e: unknown) => {
       if ((e as { status?: number } | null)?.status) throw e;
       return null;
     }),
@@ -184,7 +197,7 @@ async function bookInfo(book: Book, busy: string | null, bookId: string) {
 export interface ServeOptions { makeLlm: () => Promise<Llm> }
 
 export function createBookServer(book: Book, opts: ServeOptions): Server {
-  let busy: string | null = null;
+  let busy: Record<Language, string> | null = null;
   // 用系统的 realpath：不分大小写的文件系统上（macOS 默认就是），./My-Book 和 ./my-book 是同一个文件夹，
   // 它还原成盘上的写法；JS 版只解析符号链接，照抄命令行里的大小写，同一本书换个写法重启就成了“另一本书”
   const bookId = createHash('sha256').update(realpathSync.native(book.dir)).digest('hex');
@@ -193,9 +206,6 @@ export function createBookServer(book: Book, opts: ServeOptions): Server {
    * 没带就不比（终端和脚本不带）。
    */
   const otherBook = (claimed: unknown) => claimed !== undefined && claimed !== bookId;
-  const refuseOtherBook = (res: ServerResponse) => send(res, 409, {
-    error: '这个地址现在打开的是另一本书，这一步没有执行。请刷新页面；没保存的修改和草稿还在这一页。', otherBook: true,
-  });
   /**
    * 给页面的报错。book.ts 的报错是给终端写的，带着文件的完整路径，Node 自己的 ENOENT、EACCES 也带：
    * 页面上只留相对书的文件夹的写法（state.json、scenes/0002.txt），不把书放在这台机器的什么位置带出去。
@@ -209,10 +219,55 @@ export function createBookServer(book: Book, opts: ServeOptions): Server {
   };
 
   return createServer(async (req, res) => {
-    try {
-      // 只接受用本机地址访问：挡住借别的域名指向 127.0.0.1 的请求。端口可以没有：服务开在 80 端口时浏览器不带
-      const host = req.headers.host ?? '';
-      if (!/^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(host)) return send(res, 403, { error: '只接受本机访问' });
+    const header = req.headers['x-nh-ui-language'];
+    const requested = header === 'en' || header === 'zh' ? header : undefined;
+    const host = req.headers.host ?? '';
+    if (!/^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/.test(host)) {
+      return sendJson(res, 403, { error: requested === 'en' ? 'Only local requests are allowed.' : '只接受本机访问' });
+    }
+    const language = requested ?? await book.languageHint();
+
+    // Only localize known presentation fields. Never traverse the manuscript,
+    // search results, generated prose, answers or evidence looking for text.
+    const wire = (body: object) => {
+      const obj = body as Record<string, unknown>;
+      const fields = (lang: Language): Record<string, unknown> | undefined => {
+        const notice = (text: string) => pairedText(text, lang) ?? (lang === 'en' ? englishNotice(text) : text);
+        if (typeof obj.error === 'string') return { error: forPage(notice(obj.error)) };
+        if (typeof obj.progress === 'string') return { progress: notice(obj.progress) };
+        switch (obj.type) {
+          case 'action': return { label: busy?.[lang] };
+          case 'info': case 'step': return { text: notice(String(obj.text)) };
+          case 'error': return { message: forPage(notice(String(obj.message))) };
+          case 'attempt': return { problems: (obj.problems as string[]).map(notice) };
+          case 'rejected': {
+            const item = obj.item as Rejected;
+            return { item: lang === 'en' ? englishRejection(item) : { ...item, reason: diagnosticText(item.reason, 'zh') } };
+          }
+        }
+      };
+      const primary = fields(language);
+      if (!primary) return body;
+      if (!requested) return { ...body, ...primary };
+      const other = language === 'zh' ? 'en' : 'zh';
+      return { ...body, ...primary, i18n: { [language]: primary, [other]: fields(other) } };
+    };
+    const send = (res: ServerResponse, status: number, value: object) => sendJson(res, status, wire(value));
+    const errorText = (e: unknown) => e instanceof Error ? e.message : String(e);
+    const refuseOtherBook = (res: ServerResponse) => send(res, 409, {
+      error: diagnostic('这个地址现在打开的是另一本书，这一步没有执行。请刷新页面；没保存的修改和草稿还在这一页。', 'This address now serves a different book. Nothing was changed. Copy any unsaved edits and drafts before refreshing.'), otherBook: true,
+    });
+
+    return withDiagnostics(language, async () => {
+      try { return await handle(); }
+      catch (e) {
+        const status = (e as { status?: number }).status ?? 500;
+        if (!res.headersSent) send(res, status, { error: errorText(e) });
+        else res.end();
+      }
+    }, requested !== undefined);
+
+    async function handle() {
       const url = new URL(req.url ?? '/', `http://${host}`);
 
       if (req.method === 'GET') {
@@ -220,7 +275,7 @@ export function createBookServer(book: Book, opts: ServeOptions): Server {
           // 先读页面再写响应头：读不出来时还能回一个正常的报错
           const page = await readFile(PAGE).catch((e: NodeJS.ErrnoException) => {
             // Node 的报错里是程序装在本机什么位置，页面上不需要
-            throw new Error(`页面文件 web/index.html 读不出来（${e.code ?? '原因不明'}）：程序的 web 文件夹可能不完整，或者没有读的权限。`);
+            throw new Error(diagnostic(`页面文件 web/index.html 读不出来（${e.code ?? '原因不明'}）：程序的 web 文件夹可能不完整，或者没有读的权限。`, `Cannot read web/index.html (${e.code ?? 'unknown error'}). Check the web folder and its permissions.`));
           });
           res.writeHead(200, {
             'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', ...GUARD,
@@ -229,7 +284,7 @@ export function createBookServer(book: Book, opts: ServeOptions): Server {
           });
           return res.end(page);
         }
-        if (url.pathname === '/api/book') return send(res, 200, await book.readConsistent(() => bookInfo(book, busy, bookId)));
+        if (url.pathname === '/api/book') return send(res, 200, await book.readConsistent(() => bookInfo(book, busy?.[language] ?? null, bookId, language)));
         // 上面两个不比标识：旧页面要靠 /api/book 知道这个地址现在是哪本书。读场次和搜索带了标识就得对得上
         if (otherBook(req.headers['x-nh-book'])) return refuseOtherBook(res);
         if (url.pathname === '/api/scenes/search') {
@@ -265,18 +320,18 @@ export function createBookServer(book: Book, opts: ServeOptions): Server {
           // 两种情况都告诉作者，不把带本机路径的 ENOENT 原样给页面
           if (scene === 'gone') scene = await read();
           if (scene === 'gone') {
-            return send(res, 409, { error: `这一场刚被改动或撤回，请重新打开。一直打不开的话，是第 ${index} 场的正文文件不见了。` });
+            return send(res, 409, { error: diagnostic(`这一场刚被改动或撤回，请重新打开。一直打不开的话，是第 ${index} 场的正文文件不见了。`, `Reopen scene ${index}. It changed or was undone. If the problem persists, its manuscript file is missing.`) });
           }
-          return scene ? send(res, 200, scene) : send(res, 404, { error: `没有第 ${index} 场` });
+          return scene ? send(res, 200, scene) : send(res, 404, { error: diagnostic(`没有第 ${index} 场`, `Scene ${index} does not exist.`) });
         }
-        return send(res, 404, { error: '没有这个地址' });
+        return send(res, 404, { error: diagnostic('没有这个地址', 'Unknown address.') });
       }
 
-      if (req.method !== 'POST') return send(res, 405, { error: '不支持这个请求方法' });
+      if (req.method !== 'POST') return send(res, 405, { error: diagnostic('不支持这个请求方法', 'Method not allowed.') });
       // 跨站防护：别的网站在浏览器里发 JSON 要先发预检请求，这里不响应预检；有 Origin 的必须是本页
-      if (!req.headers['content-type']?.startsWith('application/json')) return send(res, 415, { error: '只接受 JSON' });
+      if (!req.headers['content-type']?.startsWith('application/json')) return send(res, 415, { error: diagnostic('只接受 JSON', 'Expected application/json.') });
       const origin = req.headers.origin;
-      if (origin && origin !== `http://${host}`) return send(res, 403, { error: '只接受本页发来的请求' });
+      if (origin && origin !== `http://${host}`) return send(res, 403, { error: diagnostic('只接受本页发来的请求', 'Only requests from this page are allowed.') });
       const manuscriptRoute = url.pathname.match(/^\/api\/scenes\/(\d+)\/(paragraph|remove|truncate)$/);
       // 辅助创作时 /api/act 里带着作者写的一整场
       const textBody = manuscriptRoute?.[2] === 'paragraph' || url.pathname === '/api/doc' || url.pathname === '/api/act';
@@ -285,35 +340,35 @@ export function createBookServer(book: Book, opts: ServeOptions): Server {
       if (otherBook(req.headers['x-nh-book']) || otherBook(body.bookId)) return refuseOtherBook(res);
 
       if (manuscriptRoute) {
-        if (busy) return send(res, 409, { error: `正在处理：${busy}` });
+        if (busy) return send(res, 409, { error: diagnostic(`正在处理：${busy.zh}`, `Busy — ${busy.en}`) });
         const target = SceneTargetSchema.safeParse({ index: Number(manuscriptRoute[1]), revision: body.revision });
-        if (!target.success) return send(res, 400, { error: '需要有效的场号和版本，请重新打开这一场。' });
+        if (!target.success) return send(res, 400, { error: diagnostic('需要有效的场号和版本，请重新打开这一场。', 'Reopen the scene to get a valid scene number and revision.') });
         const operation = manuscriptRoute[2];
         const streaming = req.headers.accept?.includes('application/x-ndjson');
         let heartbeat: NodeJS.Timeout | undefined;
         const progress = (index: number, lastIndex: number) => {
-          busy = `正在整理第 ${index} 场的资料（至第 ${lastIndex} 场）`;
+          busy = { zh: `正在整理第 ${index} 场的资料（至第 ${lastIndex} 场）`, en: `Rebuilding memory for scene ${index} of ${lastIndex}` };
           if (!streaming || res.destroyed) return;
           if (!res.headersSent) {
             startStream(res);
             heartbeat = setInterval(() => { if (!res.destroyed) res.write('\n'); }, 20_000);
           }
-          res.write(JSON.stringify({ progress: busy }) + '\n');
+          res.write(JSON.stringify(wire({ progress: diagnostic(busy.zh, busy.en) })) + '\n');
         };
         try {
           if (operation === 'paragraph') {
             const change = ParagraphSchema.safeParse(body);
-            if (!change.success) return send(res, 400, { error: '需要段落的位置、原文和修改后的文字。' });
-            busy = `修改第 ${target.data.index} 场的段落`;
+            if (!change.success) return send(res, 400, { error: diagnostic('需要段落的位置、原文和修改后的文字。', 'Provide the paragraph range, original text and replacement.') });
+            busy = { zh: `修改第 ${target.data.index} 场的段落`, en: `Editing a paragraph in scene ${target.data.index}` };
             await editParagraph(book, opts.makeLlm, target.data, change.data, progress);
           } else {
             const last = SceneTargetSchema.safeParse(body.expectedLast);
-            if (!last.success) return send(res, 400, { error: '需要确认书末的位置和版本，请重新打开这一场。' });
+            if (!last.success) return send(res, 400, { error: diagnostic('需要确认书末的位置和版本，请重新打开这一场。', 'Reopen this scene to confirm the last scene and its revision.') });
             if (operation === 'remove') {
-              busy = `删除第 ${target.data.index} 场`;
+              busy = { zh: `删除第 ${target.data.index} 场`, en: `Deleting scene ${target.data.index}` };
               await removeScene(book, opts.makeLlm, target.data, last.data, progress);
             } else {
-              busy = `删除第 ${target.data.index} 场到书末`;
+              busy = { zh: `删除第 ${target.data.index} 场到书末`, en: `Deleting scene ${target.data.index} and all following scenes` };
               await truncateScenes(book, opts.makeLlm, target.data, last.data, progress);
             }
           }
@@ -321,7 +376,7 @@ export function createBookServer(book: Book, opts: ServeOptions): Server {
           res.end(JSON.stringify({ ok: true }) + '\n');
         } catch (e) {
           if (!res.headersSent) throw e;
-          res.end(JSON.stringify({ error: forPage(e) }) + '\n');
+          res.end(JSON.stringify(wire({ error: errorText(e) })) + '\n');
         } finally {
           clearInterval(heartbeat);
           busy = null;
@@ -330,10 +385,10 @@ export function createBookServer(book: Book, opts: ServeOptions): Server {
       }
 
       if (url.pathname === '/api/language') {
-        if (busy) return send(res, 409, { error: 'Book is busy. Try again when the current task finishes.' });
+        if (busy) return send(res, 409, { error: diagnostic('书稿正在处理，等当前任务结束后再试。', 'Book is busy. Try again when the current task finishes.') });
         const change = z.object({ language: LanguageSchema, base: LanguageSchema.optional() }).safeParse(body);
-        if (!change.success) return send(res, 400, { error: 'Expected language zh or en.' });
-        busy = '切换书稿语言';
+        if (!change.success) return send(res, 400, { error: diagnostic('书稿语言只能是 zh 或 en。', 'Expected language zh or en.') });
+        busy = { zh: `切换书稿语言`, en: `Changing the manuscript language` };
         try {
           await book.setLanguage(change.data.language, change.data.base);
           return send(res, 200, { ok: true, language: change.data.language });
@@ -343,19 +398,19 @@ export function createBookServer(book: Book, opts: ServeOptions): Server {
       }
 
       if (url.pathname === '/api/doc') {
-        if (busy) return send(res, 409, { error: `正在处理“${busy}”，处理完再保存` });
+        if (busy) return send(res, 409, { error: diagnostic(`正在处理“${busy.zh}”，处理完再保存`, `Wait for the current task to finish before saving (${busy.en}).`) });
         const which = body.which;
-        if (which !== 'intent' && which !== 'genre' && which !== 'focus' && which !== 'relations' && which !== 'lore') return send(res, 400, { error: 'which 只能是 intent、genre、focus、relations 或 lore' });
+        if (which !== 'intent' && which !== 'genre' && which !== 'focus' && which !== 'relations' && which !== 'lore') return send(res, 400, { error: diagnostic('which 只能是 intent、genre、focus、relations 或 lore', 'Choose intent, genre, focus, relations or lore.') });
         // 没带 text 或者不是文字时不猜：猜成空的会把整份文档清掉
         const text = body.text;
-        if (typeof text !== 'string') return send(res, 400, { error: '需要 text：这份文档的文字。没有保存，原来的内容没有动。' });
+        if (typeof text !== 'string') return send(res, 400, { error: diagnostic('需要 text：这份文档的文字。没有保存，原来的内容没有动。', 'Provide the document content in text. The saved version is unchanged.') });
         // base 是页面上一次读到的已保存内容（/api/book 给的原样）。没带就照旧直接覆盖：终端、脚本和旧页面不带
         const base = body.base;
         if (base === undefined) {
           await book.setControlDoc(which, text);
           return send(res, 200, { ok: true });
         }
-        if (typeof base !== 'string') return send(res, 400, { error: 'base 要是页面上一次读到的这份文档的文字。没有保存，原来的内容没有动。' });
+        if (typeof base !== 'string') return send(res, 400, { error: diagnostic('base 要是页面上一次读到的这份文档的文字。没有保存，原来的内容没有动。', 'Provide the last loaded document in base. The saved version is unchanged.') });
         // 这份文档还可以在别处改（编辑器、另一个标签页、对话里的 /focus）。比较和写入在同一把写锁里，中间插不进别的写入
         const current = await book.withWriteLock(async (locked) => {
           const now = await locked.controlDoc(which);
@@ -365,15 +420,15 @@ export function createBookServer(book: Book, opts: ServeOptions): Server {
         });
         if (current !== null) {
           // “正在处理”也是 409，页面靠 conflict 分清这两种；current 让作者看得到现在保存的是什么
-          return send(res, 409, { error: '这份文档在别处改过，页面上的不是最新的。已保存的内容没有动。', conflict: true, current });
+          return send(res, 409, { error: diagnostic('这份文档在别处改过，页面上的不是最新的。已保存的内容没有动。', 'This document changed elsewhere. The saved version is unchanged.'), conflict: true, current });
         }
         return send(res, 200, { ok: true });
       }
 
       if (url.pathname === '/api/accept') {
-        if (busy) return send(res, 409, { error: '正在处理 ' + busy });
+        if (busy) return send(res, 409, { error: diagnostic(`正在处理：${busy.zh}`, `Busy — ${busy.en}`) });
         const change = SceneTargetSchema.extend({ previous: z.string().nullable(), accept: z.boolean() }).safeParse(body);
-        if (!change.success) return send(res, 400, { error: '请重新打开要标记的版本。' });
+        if (!change.success) return send(res, 400, { error: diagnostic('请重新打开要标记的版本。', 'Reopen the revision you want to mark.') });
         const c = change.data;
         const next = await book.updateState(async (s, locked) => {
           const updated = markAcceptance(s, c, c.previous, c.accept);
@@ -386,9 +441,9 @@ export function createBookServer(book: Book, opts: ServeOptions): Server {
       }
 
       if (url.pathname === '/api/removed') {
-        if (busy) return send(res, 409, { error: `正在处理“${busy}”，处理完再改` });
+        if (busy) return send(res, 409, { error: diagnostic(`正在处理“${busy.zh}”，处理完再改`, `Wait for the current task to finish before editing (${busy.en}).`) });
         const change = RecordSchema.safeParse(body);
-        if (!change.success) return send(res, 400, { error: '缺少有效的操作、条目或来源场版本。请刷新页面，再选择要修改的记录。' });
+        if (!change.success) return send(res, 400, { error: diagnostic('缺少有效的操作、条目或来源场版本。请刷新页面，再选择要修改的记录。', 'Invalid operation, record or source revision. Refresh and select the record again.') });
         const c = change.data;
         // 悬念放回去时编号可能要换（原来的号被别的悬念用了），告诉页面现在是几号
         let id: string | undefined;
@@ -396,7 +451,7 @@ export function createBookServer(book: Book, opts: ServeOptions): Server {
           const index = c.kind === 'fact' ? c.scene : c.opened;
           const scene = state.scenes.find((s) => s.index === index);
           if (!scene || sceneRevision(scene) !== c.revision) {
-            throw Object.assign(new Error(`第 ${index} 场的版本已变化，请刷新后重新选择记录。`), { status: 409 });
+            throw Object.assign(new Error(diagnostic(`第 ${index} 场的版本已变化，请刷新后重新选择记录。`, `Scene ${index} changed. Refresh and select the record again.`)), { status: 409 });
           }
           if (c.kind === 'fact') return c.op === 'remove' ? removeFact(state, c) : putBackFact(state, c);
           if (c.op === 'remove') return removeHook(state, c);
@@ -412,46 +467,42 @@ export function createBookServer(book: Book, opts: ServeOptions): Server {
         if (parsed.type === 'error') return send(res, 400, { error: parsed.message });
         // 辅助创作：作者写的那一场在请求的 draft 里，命令后面的字是这一次的要求
         if (parsed.type === 'assist' && typeof body.draft !== 'string') {
-          return send(res, 400, { error: '润色、扩写和原样收下要用对话框下面的“我来写这一场”：把你写的文字贴在那里。' });
+          return send(res, 400, { error: diagnostic('润色、扩写和原样收下要用对话框下面的“我来写这一场”：把你写的文字贴在那里。', 'Paste your draft in the draft editor before polishing, expanding or keeping it.') });
         }
         const action = parsed.type === 'assist' ? withDraft(parsed, String(body.draft)) : parsed;
         if ('expectedScene' in body) {
           const target = SceneTargetSchema.safeParse(body.expectedScene);
           if (!target.success || (action.type !== 'undo' && action.type !== 'rewrite')) {
-            return send(res, 400, { error: '场次操作需要场号和版本。' });
+            return send(res, 400, { error: diagnostic('场次操作需要场号和版本。', 'Specify a scene and revision.') });
           }
           action.expectedScene = target.data;
         }
-        if (busy) return send(res, 409, { error: `正在处理：${busy}` });
+        if (busy) return send(res, 409, { error: diagnostic(`正在处理：${busy.zh}`, `Busy — ${busy.en}`) });
         // 标签里带着方向、重点或问题的原文，页面把它放在顶栏里：截短了用，完整的还在 action 里
-        busy = clip(describeAction(action), BUSY_LABEL_MAX);
+        busy = { zh: clip(describeAction(action), BUSY_LABEL_MAX), en: clip(englishAction(action), BUSY_LABEL_MAX) };
         if (body.language !== undefined) {
           try {
             if ((await book.config()).language !== body.language) {
               busy = null;
-              return send(res, 409, { error: 'Book language changed. Refresh before continuing.' });
+              return send(res, 409, { error: diagnostic('书稿语言已改变，请刷新后再继续。', 'Book language changed. Refresh before continuing.') });
             }
           } catch (error) { busy = null; throw error; }
         }
         startStream(res);
-        const write = (e: object) => { if (!res.writableEnded && !res.destroyed) res.write(JSON.stringify(e) + '\n'); };
-        write({ type: 'action', action, label: busy });
+        const write = (e: object) => { if (!res.writableEnded && !res.destroyed) res.write(JSON.stringify(wire(e)) + '\n'); };
+        write({ type: 'action', action, label: busy[language] });
         try {
           await runAction(book, opts.makeLlm, action, write);
           write({ type: 'done' });
         } catch (e) {
-          write({ type: 'error', message: forPage(e) });
+          write({ type: 'error', message: errorText(e) });
         } finally {
           busy = null;
           res.end();
         }
         return;
       }
-      return send(res, 404, { error: '没有这个地址' });
-    } catch (e) {
-      const status = (e as { status?: number }).status ?? 500;
-      if (!res.headersSent) send(res, status, { error: forPage(e) });
-      else res.end();
+      return send(res, 404, { error: diagnostic('没有这个地址', 'Unknown address.') });
     }
   });
 }

@@ -12,5 +12,9 @@ Audit only the listed questions in the dialogue.
 ## Scope
 {{questionLimit}}
 
-In reviews include each id once, the speaker, needed (minimum information and time needed) and verdict (直接可答 within scope, 需要别的事 if outside it, 不确定 if ambiguous). Resolve pronouns from context. Write explanations in English.
+For each question, imagine the listener knows only the event, period or document permitted above. Could they answer using that information alone? A related person, a later procedure or a second document can require information outside the limit. Resolve pronouns from context.
+
+Return a JSON object with reviews. Include each id once, the actual speaker, needed (minimum information and time required) and verdict. Use "sufficient" if the allowed information suffices, "outside" if more is needed and "uncertain" if ambiguous. If permitted by the speaker guidance, use "exempt" for an unrestricted speaker or a line required verbatim. Write in English.
+
+## Questions
 {{questionList}}

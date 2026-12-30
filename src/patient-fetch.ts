@@ -11,6 +11,7 @@
  * - 请求里写明 accept-encoding: identity，守规矩的服务不会压缩；硬压了的（gzip、deflate、br）照响应头解开；
  * - 地址只收字符串和 URL，请求体只收字符串和字节；响应里不带 statusText 和 url。
  */
+import { diagnostic } from './diagnostics.js';
 import { request, type IncomingMessage } from 'node:http';
 import { pipeline, type Readable } from 'node:stream';
 import { constants, createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
@@ -58,7 +59,7 @@ function bodyStream(res: IncomingMessage): ReadableStream<Uint8Array> {
         if (next.done) controller.close();
         else controller.enqueue(next.value);
       } catch (e) {
-        controller.error((e as NodeJS.ErrnoException)?.code === 'ECONNRESET' ? new Error('模型服务中途断开了连接', { cause: e }) : e);
+        controller.error((e as NodeJS.ErrnoException)?.code === 'ECONNRESET' ? new Error(diagnostic('模型服务中途断开了连接', 'The model server closed the connection mid-response.'), { cause: e }) : e);
       }
     },
     cancel() {
@@ -68,11 +69,14 @@ function bodyStream(res: IncomingMessage): ReadableStream<Uint8Array> {
 }
 
 export const patientFetch: typeof fetch = async (input, init = {}) => {
-  if (typeof input !== 'string' && !(input instanceof URL)) throw new TypeError('patientFetch 的地址只能是字符串或 URL');
+  if (typeof input !== 'string' && !(input instanceof URL)) throw new TypeError(diagnostic('patientFetch 的地址只能是字符串或 URL',
+    `patientFetch requires a URL or a string.`));
   const url = new URL(input);
-  if (url.protocol !== 'http:') throw new TypeError(`patientFetch 只发 http:// 的请求，不能用于 ${url.protocol}//`);
+  if (url.protocol !== 'http:') throw new TypeError(diagnostic(`patientFetch 只发 http:// 的请求，不能用于 ${url.protocol}//`,
+    `patientFetch accepts HTTP only. Received ${url.protocol}//.`));
   const body = init.body ?? undefined;
-  if (body !== undefined && typeof body !== 'string' && !(body instanceof Uint8Array)) throw new TypeError('patientFetch 的请求体只能是字符串或字节');
+  if (body !== undefined && typeof body !== 'string' && !(body instanceof Uint8Array)) throw new TypeError(diagnostic('patientFetch 的请求体只能是字符串或字节',
+    `patientFetch requires a string or byte array for the request body.`));
   const method = (init.method ?? 'GET').toUpperCase();
   const headers: Record<string, string> = {};
   new Headers(init.headers).forEach((value, name) => { headers[name] = value; });

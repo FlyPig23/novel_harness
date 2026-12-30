@@ -1,5 +1,10 @@
 /** 作者可以自由描述方向。这里只拦有明确原话、数值或正文证据的冲突。 */
-import { english, englishBelief, englishDream, englishReport, englishTerms, englishPending, englishNegation, englishHypothesis, hasName } from './english-evidence.js';
+import { english, englishBelief, englishDream, englishReport, englishTerms, englishPending, englishNegation, englishHypothesis, hasName, quoteMarks } from './english-evidence.js';
+import {
+  englishCalendar, englishCallMention, englishCallWindow, englishConstraints, englishDatedPair, englishDays,
+  englishDecision, englishDisclosure, englishKeepLine, englishPhraseCounts, englishQuestionLimit, englishRefusal,
+  englishSpeakerSpelling, refusalPrompt, weakRefusal,
+} from './english-intent.js';
 import { clip, monthDays, normalize, numbersGrounded, numbersNotIn } from './text.js';
 import { z } from 'zod';
 import type { Check, Issue } from './metrics.js';
@@ -17,6 +22,7 @@ export interface Violation {
 
 /** 只在同一场出现不同的相对日期时，请校对者检查是否说的是同一件事。 */
 export function relativeDays(text: string) {
+  if (english(text)) return new Set(englishDays(text));
   const days = text.match(/大前天|前天|前日|[昨今明][天日早晨晚夜]|大后天|后天|后日/gu) ?? [];
   return new Set(days.map((s) => s.startsWith('大') ? s : s[0]!));
 }
@@ -82,6 +88,7 @@ function datedAntecedent(source: Source, quote: string, subject: string) {
 export function datedPair(text: string, pair: Check & { subject: string }): Check | undefined {
   const subject = pair.subject.trim();
   if (subject.length < 2 || subject.length > 20 || relativeDays(subject).size) return;
+  if (english(text)) return englishDatedPair(text, pair);
   const source = { text, index: 1, revision: '', offset: 0 };
   const a = datedAntecedent(source, pair.fact, subject), b = locate(source, pair.evidence);
   if (!a || !b || a.origin.end > b.origin.start) return;
@@ -166,21 +173,22 @@ export function performedTurns(src: Source, turn: Turn, records: Turn[], cast: s
       const at = origin.start - src.offset;
       const left = src.text.slice(Math.max(0, at - 50), at).split(/[。！？；\r\n，,]|[.!?;]\s+/u).at(-1)!;
       const clause = (left + evidence).trim().replace(/^(?:于是|因此|后来|随即|随后|这时|最终|但是|然而|最后)/u, '');
-      const subject = names.find((n) => clause.startsWith(n));
+      const subject = names.find((n) => clause.startsWith(n) && hasName(clause, n));
       if (who && subject && who !== subject && !aliases.some((a) => a.includes(who) && a.includes(subject))) continue;
       if (who && subject && relatedActor(goal.slice(who.length)) !== relatedActor(clause.slice(subject.length))) continue;
+      const actionOnly = (s: string) => subject && english(subject) && s.startsWith(subject + ' ') ? s.slice(subject.length) : s;
       if (english(clause)) {
-        if (englishPending.test(clause) || englishHypothesis.test(clause)) continue;
+        if (englishPending.test(actionOnly(clause)) || englishHypothesis.test(clause)) continue;
         if (englishNegation.test(clause) !== englishNegation.test(goal)) continue;
         if (!dialogue && /\b(?:demanded|asked|ordered|urged|told|commanded|instructed)\b.*\bto\b/i.test(clause)) continue;
       }
-      if (omittedDenial.test(left) || prospective.test(left) || /(?:想要|准备)(?:再|真的|立刻|亲自)?$/u.test(left)) continue;
+      if (omittedDenial.test(left) || prospective.test(actionOnly(left)) || /(?:想要|准备)(?:再|真的|立刻|亲自)?$/u.test(left)) continue;
       if (!dialogue && /(?:命令|吩咐|要求|劝说|嘱咐|请求|责令)/u.test(clause)) continue;
       if (/拒绝|不肯|不答应/.test(goal) && /同意|答应|接受/.test(evidence) && !/拒绝|不肯|不答应/.test(evidence)) continue;
       if (mode === 'claim' || /^[“「『"]?你(?:们)?(?:把|去|给我|快|先|必须|马上)/.test(evidence)) {
         if (!dialogue || field === 'cost') continue;
       }
-      if (prospective.test(evidence) || /计划|也许|假如|如果|要是|万一|可能会|仿佛|似乎/.test(evidence)
+      if (prospective.test(actionOnly(evidence)) || /计划|也许|假如|如果|要是|万一|可能会|仿佛|似乎/.test(evidence)
         || quantityConflict(goal, evidence)) continue;
       if (!evidence.includes(goal)) {
         const shared = new Set(content(evidence).filter((term) => terms.has(term)));
@@ -200,6 +208,7 @@ export function performedTurns(src: Source, turn: Turn, records: Turn[], cast: s
 
 /** 只核对明确引出、能数清的短语。混排、问句、片段和角色故意说错的情况留给作者。 */
 export function phraseCounts(text: string, direction: string): Violation[] {
+  if (english(text)) return englishPhraseCounts(text, direction);
   if (!text.includes('个字') || /口误|谎|骗|故意|听错|数错|念错|说错|误读|错字/u.test(direction)) return [];
   const out: Violation[] = [];
   const labels = /(?:写着|写了|写下|刻着|刻了|印着|念出|读出|说出|只说了?|只有|最后是|一共是?|留下)([一二两三四五六七八九十0-9０-９]{1,3})个字(?:[：:]|…{2}|—{2})[ \t　]*(?:[“「『‘"](\p{Script=Han}{1,24})[”」』’"]|(\p{Script=Han}{1,24})(?=[。！!\r\n]|$))/gu;
@@ -218,6 +227,7 @@ export function phraseCounts(text: string, direction: string): Violation[] {
 
 /** “林晚”“晚报”和故事发生在雨夜都不能说明什么时候有人接听。 */
 export function mentionsCallWindow(text: string, period: string) {
+  if (english(period)) return englishCallMention(text, period);
   const times = [
     /夜间|夜里|晚上|晚间|入夜|夜晚|夜班|深夜|半夜|午夜|凌晨|天黑|晚[零一二三四五六七八九十\d]/u,
     /白天|日间|白昼|白班|天亮后/u, /周末|双休|周六|周日|星期[六天日]/u, /工作日|周一到周五|周一至周五/u,
@@ -231,6 +241,7 @@ export function mentionsCallWindow(text: string, period: string) {
 
 /** 指定号码和接听时段是两项不同要求。只在报号处能唯一定位时建议改这一段。 */
 export function callWindow(text: string, direction: string): Violation[] {
+  if (english(direction)) return englishCallWindow(text, direction);
   const limit = /(?:仅|只)(?:限|在|有|能|能在)?(夜间|晚上|夜里|晚间|白天|日间|周末|工作日)(?:才|能|可以){0,2}(?:有人接(?:听|电话)?|接听|接通|接电话|打通)/u.exec(direction);
   if (!limit || !/分机|电话|联络|热线|号码/u.test(direction) || mentionsCallWindow(text, limit[1]!)) return [];
   const anchors = spokenQuotes(text).filter((m) => /分机|号码|热线|电话号|电话[是为：:]/u.test(m[1]!));
@@ -241,6 +252,7 @@ export function callWindow(text: string, direction: string): Violation[] {
 /** 只提醒新写稿里孤立出现、与在场人物相差一个字的说话人姓名。相同姓氏有多个人时不猜。
  * 只作为一次修订建议，不自动替换姓名，不据此拒绝保存。 */
 export function speakerSpelling(text: string, cast: string[], knownText: string): Violation[] {
+  if (english(text)) return englishSpeakerSpelling(text, cast, knownText);
   const names = [...new Set(cast.filter((n) => /^[\p{Script=Han}]{2,3}$/u.test(n)))];
   const findings: Violation[] = [];
   for (const m of text.matchAll(/(?:^|[。！？，；”」』\s])([\p{Script=Han}]{2,3})(?=的(?:声音|嗓音|语气|话音|嗓门)|(?:补充|解释|回答|追问|提醒|反问|嘱咐)道|(?:低声|轻声|沉声|高声)(?:问|说|回答))/gu)) {
@@ -257,11 +269,12 @@ export function speakerSpelling(text: string, cast: string[], knownText: string)
   return findings;
 }
 const quoted = /[“「『"]([^”」』"\r\n]{1,180})[”」』"]/gu;
-const spokenQuotes = (text: string) => [...text.matchAll(quoted)].filter((q) => !unspokenQuote(text, q.index, q.index + q[0].length));
+const spokenQuotes = (text: string) => [...quoteMarks(text).matchAll(quoted)].filter((q) => !unspokenQuote(text, q.index, q.index + q[0].length));
 const no = /(?:不必|不要|不想|不得|不能|无需|避免|不以|不要以|不用|别)(?:再|去|把|让|将)?$/;
 const lastLine = /(?:最后一句(?:话)?|最后一行|末句|结尾|收尾)(?:请|要|需|就|必须|务必|一定|严格|逐字|原样|一字不[改差]地?|写成|写作|写|用|留|只能|为|是|[：:\s])*$/;
 const utterance = /(?:逐字(?:写|保留|照抄|说出)|原样(?:写[下出]?|保留|说出)|必须(?:写[下出]?|保留|说出|出现)|不能改动)(?:这句(?:话)?|[：:\s])*$/;
-export const keepLine = /(?:不要|不许|不得|不能|禁止|别)(?:让[^，。！？\n]{1,10})?(?:提前|中途|先|就此)?(?:挂(?:断|掉|了)?(?:电话|听筒)|挂断(?=[，。！？\n]|$)|结束通话)|(?:电话|通话)(?:始终|一直|仍然?|要|保持|必须|最后|还|得|都|是|继续)*(?:通着|接通状态|保持接通|没有挂断|不能断)|整场留在电话中/;
+const keepLineZh = /(?:不要|不许|不得|不能|禁止|别)(?:让[^，。！？\n]{1,10})?(?:提前|中途|先|就此)?(?:挂(?:断|掉|了)?(?:电话|听筒)|挂断(?=[，。！？\n]|$)|结束通话)|(?:电话|通话)(?:始终|一直|仍然?|要|保持|必须|最后|还|得|都|是|继续)*(?:通着|接通状态|保持接通|没有挂断|不能断)|整场留在电话中/;
+export const keepLine = new RegExp(keepLineZh.source + '|' + englishKeepLine.source, 'iu');
 // “电话在一阵沉默中结束”是明确断线。“电话那头安静了”不说明通话状态。
 const disconnected = /(?:电话|通话|线路)(?:突然|已(?:经)?|就此|最终|随即|就|被|匆匆|悄然|在[^，。！？；：“”\n]{1,16}(?:中|里|后)){0,2}(?:中断|结束|断了|切断|挂了|挂断|告终|收场)/u;
 const withDisconnection = (other: RegExp) => new RegExp(disconnected.source + '|' + other.source, 'gu');
@@ -326,10 +339,12 @@ export function unsupportedOutcome(summary: string, source: Source, cast: string
 }
 
 /** 只在作者限制了询问范围时，请检查者逐句核对实际问了什么。 */
-export const questionLimit = (direction: string) => direction.match(/(?<![不别])只(?:能|许|可|准)?(?:追问|询问|问及|问|打听)[^，。！？；\n]{2,50}/u)?.[0];
+export const questionLimit = (direction: string) => english(direction) ? englishQuestionLimit(direction)
+  : direction.match(/(?<![不别])只(?:能|许|可|准)?(?:追问|询问|问及|问|打听)[^，。！？；\n]{2,50}/u)?.[0];
 
 /** “甲拒绝……”是本场要演出的决定。“起初拒绝，后来同意”按作者给出的转折写。 */
 export function refusal(direction: string, names: string[]) {
+  if (english(direction)) return englishRefusal(direction, names);
   if (!/拒绝|拒不|不肯/u.test(direction)) return;
   const order = [...names].filter((n) => n.length >= 2).sort((a, b) => b.length - a.length);
   for (const clause of direction.replace(quoted, ' ').split(/[，,。！？；;\n]/u)) {
@@ -353,7 +368,7 @@ export const DecisionSchema = z.object({
  * 复核者能指出原话时只改这一段。不能唯一定位、话没出口或属于别人时不动这一段。 */
 export function refusalSuggestion(order: NonNullable<ReturnType<typeof refusal>>, text: string, cast: string[][],
   review: z.infer<typeof DecisionSchema>): Violation | undefined {
-  const reason = '作者要求“' + order.line + '”。在' + order.actor + '的台词里补一句明确的拒绝，用第一人称直接否定“' + order.action
+  const reason = english(order.line) ? refusalPrompt(order) : '作者要求“' + order.line + '”。在' + order.actor + '的台词里补一句明确的拒绝，用第一人称直接否定“' + order.action
     + '”这个动作。只解释难处仍不够。保留其他信息';
   if (review.verdict === '未写到' && review.reason.trim()) return { reason };
   if (review.verdict !== '拒绝') return;
@@ -372,6 +387,7 @@ export function refusalSuggestion(order: NonNullable<ReturnType<typeof refusal>>
     if (!actor.includes(tag.name)) return;
   } else if (cast.flat().some((n) => !actor.includes(n) && narration.includes(n))
     || actor.some((n) => narration.includes(n) && relatedActor(narration.slice(narration.indexOf(n) + n.length)))) return;
+  if (english(order.line)) return weakRefusal(line) ? { reason, at: start } : undefined;
   if (/拒绝|拒不|回绝|谢绝|不肯|不行|不能|不会|不愿|不准|别想|不可能|办不到|免谈|没门|没法|无法|无权|休想|摇了?摇?头|推了?回去/u.test(line)) return;
   const action = order.action.replace(/^(?:帮忙|帮[我你他她]|替[我你他她]|去)/u, '');
   const verb = action[0];
@@ -384,6 +400,8 @@ export function refusalSuggestion(order: NonNullable<ReturnType<typeof refusal>>
 export function decisionCheck(order: NonNullable<ReturnType<typeof refusal>>, text: string, names: string[][],
   review: z.infer<typeof DecisionSchema>): Check[] {
   if (review.verdict !== '答应或照办' || !review.reason.trim()) return [];
+  if (english(order.line)) return englishDecision(order, text, names, review.evidence)
+    ? [{ fact: order.line, evidence: review.evidence, reason: review.reason, verdict: '矛盾' }] : [];
   const src = { text, index: 0, offset: 0, revision: '' };
   const proof = locate(src, review.evidence);
   if (!proof || unspokenEvidence(src, proof.origin, proof.evidence)) return [];
@@ -444,15 +462,16 @@ export const TopicSchema = z.array(z.object({
 /** 编号对应实际出现的位置。同一句话可能先后由两个人说，不能用第一次出现的位置代替。 */
 export function questionAttribution(direction: string, text: string, cast: string[][]) {
   const fact = questionLimit(direction);
-  const lead = fact ? direction.slice(0, direction.indexOf(fact)).split(/[。！？；\n]/u).at(-1)!.trim() : '';
-  const named = cast.filter((forms) => forms.some((name) => lead.includes(name)));
+  const lead = fact ? direction.slice(0, direction.indexOf(fact)).split(/[。！？；.!?;\n]/u).at(-1)!.trim()
+    .replace(/^(?:please |have |make |let )+/i, '') : '';
+  const named = cast.filter((forms) => forms.some((name) => hasName(lead, name)));
   const owner = named.length === 1 && named[0]!.some((name) => lead.startsWith(name)) ? named[0] : undefined;
   const names = owner ? cast.flat() : [];
   const quotes = spokenQuotes(text).map((q) => ({
     line: q[1]!, tag: owner ? taggedSpeech(text, q.index, q.index + q[0].length, names)?.name : undefined,
   }));
   const rows = quotes.flatMap(({ line, tag }) =>
-    (line.match(/[^。！？!?\n]+[？?]/gu) ?? []).map((q) => ({ line: q.trim(), tag })));
+    (line.match(/[^。！？.!?\n]+[？?]/gu) ?? []).map((q) => ({ line: q.trim(), tag })));
   // 有明确署名时以原文为准。未署名时才采用能对应到已知人物的模型标注。
   function other(line: string, index?: number, speaker?: string) {
     if (!owner) return false;
@@ -487,7 +506,7 @@ export function reviewedTopics(direction: string, text: string, result: z.infer<
   const flagged = result.reviews.filter((r) => /^Q[1-9]\d*$/u.test(r.id) && r.verdict === '需要别的事'
     && r.needed.trim() && !result.reviews.some((v) => v.id === r.id && (v.verdict !== r.verdict || v.speaker !== r.speaker)));
   return topicChecks(direction, text, flagged.map((r) => ({
-    evidence: r.id, speaker: r.speaker, verdict: '越界', reason: '问话超出限定范围，作答还需要' + r.needed.trim(),
+    evidence: r.id, speaker: r.speaker, verdict: '越界', reason: (english(direction) ? 'This question also requires ' : '问话超出限定范围，作答还需要') + r.needed.trim(),
   })), shown, attribution);
 }
 
@@ -495,7 +514,7 @@ export function topicChecks(direction: string, text: string, topics: z.infer<typ
   const fact = questionLimit(direction);
   if (!fact) return [];
   const spoken = spokenQuotes(text).map((m) => m[1]!);
-  const required = [...direction.matchAll(quoted)].map((m) => m[1]!);
+  const required = [...quoteMarks(direction).matchAll(quoted)].map((m) => m[1]!);
   return topics.flatMap(({ verdict, evidence, reason, speaker }) => {
     const quote = evidence.trim().replace(/^[“「『"]|[”」』"]$/gu, '');
     const key = /^Q([1-9]\d*)(?:[：:\s]+(.+))?$/u.exec(quote);
@@ -509,7 +528,7 @@ export function topicChecks(direction: string, text: string, topics: z.infer<typ
 }
 
 function quotedRequirements(direction: string) {
-  return [...direction.matchAll(quoted)].map((m) => {
+  return [...quoteMarks(direction).matchAll(quoted)].map((m) => {
     const before = direction.slice(0, m.index).split(/[，,。？！；;\n]/).at(-1)!.trim();
     const after = direction.slice(m.index + m[0].length).trimStart();
     const end = before.match(lastLine) ?? before.match(/\b(?:(?:end|close|finish)(?:\s+(?:the |this )?(?:scene|chapter|story))?(?:\s+(?:exactly|verbatim))?\s+(?:with|on)|(?:final|last)\s+(?:sentence|line|words?)(?:\s+(?:must be|is|should be|must read))?)(?:\s+(?:the|exact|line|words?|phrase|verbatim|exactly|sentence))*\s*[:=]?\s*$/i);
@@ -518,9 +537,9 @@ function quotedRequirements(direction: string) {
   });
 }
 
-const boundary = (prefix: string) => /(^|[.。！？!?\r\n“「『"：:…])[ \t　]*$/u.test(prefix);
+const boundary = (prefix: string) => /(^|[.。！？!?\r\n“「『"：:…‘'])[ \t　]*$/u.test(prefix);
 function endsWithSentence(text: string, phrase: string) {
-  const body = text.trimEnd().replace(/[”」』"]+$/u, '');
+  const body = text.trimEnd().replace(/[”」』"’']+$/u, '');
   return body.endsWith(phrase) && boundary(body.slice(0, -phrase.length));
 }
 
@@ -528,12 +547,16 @@ function endsWithSentence(text: string, phrase: string) {
  * 前面可有已知人物的称呼。带否定、条件、动作或其他信息的句子交给修订。 */
 export function trimEndingCue(direction: string, text: string, names: string[]) {
   const ends = quotedRequirements(direction).filter((r) => r.ending && !r.negative);
-  if (ends.length !== 1 || !/逐字|原样|一字不/.test(ends[0]!.before)) return text;
+  if (ends.length !== 1 || !/逐字|原样|一字不|\b(?:exact(?:ly)?|verbatim|word for word)\b/i.test(ends[0]!.before)) return text;
   const { phrase } = ends[0]!;
   const at = text.indexOf(phrase);
-  if (at < 0 || at !== text.lastIndexOf(phrase) || !/[。！？!?]$/u.test(phrase)
-    || !/^[”」』"]\s*$/u.test(text.slice(at + phrase.length))) return text;
+  if (at < 0 || at !== text.lastIndexOf(phrase) || !/[.。！？!?]$/u.test(phrase)
+    || !/^[”」』"’']\s*$/u.test(text.slice(at + phrase.length))) return text;
   const before = text.slice(0, at);
+  if (english(ends[0]!.before)) {
+    const extra = /[“"‘']((?:([A-Z][a-z]+), )?(?:What I(?:'m|’m| am) asking is|My question is|What I mean is)[,:]\s*)$/u.exec(before);
+    return extra && (!extra[2] || names.includes(extra[2])) ? before.slice(0, -extra[1]!.length) + text.slice(at) : text;
+  }
   if (!/[“「『"][^”」』"\r\n]*$/u.test(before)) return text;
   const cue = before.match(/[“「『"。！？!?]([ \t　]*([\p{Script=Han}]{2,4}[，,]\s*)?我(?:真正|想|要|只想|刚才)?(?:问|说)的是[，,]\s*)$/u);
   if (!cue || (cue[2] && !names.includes(cue[2].trim().slice(0, -1)))) return text;
@@ -550,7 +573,7 @@ export function stopAtEnding(direction: string, text: string): string {
   if (pos < 0 || pos !== text.lastIndexOf(phrase) || !boundary(text.slice(0, pos))) return text;
   const after = text.slice(pos + phrase.length);
   if (after.length > Math.min(250, text.length * 0.35)) return text;
-  const prefix = text.slice(0, pos + phrase.length) + (after.match(/^[”」』"]+/)?.[0] ?? '');
+  const prefix = text.slice(0, pos + phrase.length) + (after.match(/^[”」』"’']+/)?.[0] ?? '');
   if (/[“「『][^”」』]*$/.test(prefix) || (prefix.match(/"/g)?.length ?? 0) % 2 !== 0) return text;
   return prefix;
 }
@@ -558,7 +581,7 @@ export function stopAtEnding(direction: string, text: string): string {
 /** 对逐字末句和停笔位置，已经逐字通过的结果优先于模型关于位置的判断。 */
 export function mistakenEndingCheck(direction: string, text: string, check: Check) {
   if (!direction.includes(check.fact.trim())) return false;
-  const position = /停笔|句后.{0,6}(?:仍|还|又|继续|出现|有)|后面还有|未逐字|没有逐字|(?:最后一句|结尾|末句).{0,6}(?:不符|不一致|不同|改成|变成)/.test(check.reason);
+  const position = /停笔|句后.{0,6}(?:仍|还|又|继续|出现|有)|后面还有|未逐字|没有逐字|(?:最后一句|结尾|末句).{0,6}(?:不符|不一致|不同|改成|变成)|\b(?:does not end|continues? after|not verbatim|extra (?:words|text) after|final (?:sentence|line) (?:differs|is missing|does not match)|missing (?:a |the )?(?:period|question mark|exclamation mark))\b/i.test(check.reason);
   const claim = check.reason.replace(/[，,](?:与|和)(?:原文|作者)?要求(?:逐字一致)?(?:不符|不一致|不同)[。！]?$/u, '');
   const missing = claim.match(/^[^，,；;。！？\n]*(?:缺少|缺失|没有|漏掉|少了|漏了)(?:了|末尾的|句末的)?(句号|问号|感叹号|叹号)[。！]?$/u)?.[1];
   const mark = missing === '句号' ? '。' : missing === '问号' ? '？' : missing ? '！' : '';
@@ -593,6 +616,7 @@ export function disputedDisclosure(direction: string, text: string, issue: Issue
   const evidence = issue.evidence.trim();
   if (issue.type !== '矛盾' || !direction.includes(fact) || /[，。！？、；\n]/u.test(fact)
     || evidence.length < 4 || text.indexOf(evidence) !== text.lastIndexOf(evidence)) return;
+  if (english(fact)) return englishDisclosure(fact, evidence, text);
   const requirement = [...fact.matchAll(concealment)][0];
   const secret = requirement?.[1];
   if (!secret || !fact.endsWith(requirement[0])) return;
@@ -607,7 +631,7 @@ export const DisclosureSchema = z.object({
 
 export function directionViolations(direction: string, text: string, names: string[] = []): Violation[] {
   if (!direction.trim()) return [];
-  const blocked: Violation[] = [];
+  const blocked: Violation[] = english(direction) ? englishConstraints(direction, text, names) : [];
   const order = refusal(direction, names);
   if (order) {
     const at = lookupReversal(order, text, names);
@@ -619,6 +643,11 @@ export function directionViolations(direction: string, text: string, names: stri
       if (english(before)) {
         if (!endsWithSentence(text, phrase) || text.indexOf(phrase) !== text.lastIndexOf(phrase)) {
           blocked.push({ reason: 'End with this exact standalone line once: "' + phrase + '"', at: Math.max(0, text.trimEnd().length - 1) });
+        } else {
+          const date = englishCalendar(direction, text, phrase);
+          if (date) blocked.push(date);
+          const cue = /\b(?:last|final) (?:sentence|line) (?:must be|verbatim|is exactly)[:\s“"]*$/i.exec(text.slice(0, text.lastIndexOf(phrase)));
+          if (cue) blocked.push({ at: cue.index, reason: 'Remove the writing instruction and retain the exact ending.' });
         }
         continue;
       }
@@ -638,6 +667,9 @@ export function directionViolations(direction: string, text: string, names: stri
         }
       }
     } else if (/\b(?:do not|must not|don['’]t|never|avoid)\s+(?:say|include|mention|use|write|reveal|using|mentioning)\s*:?$/i.test(before) && text.includes(phrase)) {
+      // A restriction on a named speaker does not prevent the narrator or
+      // someone else from mentioning the same phrase.
+      if (/\b(?:mention|reveal)\s*:?$/i.test(before) && names.some((n) => hasName(before, n))) continue;
       blocked.push({ reason: 'Remove the prohibited phrase "' + phrase + '"', at: text.indexOf(phrase) });
     } else if (/\b(?:must (?:include|say|write)|include verbatim|use the exact (?:phrase|words|line))\s*:?$/i.test(before) && !text.includes(phrase)) {
       blocked.push({ reason: 'Include the exact phrase "' + phrase + '"' });
@@ -704,6 +736,6 @@ export function paragraphToRepair(text: string, violations: Violation[]) {
   if (end - start > 550 || (start === 0 && end === text.length) || violations.some((v) => v.at! < start || v.at! >= end)) return;
   return {
     prefix: text.slice(0, start), line: text.slice(start, end), suffix: text.slice(end),
-    problem: violations.map((v) => v.reason).join('。'),
+    problem: violations.map((v) => v.reason).join(english(text) ? '\n' : '。'),
   };
 }

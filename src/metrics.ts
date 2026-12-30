@@ -11,7 +11,9 @@ export function distinctN(text: string, n = 4): number {
 /** 有没有“好的，以下是续写”这类正文以外的话。 */
 export function hasMetaText(text: string): boolean {
   const t = text.trim();
-  return /^(好的|好，|以下是|下面是|续写[：:]|当然|【|#|\*\*)/.test(t)
+  return /^(?:(?:of course|sure|certainly|absolutely)[!.,:]*\s+)?(?:here(?:['’]s| is)|below is)\s+(?:your|a|the|my)\s+(?:(?:revised|requested|rewritten|next|new|polished|expanded|updated|edited)\s+)*(?:continuation|scene|chapter|passage|draft|rewrite|version)\b/i.test(t)
+    || /(?:^|\n)\s*(?:[\[(]?(?:word|character) count\s*[:=]\s*\d|let me know if you(?:['’]d like| want) (?:me to|any changes)|i hope (?:this|the) (?:scene|continuation|chapter) (?:meets|fits))/i.test(t.slice(-240))
+    || /^(好的|好，|以下是|下面是|续写[：:]|当然|【|#|\*\*)/.test(t)
     || /(以上是|希望(这段|以上)|如果(你|您)需要|字数[：:约])/.test(t.slice(-80));
 }
 

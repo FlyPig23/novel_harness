@@ -135,7 +135,8 @@ describe('Story-time retrieval', () => {
     const now = await askBook(book, fake(), 'Does Mara know the boathouse passphrase?', (d) => received.push(d));
     expect(now).toMatch(/^Yes, .*Scene 2/s);
     expect(received.join('')).toBe(now);
-    for (const q of ['In scene 1, did Mara know the boathouse passphrase?', 'Did Mara know the boathouse passphrase before scene 2?']) {
+    for (const q of ['In scene 1, did Mara know the boathouse passphrase?', 'Did Mara know the boathouse passphrase before scene 2?',
+      'Did Mara know the boathouse passphrase by scene one?', 'Before the start of scene 2, did Mara know the boathouse passphrase?', 'At the start of scene 2, did Mara know the boathouse passphrase?', 'Did Mara know the boathouse passphrase right after scene 1?']) {
       const then = await askBook(book, fake(), q);
       expect(then).toMatch(/^No, .*Scene 1/s);
       expect(then).not.toMatch(/Ben|Blue Harbor/);
@@ -144,6 +145,10 @@ describe('Story-time retrieval', () => {
     const spy = vi.spyOn(llm, 'call');
     await askBook(book, llm, 'What happened by the end of scene 1?');
     const prompt = spy.mock.calls[0]![0].prompt;
+    const current = fake('Unknown.');
+    const latest = vi.spyOn(current, 'call');
+    await askBook(book, current, 'What happened as of the end of scene 2?');
+    expect(latest.mock.calls[0]![0].prompt).not.toContain('Blue Harbor is the answer.');
     expect(prompt).toContain(first);
     expect(prompt).not.toMatch(/Ben|Blue Harbor|第二场|learned the boathouse/);
     expect(prompt).not.toMatch(/\p{Script=Han}/u);

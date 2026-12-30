@@ -1,3 +1,4 @@
+import { diagnostic } from './diagnostics.js';
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { copyFile, mkdir, open, readFile, realpath, rename, rm, type FileHandle } from 'node:fs/promises';
@@ -31,14 +32,15 @@ export async function resolvesInside(dir: string, path: string): Promise<boolean
  * 一份 JSON 文件读不出来的原因，写成一句短话：zod 的报错有很多行，只留第一处；
  * JSON.parse 的英文报错（Unexpected end of JSON input）作者看了也没用，换成一句人话。
  */
-export function parseProblem(e: unknown): string {
+export function parseProblem(e: unknown, language: 'zh' | 'en' = 'zh'): string {
   if (e instanceof z.ZodError) {
     const first = e.issues[0];
     const where = first?.path.length ? `${first.path.map(String).join('.')}：` : '';
     const message = (first?.message ?? '').split('\n')[0]!.slice(0, 80);
-    return `内容不合格式（${where}${message}${e.issues.length > 1 ? `，共 ${e.issues.length} 处` : ''}）`;
+    return language === 'zh' ? `内容不合格式（${where}${message}${e.issues.length > 1 ? `，共 ${e.issues.length} 处` : ''}）` :
+      `Invalid data (${where.replace('：', ' — ')}${message}${e.issues.length > 1 ? ', ' + e.issues.length + ' issues' : ''})`;
   }
-  if (e instanceof SyntaxError) return '不是合法的 JSON，可能只写了一半';
+  if (e instanceof SyntaxError) return language === 'zh' ? '不是合法的 JSON，可能只写了一半' : 'Invalid JSON, possibly an incomplete write';
   return e instanceof Error ? e.message : String(e);
 }
 
@@ -94,9 +96,10 @@ export async function manuscriptJournal(dir: string): Promise<Journal | undefine
     return journalSchema.parse(JSON.parse(raw));
   } catch (e) {
     // 不能当成“没有进行中的改稿”：上一次改稿可能正做到一半，接着读写会把半新半旧的书稿当真
-    throw new Error(`改稿日志 .nh-manuscript.json 读不出来（${parseProblem(e)}）：${journalPath(dir)}\n`
+    throw new Error(diagnostic(`改稿日志 .nh-manuscript.json 读不出来（${parseProblem(e, 'zh')}）：${journalPath(dir)}\n`
       + '它记着上一次改稿做到了哪一步，可能是写到一半时断电。程序不知道那次改稿有没有做完，所以这次没有改动任何文件，也没有把它当成已经做完。'
-      + '改稿之前的原稿备份在 trash/manuscript-*/ 里；对照着确认 state.json 和 scenes/ 是你要的样子以后，删掉这个文件就能接着用。', { cause: e });
+      + '改稿之前的原稿备份在 trash/manuscript-*/ 里；对照着确认 state.json 和 scenes/ 是你要的样子以后，删掉这个文件就能接着用。',
+      `Cannot read the edit journal ${journalPath(dir)} (${parseProblem(e, 'en')}). No files were changed. Check state.json and scenes/ against the backups under trash/manuscript-*/ before removing .nh-manuscript.json.`), { cause: e });
   }
 }
 
@@ -108,9 +111,10 @@ const setPhase = (dir: string, id: string, phase: Journal['phase']) =>
  * 这时再试多少次都一样，备份目录里也没有可以对照的东西，所以直接说怎么解开。
  */
 function backupGone(e: unknown, archive: string): Error {
-  return new Error(`上一次改稿中断了，但恢复原稿要用的备份不在了（trash/ 可能清理过），没法自动恢复：${(e as NodeJS.ErrnoException).path ?? archive}\n`
+  return new Error(diagnostic(`上一次改稿中断了，但恢复原稿要用的备份不在了（trash/ 可能清理过），没法自动恢复：${(e as NodeJS.ErrnoException).path ?? archive}\n`
     + '这次没有改动任何文件，日志也没有改；书稿可能停在改到一半的样子（有的场次可能已经是新稿，而 state.json 还是旧的）。'
-    + '核对 state.json 和 scenes/ 是你要的样子以后，删掉 .nh-manuscript.json 就能接着用。', { cause: e });
+    + '核对 state.json 和 scenes/ 是你要的样子以后，删掉 .nh-manuscript.json 就能接着用。',
+    `An edit was interrupted and its backup is missing at ${(e as NodeJS.ErrnoException).path ?? archive}. Automatic recovery stopped. Check state.json and scenes/ for a partial edit before removing .nh-manuscript.json.`), { cause: e });
 }
 
 /** 调用方持有书的写锁。备份未完成时书稿仍是原样，开始发布以后逐项恢复备份。 */
@@ -129,16 +133,18 @@ export async function recoverManuscript(dir: string): Promise<void> {
       for (const entry of manifest) if (entry.existed) await (await open(join(archive, entry.path), 'r')).close();
     } catch (e) {
       if (missing(e)) throw backupGone(e, archive);
-      throw new Error(`上一次改稿中断了，恢复原稿要用的清单 manifest.json 读不出来（${parseProblem(e)}）：${manifestFile}\n`
-        + `这次没有改动任何文件，日志也没有改，下次还会再试；书稿可能停在改到一半的样子。改稿之前的文件都还在 ${archive} 里，可以对照着手动放回去。`, { cause: e });
+      throw new Error(diagnostic(`上一次改稿中断了，恢复原稿要用的清单 manifest.json 读不出来（${parseProblem(e, 'zh')}）：${manifestFile}\n`
+        + `这次没有改动任何文件，日志也没有改，下次还会再试；书稿可能停在改到一半的样子。改稿之前的文件都还在 ${archive} 里，可以对照着手动放回去。`,
+        `Recovery could not read ${manifestFile} (${parseProblem(e, 'en')}). Files and journal are unchanged. The originals are in ${archive}. Recovery will retry when you reopen the book.`), { cause: e });
     }
     // 备份是程序自己拷出来的普通文件。别人给的书里，备份的位置上可以是指到书外的符号链接（或者整个备份目录是链接）：
     // 照着拷回去，书外的文件就成了 scenes/ 里的普通文件，之后谁读都拦不住。动手之前先全部看一遍，有一项不对就什么都不动
     for (const entry of manifest) {
       if (entry.existed && (await resolvesInside(dir, join(archive, entry.path))) === false) {
-        throw new Error(`上一次改稿中断了，但备份里的 ${entry.path} 指向书的文件夹以外，没有照它恢复：${join(archive, entry.path)}\n`
+        throw new Error(diagnostic(`上一次改稿中断了，但备份里的 ${entry.path} 指向书的文件夹以外，没有照它恢复：${join(archive, entry.path)}\n`
           + '这次没有改动任何文件，日志也没有改；书稿可能停在改到一半的样子。程序自己留的备份不会是这样的。'
-          + '这本书如果是别人给的，核对 state.json 和 scenes/ 是你要的样子以后，删掉 .nh-manuscript.json 就能接着用。');
+          + '这本书如果是别人给的，核对 state.json 和 scenes/ 是你要的样子以后，删掉 .nh-manuscript.json 就能接着用。',
+          `Cannot restore ${join(archive, entry.path)} because it links outside the book. Check state.json and scenes/ before removing .nh-manuscript.json. No files were changed.`));
       }
     }
     for (const entry of manifest) {
@@ -173,7 +179,8 @@ export async function publishManuscript(dir: string, changes: ReadonlyMap<string
       try {
         // copyFile 跟着符号链接走：要改、要删的那一份如果指到书外，书外的内容就被拷进了 trash/。这时书稿还没动，直接不做
         if ((await resolvesInside(dir, join(dir, path))) === false) {
-          throw new Error(`${path} 指向书的文件夹以外，没有备份它，这次改稿没有进行。把这个符号链接换成书里的普通文件（或者删掉它）以后再试`);
+          throw new Error(diagnostic(`${path} 指向书的文件夹以外，没有备份它，这次改稿没有进行。把这个符号链接换成书里的普通文件（或者删掉它）以后再试`,
+            `${path} points outside the book. The edit stopped before backup. Replace the link with a file inside the book and retry.`));
         }
         await copyFile(join(dir, path), backup);
         manifest.push({ path, existed: true });
@@ -199,7 +206,8 @@ export async function publishManuscript(dir: string, changes: ReadonlyMap<string
     try {
       await recoverManuscript(dir);
     } catch (rollback) {
-      throw new AggregateError([cause, rollback], `改稿中断，恢复原稿时也遇到了错误。备份目录为 ${archive}。下次打开书稿时会再次尝试恢复。`);
+      throw new AggregateError([cause, rollback], diagnostic(`改稿中断，恢复原稿时也遇到了错误。备份目录为 ${archive}。下次打开书稿时会再次尝试恢复。`,
+        `Both the edit and rollback failed. Backups are in ${archive}. Recovery will retry when you reopen the book.`));
     }
     throw cause;
   }

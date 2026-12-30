@@ -1,4 +1,6 @@
 /** 文本工具：字数、截取、重复检测、事实核对。全部是纯函数，不调用模型。 */
+import { diagnostic } from './diagnostics.js';
+import { englishMonthDays, englishNumerals, englishNumberLabel } from './english-numbers.js';
 
 /** 去掉空白后的字数（中文习惯的“字数”）。 */
 export const countChars = (s: string): number => s.replace(/\s/g, '').length;
@@ -100,7 +102,7 @@ export function clipWhole(text: string, max: number): string {
 
 /** 按 UTF-16 长度分块，优先在句末（含右引号）断开；超长句硬切时保留完整码点。 */
 export function splitAtSentences(text: string, max: number): string[] {
-  if (!Number.isSafeInteger(max) || max < 1) throw new RangeError('分块长度必须是正整数');
+  if (!Number.isSafeInteger(max) || max < 1) throw new RangeError(diagnostic('分块长度必须是正整数', 'Chunk size must be a positive integer.'));
   if (text.length <= max) return [text];
   const out: string[] = [];
   let cur = '';
@@ -271,12 +273,13 @@ export function quoteFound(quote: string, source: string): boolean {
 /** 只取有完整月日的日期。年份未明时保留二月二十九日的可能性。 */
 export function monthDays(text: string) {
   const dates = /(?<![年零〇一二三四五六七八九十百\d０-９])([零〇一二三四五六七八九十\d０-９]{1,3})月([零〇一二三四五六七八九十\d０-９]{1,3})[日号]/gu;
-  return [...text.matchAll(dates)].flatMap((match) => {
+  const found = [...text.matchAll(dates)].flatMap((match) => {
     const month = Number(sameNumber(match[1]!)), day = Number(sameNumber(match[2]!));
     const date = new Date(Date.UTC(2000, month - 1, day));
     if (date.getUTCMonth() + 1 !== month || date.getUTCDate() !== day) return [];
     return [{ month, day, text: match[0], at: match.index }];
   });
+  return /[a-z]/i.test(text) ? [...found, ...englishMonthDays(text).map(({ year, ...d }) => d)].sort((a, b) => a.at - b.at) : found;
 }
 
 const DIGIT: Record<string, number> = { 零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
@@ -427,7 +430,7 @@ function spokenIdentifiers(text: string) {
  * 原文里的独立数词、序数和量词也能为阿拉伯数字作依据；普通词语中的“一”“三”不算。
  */
 function numericMentions(text: string, loose = false, countQuantities = false): Mention[] {
-  text = spokenIdentifiers(text);
+  text = englishNumerals(spokenIdentifiers(text), loose);
   const mentions: Mention[] = [];
   const add = (value: string, parts?: string[]) => mentions.push(parts ? { text: value, parts } : { text: value });
   // 2024-02-01、2024/2/1、2024.02.01 换成“2024年2月1日”再比：同一天不管怎么写都算一致，月份和日期互换就不是同一天。
@@ -553,7 +556,8 @@ export function numbersNotIn(claim: string, source: string, { countQuantities = 
   }
   const missing = [...new Set(claimed.filter((m) => !(recorded.has(m.text) || (m.parts?.every((part) => recorded.has(part)) ?? false))).map((m) => m.text))];
   // 带单位的数字会记两次（“10”和“10年”）：只留长的那个
-  return missing.filter((x) => !missing.some((y) => y !== x && y.startsWith(x)));
+  const result = missing.filter((x) => !missing.some((y) => y !== x && y.startsWith(x)));
+  return /[a-z]/i.test(claim) && !/\p{Script=Han}/u.test(claim) ? result.map(englishNumberLabel) : result;
 }
 
 /** 两段文字的差别里的一段：same 两边都有，del 只有前一段有，ins 只有后一段有 */

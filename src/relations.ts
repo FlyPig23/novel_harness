@@ -130,6 +130,7 @@ export function mergeCharacters(
   };
   for (const c of claims) {
     const name = c.name.trim();
+    if (english(name) && parseTerm(name) && !findCharacter(next.characters, name)) continue;
     if (!name || /^(?:he|she|him|her|they|them|we|you|us|my|it|his|their|someone|somebody|unknown|nobody)$/i.test(name)) continue;
     // 一个字的名字（正文写漏了字的“周端上最后一道菜”）分不清是谁，按名字找人时也用不上
     if (name.length < 2) { rejected.push({ kind: '人物', text: name, reason: '名字只有一个字，分不清是谁' }); continue; }
@@ -155,6 +156,7 @@ export function mergeCharacters(
     const aliases: string[] = [];
     const same: Character[] = [];
     for (const raw of new Set((c.aliases ?? []).map((a) => a.trim()))) {
+      if (english(raw) && parseTerm(raw)) continue;
       if (!raw || raw === name || target?.name === raw) continue;
       if (raw.length < 2 || raw.length > (english(raw) ? 48 : ALIAS_MAX) || GENERIC.has(raw) || !hasName(sceneText, raw)) continue;
       const other = findCharacter(next.characters, raw);
@@ -399,7 +401,8 @@ function sameKinTerm(had: string, now: string): boolean {
   const q = parseTerm(now);
   if (!p || !q || p.paths.join(' ') !== q.paths.join(' ')) return false;
   if (q.rank && q.rank !== p.rank) return false;
-  const older = (t: string) => (/[哥兄姐嫂伯]/.test(t) ? 1 : /[弟妹叔婶]/.test(t) ? -1 : 0);
+  const older = (t: string) => (/[哥兄姐嫂伯]|^older /.test(t) ? 1 : /[弟妹叔婶]|^younger /.test(t) ? -1 : 0);
+  if (english(q.base) && !older(q.base) && older(p.base)) return true;
   return older(p.base) === older(q.base);
 }
 
@@ -423,8 +426,10 @@ export function mergeRelations(
     const cb = findCharacter(next.characters, c.b.trim());
     const a = ca?.name ?? c.a.trim();
     const b = cb?.name ?? c.b.trim();
-    const relation = clip(cleanRelation(cleanRelation(c.relation, c.a.trim(), c.b.trim()), a, b), RELATION_MAX);
-    const text = `${a}是${b}的${relation}`;
+    const en = english(c.relation);
+    const limit = en ? 64 : RELATION_MAX;
+    const relation = clip(cleanRelation(cleanRelation(c.relation, c.a.trim(), c.b.trim()), a, b), limit);
+    const text = en ? a + ' is ' + b + '’s ' + relation : `${a}是${b}的${relation}`;
     if (!a || !b || !relation) continue;
     if (a === b) { rejected.push({ kind: '人物关系', text, reason: '两边是同一个人' }); continue; }
     // “抚养人/姨母”“同学或同事”“小姑（嫂子）”：模型自己也拿不准，或者两个说法都写上了
@@ -447,14 +452,14 @@ export function mergeRelations(
     const cur = currentRelation(next.relations, a, b);
     // 一个包含另一个、多出来的字只是修饰，就算没变（“姐姐”“亲姐姐”）；反过来的方向字完全一样也算（“同事”“邻居”）
     if (cur && sameRelation(cur.relation, relation)) continue;
-    if (currentRelation(next.relations, b, a)?.relation === relation) continue;
+    if ((!en || !parseTerm(relation)) && currentRelation(next.relations, b, a)?.relation === relation) continue;
     const bad = check?.(a, b, relation);
     if (bad) { rejected.push({ kind: '人物关系', text, reason: bad }); continue; }
     // 同一种亲属换了个说法：没变。放在 check 后面：记下的那条和家谱对不上时（check 给了原因），换个说法再说一遍也要留一条说明
     if (cur && cur.relation.split(/[，,、；;]/).some((t) => sameKinTerm(t.trim(), relation))) continue;
     if (cur && cur.since === index) {
       // 同一场里的第二条：合成一条
-      cur.relation = clip(`${cur.relation}，${relation}`, RELATION_MAX * 2);
+      cur.relation = clip(cur.relation + (en ? ', ' : '，') + relation, limit * 2);
       if (c.origin && evidence !== cur.evidence && !cur.otherProofs?.some((p) => p.evidence === evidence)) {
         (cur.otherProofs ??= []).push({ origin: c.origin, evidence });
       }

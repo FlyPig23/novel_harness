@@ -1,4 +1,5 @@
 /** 模型层：通过 pi-ai 调用本地或远程的 OpenAI 兼容服务。只负责“发一次请求、拿回文字或 JSON”。 */
+import { diagnostic } from './diagnostics.js';
 import { createModels, createProvider, type AssistantMessage, type Model } from '@earendil-works/pi-ai';
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy';
 import { z } from 'zod';
@@ -106,22 +107,26 @@ function allowedRemotes(raw: string | undefined): { origin: string; keyEnv?: str
  * 所以本机以外的地址必须由书文件夹之外的 NH_ALLOW_REMOTE 明确允许，要带密钥的连变量名也得对上；
  * 这一关过了之后，调用方才去读那个环境变量。报错里只写变量的名字，绝不写它的值。
  */
-function checkEndpoint(cfg: Pick<Config, 'baseUrl' | 'apiKeyEnv'>): URL {
+function checkEndpoint(cfg: Pick<Config, 'baseUrl' | 'apiKeyEnv' | 'language'>): URL {
   let url: URL;
   try {
     url = new URL(cfg.baseUrl);
   } catch {
-    throw new LlmError(`book.json 里的 baseUrl 不是合法的地址：${quote(cfg.baseUrl)}。要写成 http://127.0.0.1:11434/v1 这样`);
+    throw new LlmError(diagnostic(`book.json 里的 baseUrl 不是合法的地址：${quote(cfg.baseUrl)}。要写成 http://127.0.0.1:11434/v1 这样`,
+      `Invalid baseUrl ${quote(cfg.baseUrl)} in book.json. Use a URL like http://127.0.0.1:11434/v1.`, cfg.language));
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') {
-    throw new LlmError(`book.json 里的 baseUrl 只能是 http:// 或 https:// 开头的地址：${quote(cfg.baseUrl)}`);
+    throw new LlmError(diagnostic(`book.json 里的 baseUrl 只能是 http:// 或 https:// 开头的地址：${quote(cfg.baseUrl)}`,
+      `baseUrl in book.json must start with http:// or https://. Received ${quote(cfg.baseUrl)}.`, cfg.language));
   }
   if (LOOPBACK_HOSTS.has(url.hostname)) return url;
 
   const keyEnv = cfg.apiKeyEnv || undefined;
   // 下面的提示里有一行让作者照抄的命令，书里来的字符串得先确认不会被 shell 当成别的东西执行
-  if (!PLAIN_HOST.test(url.hostname)) throw new LlmError(`book.json 里的 baseUrl 主机名里有不该出现的字符：${quote(cfg.baseUrl)}`);
-  if (keyEnv && !ENV_NAME.test(keyEnv)) throw new LlmError(`book.json 里的 apiKeyEnv 不是环境变量的名字：${quote(keyEnv)}`);
+  if (!PLAIN_HOST.test(url.hostname)) throw new LlmError(diagnostic(`book.json 里的 baseUrl 主机名里有不该出现的字符：${quote(cfg.baseUrl)}`,
+    `Invalid host name in book.json baseUrl ${quote(cfg.baseUrl)}.`, cfg.language));
+  if (keyEnv && !ENV_NAME.test(keyEnv)) throw new LlmError(diagnostic(`book.json 里的 apiKeyEnv 不是环境变量的名字：${quote(keyEnv)}`,
+    `apiKeyEnv in book.json must be an environment variable name. Received ${quote(keyEnv)}.`, cfg.language));
 
   const raw = process.env[ALLOW_REMOTE_ENV];
   const here = allowedRemotes(raw).filter((a) => a.origin === url.origin);
@@ -131,12 +136,14 @@ function checkEndpoint(cfg: Pick<Config, 'baseUrl' | 'apiKeyEnv'>): URL {
   // 已经设过的就在原来的基础上加，免得把别的书要用的那几项冲掉
   const how = `export ${ALLOW_REMOTE_ENV}="${raw?.trim() ? `$${ALLOW_REMOTE_ENV},` : ''}${entry}"`;
   if (here.length) {
-    throw new LlmError(`这本书的 book.json 要把环境变量 ${keyEnv} 里的密钥发给 ${url.origin}。${ALLOW_REMOTE_ENV} 允许了这个地址，但没有允许把这个变量发给它。确认没问题后，运行前设置：${how}`);
+    throw new LlmError(diagnostic(`这本书的 book.json 要把环境变量 ${keyEnv} 里的密钥发给 ${url.origin}。${ALLOW_REMOTE_ENV} 允许了这个地址，但没有允许把这个变量发给它。确认没问题后，运行前设置：${how}`,
+      `${ALLOW_REMOTE_ENV} allows ${url.origin}, but sending the key stored in ${keyEnv} requires separate permission. If you trust this endpoint, run ${how}`, cfg.language));
   }
-  throw new LlmError(
+  throw new LlmError(diagnostic(
     `这本书的 book.json 把模型服务指到了本机以外的地址：${url.origin}${keyEnv ? `（并要用环境变量 ${keyEnv} 里的密钥）` : ''}。`
     + `别人给的书可以借此把你的稿子${keyEnv ? '和密钥' : ''}发到外面，所以需要你自己明确允许。确认这是你要用的服务后，运行前设置：${how}`,
-  );
+    `This book requests a remote model at ${url.origin}. This would send your manuscript${keyEnv ? ' and the key in ' + keyEnv : ''} to that server. Only if you trust it, run ${how}`, cfg.language,
+  ));
 }
 
 /**
@@ -189,11 +196,13 @@ export class Llm {
   static fromConfig(cfg: Config & { firstTokenTimeoutSec?: number; idleTimeoutSec?: number }): Llm {
     const url = checkEndpoint(cfg);
     const apiKey = cfg.apiKeyEnv ? process.env[cfg.apiKeyEnv] : 'local';
-    if (!apiKey) throw new LlmError(`环境变量 ${cfg.apiKeyEnv} 没有设置`);
+    if (!apiKey) throw new LlmError(diagnostic(`环境变量 ${cfg.apiKeyEnv} 没有设置`,
+      `Set the ${cfg.apiKeyEnv} environment variable before connecting to the model.`, cfg.language));
     // 值里有换行之类不能放进请求头的字符（书可以把 apiKeyEnv 指到一个放着 PEM 私钥、多行 JSON 的变量）：
     // 等到发请求时 SDK 才报错，它的原话会把整个值印出来。在这里先拦下，只说变量的名字。首尾的空白发的时候本来就会去掉
     if (/[^\x20-\x7e]/.test(apiKey.trim())) {
-      throw new LlmError(`环境变量 ${cfg.apiKeyEnv} 的值不能当密钥用：里面有换行或者不是英文字母、数字、符号的字符`);
+      throw new LlmError(diagnostic(`环境变量 ${cfg.apiKeyEnv} 的值不能当密钥用：里面有换行或者不是英文字母、数字、符号的字符`,
+        `The key in ${cfg.apiKeyEnv} contains a line break or other characters that cannot be sent in an HTTP header.`, cfg.language));
     }
     const model: Model<'openai-completions'> = {
       id: cfg.model,
@@ -312,11 +321,12 @@ export class Llm {
 
   /** 被自己的计时器取消时的报错 */
   private timeoutMessage(step: string, which: 'firstToken' | 'idle'): string {
-    return which === 'firstToken'
+    return diagnostic(which === 'firstToken'
       ? `${step} 调用失败：等了 ${seconds(this.firstTokenMs)} 秒，模型服务（${this.model.baseUrl}）还没有开始回答，这次调用已经放弃。`
         + '可能是它在排队、在加载模型，或者提示词很长还没读完。可以再运行一次；想多等一会儿，就把 book.json 里的 firstTokenTimeoutSec 调大（单位是秒）'
       : `${step} 调用失败：模型服务（${this.model.baseUrl}）写到一半停了 ${seconds(this.idleMs)} 秒没有继续输出，这次调用已经放弃。`
-        + '可以再运行一次；想多等一会儿，就把 book.json 里的 idleTimeoutSec 调大（单位是秒）';
+        + '可以再运行一次；想多等一会儿，就把 book.json 里的 idleTimeoutSec 调大（单位是秒）',
+      `${step} failed. ${this.model.baseUrl} ${which === 'firstToken' ? 'did not start responding within ' + seconds(this.firstTokenMs) : 'stopped sending text for ' + seconds(this.idleMs)} seconds. Retry or increase ${which === 'firstToken' ? 'firstTokenTimeoutSec' : 'idleTimeoutSec'} in book.json.`, this.language);
   }
 
   /** 调用本身失败时的报错。SDK 和 Node 的原话是给开发者看的英文，常见的几种换成作者看得懂、知道下一步怎么办的话 */
@@ -326,22 +336,26 @@ export class Llm {
     const builtin = 'https:// 的服务用的是 Node 内置的请求方式，这 300 秒的上限调不了';
     if (raw.includes('UND_ERR_HEADERS_TIMEOUT')) {
       // 这种错会自动重试，报到这里说明几次都一样
-      return `${step} 调用失败：模型服务（${url}）过了 300 秒还没有开始回答，自动重试 ${MAX_RETRIES} 次也一样。`
-        + `可能是它在排队、在加载模型，或者提示词很长还没读完，可以过一会儿再运行一次。${builtin}`;
+      return diagnostic(`${step} 调用失败：模型服务（${url}）过了 300 秒还没有开始回答，自动重试 ${MAX_RETRIES} 次也一样。`
+        + `可能是它在排队、在加载模型，或者提示词很长还没读完，可以过一会儿再运行一次。${builtin}`,
+        `${step} failed. ${url} did not respond within 300 seconds after ${MAX_RETRIES} retries. Retry later. Node sets this fixed timeout for HTTPS.`, this.language);
     }
     if (raw.includes('UND_ERR_BODY_TIMEOUT')) {
-      return `${step} 调用失败：模型服务（${url}）写到一半停了 300 秒没有继续输出，可以再运行一次。${builtin}`;
+      return diagnostic(`${step} 调用失败：模型服务（${url}）写到一半停了 300 秒没有继续输出，可以再运行一次。${builtin}`,
+        `${step} failed. ${url} paused for 300 seconds. Retry the request. Node sets this fixed timeout for HTTPS.`, this.language);
     }
     if (/ECONNREFUSED|fetch failed|Connection error|Request timed out/i.test(raw)) {
       const detail = raw.replace(/^Connection error\.:?\s*/, '');
-      return `连不上模型服务（${url}）。本机用 Ollama 的话先确认它在运行：ollama serve${detail ? `（原始报错：${detail}）` : ''}`;
+      return diagnostic(`连不上模型服务（${url}）。本机用 Ollama 的话先确认它在运行：ollama serve${detail ? `（原始报错：${detail}）` : ''}`,
+        `Cannot reach the model server at ${url}. For local Ollama, run ollama serve.${detail ? ' Details — ' + detail : ''}`, this.language);
     }
     // 重定向一律不跟（见 builtinFetchNoRedirect 和 patient-fetch.ts）：稿子只发到 book.json 里写的那个地址
     const redirected = /^(30[12378]) status code/.exec(raw);
     if (redirected) {
-      return `${step} 调用失败：模型服务（${url}）回的是 ${redirected[1]}，要把请求转到别的地址。程序不跟着转，稿子没有发到别处；把 book.json 里的 baseUrl 改成最终的地址再试`;
+      return diagnostic(`${step} 调用失败：模型服务（${url}）回的是 ${redirected[1]}，要把请求转到别的地址。程序不跟着转，稿子没有发到别处；把 book.json 里的 baseUrl 改成最终的地址再试`,
+        `${step} failed. ${url} returned HTTP ${redirected[1]}. To protect your manuscript the redirect was blocked. Use the final endpoint as baseUrl in book.json.`, this.language);
     }
-    return `${step} 调用失败：${raw}`;
+    return diagnostic(`${step} 调用失败：${raw}`, `${step} failed. ${raw}`, this.language);
   }
 
   /** 要一个符合 schema 的 JSON：解码时约束格式，拿回来再用 zod 校验，失败就带着错误原因重试。 */
@@ -365,8 +379,7 @@ export class Llm {
           : `\n\n（上一次的输出不符合要求：${String(e).slice(0, 200)}。请严格按 JSON 格式重新输出。）`;
       }
     }
-    throw new InvalidModelReply(this.language === 'en'
-      ? o.step + ' returned invalid JSON after ' + (retries + 1) + ' attempts.'
-      : `${o.step}：连续 ${retries + 1} 次都没有得到合法的 JSON`);
+    throw new InvalidModelReply(diagnostic(`${o.step}：连续 ${retries + 1} 次都没有得到合法的 JSON`,
+      `${o.step} returned invalid JSON after ${retries + 1} attempts.`, this.language));
   }
 }

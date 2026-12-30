@@ -44,8 +44,32 @@ const OLD_SAME = new Set(['父亲', '母亲', '祖父', '祖母', '外公', '外
 
 export interface Term { rank?: string; base: string; paths: string[] }
 
+// English often leaves the side of the family unspecified. Keep every valid
+// path rather than choosing a maternal or paternal branch to fill the tree.
+export const englishKin = new Map<string, Term>();
+for (const [paths, terms] of [
+  ['F', 'father|dad|daddy|papa|pa'], ['M', 'mother|mom|mum|mama|mommy|mummy|ma'],
+  ['F M', 'parent'], ['S', 'son'], ['D', 'daughter'], ['S D', 'child'],
+  ['B', 'brother|bro'], ['Z', 'sister|sis'], ['B Z', 'sibling'],
+  ['B', 'older brother|elder brother|big brother'], ['Z', 'older sister|elder sister|big sister'],
+  ['B', 'younger brother|little brother'], ['Z', 'younger sister|little sister'],
+  ['H', 'husband'], ['W', 'wife'], ['H W', 'spouse'],
+  ['FF MF', 'grandfather|grandpa|granddad|grandad|gramps'], ['FM MM', 'grandmother|grandma|granny|nana|gran'],
+  ['FF', 'paternal grandfather'], ['MF', 'maternal grandfather'], ['FM', 'paternal grandmother'], ['MM', 'maternal grandmother'],
+  ['SS DS', 'grandson'], ['SD DD', 'granddaughter'],
+  ['FB MB FZH MZH', 'uncle'], ['FZ MZ FBW MBW', 'aunt|auntie|aunty'],
+  ['FB', 'paternal uncle'], ['FZ', 'paternal aunt'], ['MB', 'maternal uncle'], ['MZ', 'maternal aunt'],
+  ['BS ZS', 'nephew'], ['BD ZD', 'niece'], ['FBS FBD FZS FZD MBS MBD MZS MZD', 'cousin'],
+  ['HF WF', 'father-in-law'], ['HM WM', 'mother-in-law'], ['HB WB ZH', 'brother-in-law'],
+  ['HZ WZ BW', 'sister-in-law'], ['DH', 'son-in-law'], ['SW', 'daughter-in-law'],
+] as const) {
+  const aliases = terms.split('|');
+  for (const name of aliases) englishKin.set(name, { base: aliases[0]!, paths: paths.split(' ') });
+}
+
 /** 称呼拆成排行和称呼本身：“二叔”是 { rank: '二', base: '叔' }。不是亲属称呼返回 undefined。 */
 export function parseTerm(form: string): Term | undefined {
+  if (/[a-z]/i.test(form)) return englishKin.get(form.toLowerCase());
   const p = KIN_PATHS.get(form);
   if (p) return { base: form, paths: p };
   if (RANK.test(form) && form.length >= 2) {

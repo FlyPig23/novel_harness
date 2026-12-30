@@ -12,6 +12,7 @@
  * 一条事实按“第几场 + 文字”认，一条悬念按“第几场埋下 + 文字”认：
  * 事实没有编号；悬念的编号在撤回、改稿以后可能换给别的悬念，不能只凭编号认。
  */
+import { diagnostic } from './diagnostics.js';
 import { completedAnswer, hookQuestions, refreshHook } from './threads.js';
 import { checkFact, locate, modality, type Source } from './world.js';
 import type { Fact, Hook, Origin, State } from './book.js';
@@ -34,7 +35,8 @@ function factAt(items: Fact[], ref: FactRef) {
   const matches = items.filter((f) => f.scene === ref.scene && f.text === ref.text
     && (ref.holder === undefined || (f.holder ?? null) === ref.holder)
     && (view === undefined || (f.kind ?? null) === view));
-  if (matches.some((f) => !sameFact(matches[0]!, f))) fail(409, '同一场有不同人物的同名记录，请在网页里选择具体一条。');
+  if (matches.some((f) => !sameFact(matches[0]!, f))) fail(409, diagnostic('同一场有不同人物的同名记录，请在网页里选择具体一条。',
+    `Several characters have records with the same text in this scene. Choose one in the editor.`));
   return matches[0];
 }
 const sameHook = (a: Omit<HookRef, 'id'>, b: Omit<HookRef, 'id'>) => a.opened === b.opened && a.text === b.text;
@@ -64,7 +66,7 @@ function insertHook(hooks: Hook[], h: Hook): Hook[] {
 /** 删掉一条事实。文字一样、同一场的重复条目一起删，只留一份记录。 */
 export function removeFact(state: State, ref: FactRef): State {
   const hit = factAt(state.facts, ref);
-  if (!hit) fail(409, '这条事实已经不在了，页面可能是旧的。');
+  if (!hit) fail(409, diagnostic('这条事实已经不在了，页面可能是旧的。', `This fact has been removed. Refresh the book.`));
   const removed = state.removed ?? { facts: [], hooks: [] };
   return withRemoved({ ...state, facts: state.facts.filter((f) => !sameFact(f, hit)) }, {
     facts: [...removed.facts.filter((f) => !sameFact(f, hit)), hit], hooks: removed.hooks,
@@ -75,7 +77,7 @@ export function removeFact(state: State, ref: FactRef): State {
 export function removeHook(state: State, ref: HookRef): State {
   const hit = state.hooks.find((h) => h.id === ref.id && sameHook(h, ref)
     && (ref.evidence === undefined || (h.evidence ?? null) === ref.evidence));
-  if (!hit) fail(409, `悬念 ${ref.id} 已经不在或者变了，页面可能是旧的。`);
+  if (!hit) fail(409, diagnostic(`悬念 ${ref.id} 已经不在或者变了，页面可能是旧的。`, `Thread ${ref.id} changed or was removed. Refresh the book.`));
   const removed = state.removed ?? { facts: [], hooks: [] };
   return withRemoved({ ...state, hooks: state.hooks.filter((h) => h !== hit) }, {
     facts: removed.facts, hooks: [...removed.hooks, hit],
@@ -86,7 +88,7 @@ export function removeHook(state: State, ref: HookRef): State {
 export function putBackFact(state: State, ref: FactRef): State {
   const removed = state.removed ?? { facts: [], hooks: [] };
   const hit = factAt(removed.facts, ref);
-  if (!hit) fail(409, '删掉的记录里没有这条事实，页面可能是旧的。');
+  if (!hit) fail(409, diagnostic('删掉的记录里没有这条事实，页面可能是旧的。', `This fact is no longer in the removed records. Refresh the book.`));
   return withRemoved({ ...state, facts: insertFact(state.facts, hit) }, {
     facts: removed.facts.filter((f) => f !== hit), hooks: removed.hooks,
   });
@@ -108,10 +110,12 @@ export function putBackHook(state: State, ref: HookRef): { state: State; id: str
   const candidates = removed.hooks.filter((h) => h.id === ref.id && sameHook(h, ref)
     && (ref.evidence === undefined || (h.evidence ?? null) === ref.evidence));
   if (ref.evidence === undefined && new Set(candidates.map((h) => h.evidence)).size > 1) {
-    fail(409, `删掉的记录里有多条同名的 ${ref.id}，请从列表选择对应的原文依据。`);
+    fail(409, diagnostic(`删掉的记录里有多条同名的 ${ref.id}，请从列表选择对应的原文依据。`,
+      `Several removed records share ID ${ref.id}. Choose the matching quote in the list.`));
   }
   const hit = candidates[0];
-  if (!hit) fail(409, `删掉的记录里没有悬念 ${ref.id}，页面可能是旧的。`);
+  if (!hit) fail(409, diagnostic(`删掉的记录里没有悬念 ${ref.id}，页面可能是旧的。`,
+    `Thread ${ref.id} is no longer in the removed records. Refresh the book.`));
   const { id, ...put } = reinsertHook(state.hooks, state.nextHookId, hit);
   const next = withRemoved({ ...state, ...put }, { facts: removed.facts, hooks: removed.hooks.filter((h) => h !== hit) });
   return { state: next, id };

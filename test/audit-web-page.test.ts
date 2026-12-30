@@ -157,23 +157,23 @@ function bookPage(serve: (url: string, init: Loose) => Response | Promise<Respon
 describe('旧页面不能写进同一地址上后来打开的另一本书（#1、#9、#83）', () => {
   it('每个 POST 和读场次、搜索的 GET 都带着这一页加载时的书的标识', async () => {
     const { ctx, requests } = bookPage((url) => (url === '/api/book' ? json(200, bookInfo()) : json(200, { ok: true })));
-    // 还没读到书稿（或者旧版服务端不给标识）：不带请求头
+    // 还没读到书稿（或者旧版服务端不给标识）：不带书稿标识头
     await ctx.post('/api/doc', { which: 'intent', text: 'x' });
-    expect(requests.at(-1)!.init.headers).toEqual({ 'content-type': 'application/json' });
+    expect(requests.at(-1)!.init.headers).toEqual({ 'x-nh-ui-language': 'zh', 'content-type': 'application/json' });
 
     expect(await ctx.refresh()).toBe(true);
     expect(ctx.pageBookId).toBe('book-a');
     // 读书稿本身不带：旧页面要靠它知道地址上现在是哪本书
     expect(requests.at(-1)!.url).toBe('/api/book');
-    expect(requests.at(-1)!.init.headers).toBeUndefined();
+    expect(requests.at(-1)!.init.headers).toEqual({ 'x-nh-ui-language': 'zh' });
 
     await ctx.post('/api/doc', { which: 'intent', text: 'x' });
     expect(requests.at(-1)!.init).toMatchObject({ method: 'POST', body: '{"which":"intent","text":"x"}' });
-    expect(requests.at(-1)!.init.headers).toEqual({ 'content-type': 'application/json', 'x-nh-book': 'book-a' });
+    expect(requests.at(-1)!.init.headers).toEqual({ 'x-nh-ui-language': 'zh', 'content-type': 'application/json', 'x-nh-book': 'book-a' });
     await ctx.post('/api/scenes/2/paragraph', {}, { accept: 'application/x-ndjson' });
-    expect(requests.at(-1)!.init.headers).toEqual({ 'content-type': 'application/json', accept: 'application/x-ndjson', 'x-nh-book': 'book-a' });
+    expect(requests.at(-1)!.init.headers).toEqual({ 'x-nh-ui-language': 'zh', 'content-type': 'application/json', accept: 'application/x-ndjson', 'x-nh-book': 'book-a' });
     await ctx.api('/api/scenes/3');
-    expect(requests.at(-1)!.init.headers).toEqual({ 'x-nh-book': 'book-a' });
+    expect(requests.at(-1)!.init.headers).toEqual({ 'x-nh-ui-language': 'zh', 'x-nh-book': 'book-a' });
   });
 
   it('读场次和搜索走的是带标识的那条路', () => {
@@ -212,7 +212,10 @@ describe('旧页面不能写进同一地址上后来打开的另一本书（#1�
       ['/api/removed', { op: 'remove' }], ['/api/scenes/1/paragraph', {}], ['/api/scenes/1/truncate', {}]] as const) {
       const r = await ctx.post(url, body);
       expect(r.status).toBe(409);
-      expect(await r.json()).toEqual({ error: said, otherBook: true });
+      expect(await r.json()).toEqual({ error: said, otherBook: true, i18n: {
+        zh: { error: said },
+        en: { error: 'This address now serves “乙书”. This tab still shows “甲书”. Copy any unsaved edits before you refresh to open “乙书”.' },
+      } });
     }
     const read = await ctx.api('/api/scenes/1');
     expect(read.status).toBe(409);
@@ -357,7 +360,7 @@ describe('旧页面不能写进同一地址上后来打开的另一本书（#1�
     };
     const ctx = load(['saveParagraph', 'deleteScenes'], {
       readerView: view, busy: false, otherBook: null, setBusy: () => {}, refresh: async () => true, $: fakeDom().$, el, confirm: () => true, paragraphDirty: () => false,
-      readerNote: (...a: unknown[]) => { said.push(a); }, postScene: async () => { throw new Error(why); },
+      readerNote: (...a: unknown[]) => { said.push(a.map((text) => typeof text === 'function' ? text() : text)); }, postScene: async () => { throw new Error(why); },
     }, ['sceneRange']);
     await ctx.saveParagraph();
     expect(said.at(-1)).toEqual([`未能确认保存：${why}修改仍在编辑框中。`, true]);
@@ -370,7 +373,7 @@ describe('旧页面不能写进同一地址上后来打开的另一本书（#1�
     expect(said.at(-1)).toEqual(['未能确认保存：连接中断，请核对书中最新正文。修改仍在编辑框中。', true]);
   });
 
-  it('旧版服务端不给书的标识：照旧采用读到的书稿，不带请求头', async () => {
+  it('旧版服务端不给书的标识：照旧采用读到的书稿，不带书稿标识头', async () => {
     let serving = bookInfo({ bookId: undefined });
     const { ctx, requests } = bookPage((url) => (url === '/api/book' ? json(200, serving) : json(200, { ok: true })));
     await ctx.refresh();
@@ -378,7 +381,7 @@ describe('旧页面不能写进同一地址上后来打开的另一本书（#1�
     expect(await ctx.refresh()).toBe(true);
     expect(ctx.book.title).toBe('改了名');
     await ctx.post('/api/doc', {});
-    expect(requests.at(-1)!.init.headers).toEqual({ 'content-type': 'application/json' });
+    expect(requests.at(-1)!.init.headers).toEqual({ 'x-nh-ui-language': 'zh', 'content-type': 'application/json' });
   });
 });
 
@@ -2241,5 +2244,80 @@ describe('剧情记录的出处和当前重点', () => {
     expect(docDrafts.focus).toBe('草稿里原来的话\n暂不揭晓 H5 投信人是谁？');
     ctx.focusHook(h, false);
     expect(docDrafts.focus).toBe('草稿里原来的话\n推进主线 H5 投信人是谁？');
+  });
+});
+
+describe('网页语言切换和现场消息', () => {
+  function bilingualPage(reply: (body: Loose) => Response | Promise<Response>) {
+    const p = actPage(() => bookInfo({ language: 'zh', title: '原稿' }), reply, {
+      fullQuery: fakeNode(), fullSearch: { querySelector: () => fakeNode() }, readerView: null,
+      updateRecovery: () => {}, countDraft: () => {}, writeWelcome: () => {},
+    });
+    p.ctx.document.documentElement = { lang: 'zh-CN' };
+    p.ctx.document.querySelectorAll = (selector: string) => selector === '[data-ui-text]'
+      ? findAll(p.cards.map(({ card }) => card), (x) => Object.hasOwn(x.attrs, 'data-ui-text')) : [];
+    return p;
+  }
+
+  it('sends the UI preference independently of the manuscript language on every request', async () => {
+    const p = bilingualPage(() => stream({ type: 'done' }));
+    await p.ctx.refresh();
+    p.ctx.setInterface('en');
+    await p.submit('/status');
+    await p.ctx.api('/api/scenes/search?q=test');
+    await p.ctx.post('/api/scenes/1/paragraph', {}, { accept: 'application/x-ndjson' });
+    expect(p.requests.slice(1).map((r) => [r.url, r.init.headers['x-nh-ui-language']])).toEqual([
+      ['/api/act', 'en'], ['/api/book', 'en'], ['/api/scenes/search?q=test', 'en'], ['/api/scenes/1/paragraph', 'en'],
+    ]);
+    expect(p.acts[0].language).toBe('zh');
+  });
+
+  it('rerenders existing draft progress, check badges and errors without translating a single character of the prose', async () => {
+    const raw = '写下一场：原稿、事实、目标。';
+    const p = bilingualPage(() => stream(
+      { type: 'action', action: { type: 'next' }, label: '写下一场', i18n: { zh: { label: '写下一场' }, en: { label: 'Write next' } } },
+      { type: 'step', text: '服务步骤', i18n: { zh: { text: '服务步骤' }, en: { text: 'Starting draft' } } },
+      { type: 'draft', attempt: 1 }, { type: 'delta', text: raw },
+      { type: 'check', attempt: 1, issues: [] },
+      { type: 'attempt', attempt: 1, problems: ['示例'], chars: 9, rep: { selfRepeat: 0, overlapPrev: 0 },
+        i18n: { en: { problems: ['Example'] }, zh: { problems: ['示例'] } } },
+      { type: 'rejected', item: { kind: '事实', text: '标签', reason: '未知原因' },
+        i18n: { en: { item: { kind: 'fact', reason: 'unknown reason' } }, zh: { item: { kind: '事实', reason: '未知原因' } } } },
+      { type: 'error', message: '操作失败', i18n: { zh: { message: '操作失败' }, en: { message: 'Action failed' } } },
+    ));
+    await p.ctx.refresh();
+    await p.submit('Write');
+    const before = p.cardTexts();
+    p.ctx.setInterface('en');
+    const english = p.cardTexts().join('');
+    for (const phrase of ['Write next', 'Starting draft', 'Draft 1', 'Checks passed', 'Example', 'Skipped fact “标签” · unknown reason', raw, 'Error · Action failed']) {
+      expect(english).toContain(phrase);
+    }
+    expect(english.replace(raw, '').replace('标签', '')).not.toMatch(/\p{Script=Han}/u);
+    p.ctx.setInterface('zh');
+    expect(p.cardTexts()).toEqual(before);
+  });
+
+  it('uses the current UI locale when a previous request returns, including saved status snapshots', async () => {
+    const gate = Promise.withResolvers<void>();
+    const p = bilingualPage(async (body) => {
+      await gate.promise;
+      if (body.input === '/status') return stream(
+        { type: 'action', action: { type: 'status' }, label: '查看状态', i18n: { zh: { label: '查看状态' }, en: { label: 'Status' } } },
+        { type: 'info', text: '旧的状态', i18n: { zh: { text: '旧的状态' }, en: { text: 'Old status' } } }, { type: 'done' });
+      return json(409, { error: '被拒绝', i18n: { zh: { error: '被拒绝' }, en: { error: 'Refused' } } });
+    });
+    await p.ctx.refresh();
+    const operation = p.submit('/status');
+    p.ctx.setInterface('en');
+    gate.resolve();
+    await operation;
+    await p.submit('/unknown');
+    expect(p.cardTexts()).toEqual(['Status｜Old status', 'Action canceled｜Refused']);
+    p.ctx.book.title = 'New title';
+    p.ctx.setInterface('zh');
+    expect(p.cardTexts()).toEqual(['查看状态｜旧的状态', '没有执行｜被拒绝']);
+    p.ctx.setInterface('en');
+    expect(p.cardTexts()[0]).toBe('Status｜Old status');
   });
 });

@@ -1,4 +1,4 @@
-Identify speakers in the numbered dialogue.
+Identify the speaker of each numbered quotation and the person referred to by each marked family term.
 
 ## Cast
 {{characters}}
@@ -6,4 +6,8 @@ Identify speakers in the numbered dialogue.
 ## Manuscript
 {{scene}}
 
-For each numbered line in lines give n, speaker and refers (term and who for each marked address). Use cast names or the code 不确定 when ambiguous. Return JSON.
+Return only JSON in this form.
+
+{"lines":[{"n":1,"speaker":"Mara","refers":[{"term":"Dad","who":"Ben"}]}]}
+
+Use the number in 〔1〕 as n. Copy each term inside 〖 〗 exactly, without the brackets. Use the cast member's full name for speaker and who, or an empty string if unclear. Use an empty array for refers when no term is marked. Follow the dialogue tags and the action around each quotation. A speaker can use the wrong family term. Identify whom the speaker actually means without correcting it.

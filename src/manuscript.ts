@@ -1,3 +1,4 @@
+import { diagnostic, diagnosticText } from './diagnostics.js';
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
@@ -44,7 +45,8 @@ async function readIfPresent(book: Book, index: number): Promise<string | null> 
 async function sceneTextOf(book: Book, index: number): Promise<string> {
   const text = await readIfPresent(book, index);
   if (text === null) {
-    fail(409, `第 ${index} 场的正文文件不见了（scenes/${basename(book.scenePath(index))}），这次没有改动任何文件。请先核对原稿。`);
+    fail(409, diagnostic(`第 ${index} 场的正文文件不见了（scenes/${basename(book.scenePath(index))}），这次没有改动任何文件。请先核对原稿。`,
+      `Scene ${index} is missing (scenes/${basename(book.scenePath(index))}). Check the original manuscript. No files were changed.`));
   }
   return text;
 }
@@ -52,14 +54,14 @@ async function sceneTextOf(book: Book, index: number): Promise<string> {
 function replaceParagraph(raw: string, p: ParagraphChange): string {
   if (!Number.isSafeInteger(p.start) || !Number.isSafeInteger(p.end) || p.start < 0 || p.end <= p.start || p.end > raw.length ||
       typeof p.original !== 'string' || typeof p.replacement !== 'string') {
-    fail(400, '请选择一个完整段落，并以文字提交修改。');
+    fail(400, diagnostic('请选择一个完整段落，并以文字提交修改。', `Select one complete paragraph and submit the replacement as text.`));
   }
   const line = raw.slice(p.start, p.end);
   if (!line.trim() || /[\r\n]/.test(line) || (p.start > 0 && !/[\r\n]/.test(raw[p.start - 1]!)) ||
       (p.end < raw.length && !/[\r\n]/.test(raw[p.end]!))) {
-    fail(400, '选择范围必须是一个完整段落。');
+    fail(400, diagnostic('选择范围必须是一个完整段落。', `Select exactly one whole paragraph.`));
   }
-  if (line !== p.original) fail(409, '段落原文已变化，请重新打开这一场。');
+  if (line !== p.original) fail(409, diagnostic('段落原文已变化，请重新打开这一场。', `The paragraph changed. Reopen the scene before editing it.`));
   const before = raw.slice(0, p.start);
   const after = raw.slice(p.end);
   const following = after.match(/^(\r\n|[\r\n])/)?.[0] ?? '';
@@ -70,7 +72,8 @@ function replaceParagraph(raw: string, p: ParagraphChange): string {
   }
   // 删段落时只拿走一个分隔符，无行尾的末段使用行前的；相邻空白段仍在原处。
   const retained = following ? before + after.slice(following.length) : before.slice(0, before.length - preceding.length);
-  if (!retained.trim()) fail(400, '这一场只剩这一段正文。要移除整场，请使用“删除本场”。');
+  if (!retained.trim()) fail(400, diagnostic('这一场只剩这一段正文。要移除整场，请使用“删除本场”。',
+    `This is the last paragraph. Use Delete scene to remove the entire scene.`));
   return retained;
 }
 
@@ -105,7 +108,8 @@ async function replayScene(book: Book, llm: Llm, before: State, original: SceneM
     revision: preserveMeta ? sceneRevision(original) : undefined, replay: true, pendingScenes,
   });
   const failed = rejected.find((r) => r.kind === '证据核对');
-  if (failed) throw new Error(`第 ${index} 场证据核对失败，保留旧记忆。${failed.reason}`);
+  if (failed) throw new Error(diagnostic(`第 ${index} 场证据核对失败，保留旧记忆。${diagnosticText(failed.reason, 'zh')}`,
+    `Evidence review failed for scene ${index}. The previous records are intact. ${diagnosticText(failed.reason, 'en')}`));
   // 重放缺快照的前缀时，那里已经发布的场次没有改动；从编辑点起则生成新版本。
   const meta = next.scenes.at(-1)!;
   if (preserveMeta) next.scenes[next.scenes.length - 1] = original;
@@ -146,7 +150,8 @@ async function withHistory(book: Book, work: (stage: Stage) => Promise<void>) {
       await writeFile(path, data, { flag: 'wx', mode: 0o600 });
       return async () => {
         const bytes = await resolvesInside(book.dir, path) ? await readFile(path) : null;
-        if (!bytes || digest(bytes) !== checksum) throw new Error('第 ' + index + ' 场的临时快照缺失或已损坏，未采用此次改动。');
+        if (!bytes || digest(bytes) !== checksum) throw new Error(diagnostic('第 ' + index + ' 场的临时快照缺失或已损坏，未采用此次改动。',
+          `The temporary snapshot for scene ${index} is missing or damaged. No changes were applied.`));
         return JSON.parse((await decompress(bytes)).toString('utf8')) as State;
       };
     });
@@ -159,8 +164,9 @@ async function changeManuscript(book: Book, makeLlm: () => Promise<Llm>, target:
   await book.withWriteLock((locked) => withHistory(locked, async (stage) => {
     const current = await locked.state();
     const pos = current.scenes.findIndex((s) => s.index === target.index);
-    if (pos < 0) fail(404, `没有第 ${target.index} 场。`);
-    if (sceneRevision(current.scenes[pos]!) !== target.revision) fail(409, '这场正文已变化，请刷新后再试。');
+    if (pos < 0) fail(404, diagnostic(`没有第 ${target.index} 场。`, `Scene ${target.index} does not exist.`));
+    if (sceneRevision(current.scenes[pos]!) !== target.revision) fail(409, diagnostic('这场正文已变化，请刷新后再试。',
+      `This scene changed. Refresh and try again.`));
     const last = current.scenes.at(-1)!;
     const scenes = new Map<number, string | null>();
     const originals = new Map<number, string | null>();
@@ -173,7 +179,7 @@ async function changeManuscript(book: Book, makeLlm: () => Promise<Llm>, target:
       scenes.set(target.index, edited);
     } else if (change.kind !== 'rebuild') {
       if (last.index !== change.expectedLast.index || sceneRevision(last) !== change.expectedLast.revision) {
-        fail(409, '书稿结尾已变化，请刷新后重新选择删除范围。');
+        fail(409, diagnostic('书稿结尾已变化，请刷新后重新选择删除范围。', `The last scene changed. Refresh and select the range to delete again.`));
       }
       const removed = change.kind === 'truncate' ? current.scenes.slice(pos) : [last];
       for (const s of removed) { scenes.set(s.index, null); history.set(s.index, null); }
@@ -239,9 +245,11 @@ async function changeManuscript(book: Book, makeLlm: () => Promise<Llm>, target:
       }
     }
     // 写锁拦不住外部编辑器。改动前文也要重读后面的场次，发布前确认引文仍然有效。
-    if (!isDeepStrictEqual(current, await locked.state())) fail(409, '重建期间书的状态发生了变化，未覆盖已有记忆。');
+    if (!isDeepStrictEqual(current, await locked.state())) fail(409, diagnostic('重建期间书的状态发生了变化，未覆盖已有记忆。',
+      `The book changed during the rebuild. The previous records are intact.`));
     for (const [index, original] of originals) {
-      if (await readIfPresent(locked, index) !== original) fail(409, `重建期间第 ${index} 场的原文发生了变化，未覆盖已有记忆。`);
+      if (await readIfPresent(locked, index) !== original) fail(409, diagnostic(`重建期间第 ${index} 场的原文发生了变化，未覆盖已有记忆。`,
+        `Scene ${index} changed during the rebuild. The previous records are intact.`));
     }
     await locked.replaceManuscript({ scenes, history, state });
   }));

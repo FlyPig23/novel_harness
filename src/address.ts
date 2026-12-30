@@ -23,6 +23,9 @@ import { LlmError, type Llm } from './llm.js';
 import type { Issue } from './metrics.js';
 import { findCharacter, formsOf } from './relations.js';
 import { clip } from './text.js';
+import { english } from './english-evidence.js';
+import { conflictingKin, englishAuthored, englishCandidates, englishGuide, englishVerdict } from './english-address.js';
+import { taggedSpeech } from './narration.js';
 
 // ---------- 亲属称呼 ----------
 
@@ -54,6 +57,7 @@ const YOUNGER_THAN_PARENT = set('叔 叔叔 叔父 婶 婶婶 婶子 婶娘');
 interface Order { anchor: 'ego' | 'first'; older: boolean }
 
 function orderOf(t: Term, want: string): Order | undefined {
+  if (/^(older|younger) /.test(t.base)) return { anchor: 'ego', older: t.base.startsWith('older ') };
   if (OLDER_THAN_EGO.has(t.base)) return { anchor: 'ego', older: true };
   if (YOUNGER_THAN_EGO.has(t.base)) return { anchor: 'ego', older: false };
   if (OLDER_THAN_PARENT.has(t.base)) return { anchor: 'first', older: true };
@@ -801,6 +805,7 @@ const CARRY_ON = /^(?:他们|她们|两人|二人|他|她|现在|如今|目前|�
  * 比正文里记下的都优先，拆错了没有任何提示。
  */
 export function parseAuthored(line: string, characters: Character[]): { statements: KinStatement[]; rules: AddressRule[]; subjects: string[]; denied: string[] } {
+  if (english(line)) return englishAuthored(line, characters);
   const statements: KinStatement[] = [];
   const rules: AddressRule[] = [];
   /** 这一行写到的人（“谁是……”“谁不是……”的“谁”） */
@@ -885,6 +890,8 @@ export function parseAuthored(line: string, characters: Character[]): { statemen
 export interface FamilyInfo {
   family: Family;
   rules: AddressRule[];
+  /** English terms such as "uncle" name a relative without specifying a branch. */
+  links?: KinStatement[];
   /** 亲属称呼是从谁的角度叫的（通常是主角）；推不出来就没有 */
   viewpoint?: string;
   /** 和先记下的对不上、没进家谱的（人物称呼带出来的、提取记下的） */
@@ -1019,7 +1026,8 @@ function build(state: State, authored: string[], noAliasFor?: Set<string>): { in
   for (const s of kept) if (!family.noteOrder(s.x, s.e, s.term)) dropped.push({ ...s, reason: '年纪或排行和已经记下的相反' });
   const unplaced = new Set([...fromAuthor, ...fromAliases, ...extracted]
     .filter((s) => kinPaths(s.term) || stepKin(s.term)).flatMap((s) => [s.x, s.e]).filter((n) => !family.has(n)));
-  return { info: { family, rules, ...(viewpoint ? { viewpoint } : {}), dropped, unplaced }, notKin, fromAliases };
+  const links = [...fromAuthor, ...kept].filter((s) => english(s.term) && kinPaths(s.term));
+  return { info: { family, rules, ...(links.length ? { links } : {}), ...(viewpoint ? { viewpoint } : {}), dropped, unplaced }, notKin, fromAliases };
 }
 
 /**
@@ -1034,6 +1042,11 @@ export function kinGuard(state: State, authored: string[]): (a: string, b: strin
     if (notKin.has(a) || notKin.has(b)) return undefined;
     const items = relation.split(/[，,、；;]/).map((t) => t.trim()).filter((t) => kinPaths(t) || stepKin(t) || formerSpouse(t)).map((term) => ({ x: a, e: b, term }));
     if (!items.length) return undefined;
+    for (const { term } of items) {
+      if (!english(term)) continue;
+      const prior = conflictingKin(info, b, a, term);
+      if (prior) return 'Conflicting relationship. ' + a + ' is ' + b + '’s ' + prior + '.';
+    }
     let why = info.family.tryAdd(items);
     // 正文写明某个人是视角人物的另一种亲戚（父亲），拦住它的只是这个人的称呼带出来的猜测（称呼“大哥”→ 哥哥）：
     // 那个称呼不是视角人物的叫法。去掉他的称呼重建家谱，把这一场已经收下的重放一遍再试，放得进去就收。
@@ -1049,7 +1062,10 @@ export function kinGuard(state: State, authored: string[]): (a: string, b: strin
         why = undefined;
       }
     }
-    if (!why) accepted.push(items);
+    if (!why) {
+      accepted.push(items);
+      for (const item of items) if (english(item.term)) (info.links ??= []).push(item);
+    } else if (english(relation)) return 'This would conflict with a recorded family relationship involving ' + a + ' and ' + b + '.';
     return why ? `和已经记下的亲属关系对不上：${why}` : undefined;
   };
 }
@@ -1121,6 +1137,7 @@ function social(rank: string, base: string): boolean {
  * - 其余单独出现的称呼（“二伯”“二姐”）：要问模型指的是谁。
  */
 export function findCandidates(scene: string, state: State, info: FamilyInfo): Omit<AddressCandidate, 'n'>[] {
+  if (english(scene)) return englishCandidates(scene, state);
   const known: { form: string; target: string; rule?: AddressRule }[] = [];
   // “女儿”“丈夫”“太太”不是叫法（见 NOT_ADDRESS）：“我女儿从小就倔”说的是说话人自己的女儿，不是在叫带着这个称呼的人物
   for (const c of state.characters) for (const f of formsOf(c)) if (kinPaths(f) && !NOT_ADDRESS.has(f)) known.push({ form: f, target: c.name });
@@ -1210,6 +1227,7 @@ export function findCandidates(scene: string, state: State, info: FamilyInfo): O
  * 指的是谁（c.target）要已知，而且在家谱里。
  */
 export function verdict(speaker: string, c: Omit<AddressCandidate, 'n'>, info: FamilyInfo): { fact: string; claim: string } | undefined {
+  if (english(c.form)) return englishVerdict(speaker, c, info);
   if (c.rule) {
     if (c.rule.speaker !== speaker) return undefined;
     return { fact: `${speaker}管${c.rule.other}叫${c.rule.term}`, claim: `${speaker}说到${c.rule.other}叫成了“${c.form}”，该叫“${c.rule.term}”（只是${speaker}这么叫）` };
@@ -1252,6 +1270,7 @@ export function verdict(speaker: string, c: Omit<AddressCandidate, 'n'>, info: F
  * 格式：“说到沈立言，韩舟叫“二舅”，沈知秋叫“二叔”；说到沈立梅，韩舟叫“妈””。没有可写的返回空字符串。
  */
 export function callGuide(info: FamilyInfo, findings: Pick<AddressFinding, 'speaker' | 'target' | 'rule'>[], names: string[]): string {
+  if (info.links || info.rules.some((r) => english(r.term))) return englishGuide(info, findings, names);
   const fam = info.family;
   const speakers = [...new Set(findings.map((f) => f.speaker))];
   const present = [...new Set([...speakers, ...names])].filter((n) => fam.has(n));
@@ -1301,7 +1320,9 @@ export interface AddressResult {
 export async function addressCheck(
   llm: Llm, template: string, state: State, info: FamilyInfo, scene: string, names: string[], step = 'speakers',
 ): Promise<AddressResult> {
-  const members = info.family.named().filter((n) => findCharacter(state.characters, n)?.name === n);
+  const en = english(scene);
+  const members = [...new Set([...info.family.named(), ...(info.links ?? []).flatMap((s) => [s.x, s.e]),
+    ...(en ? info.rules.map((r) => r.other) : [])])].filter((n) => findCharacter(state.characters, n)?.name === n);
   // 这一场出场的人里，至少有一个人说这句话会算错，才值得问；指的是谁不知道的，家里每个人都试一遍
   const could = (c: Omit<AddressCandidate, 'n'>) => c.target !== undefined
     ? names.some((s) => verdict(s, c, info))
@@ -1322,7 +1343,8 @@ export async function addressCheck(
   const listed = [...names, ...(candidates.some((c) => c.target === undefined) ? members.filter((m) => !names.includes(m)) : [])];
   const chars = listed.map((n) => {
     const c = findCharacter(state.characters, n);
-    return c?.aliases?.length ? `${n}（也叫${c.aliases.join('、')}）` : n;
+    if (!c?.aliases?.length) return n;
+    return en ? n + ' (also called ' + c.aliases.join(', ') + ')' : n + '（也叫' + c.aliases.join('、') + '）';
   }).join('\n');
   const speakers: Record<number, string> = {};
   const referents: Record<string, string> = {};
@@ -1334,7 +1356,7 @@ export async function addressCheck(
       // 说话人只可能是这一场出场的人。模型标成了不在场的人（问指的是谁时，不在场的家里人也列在【人物】里），
       // 当作没标出来：不然就按那个人的亲属关系判，报出一条和这一场无关的错
       // names（namesIn）只认全名和记下的称呼；正文只写名（“若溪”之于“沈若溪”）的也是在场，和 findCandidates 认名字的写法一样
-      if (c && (names.includes(c.name) || (c.name.length === 3 && scene.includes(c.name.slice(1))))) speakers[l.n] = c.name;
+      if (c && (names.includes(c.name) || (!en && c.name.length === 3 && scene.includes(c.name.slice(1))))) speakers[l.n] = c.name;
       for (const r of l.refers ?? []) {
         const term = r.term.replace(/[〖〗]/g, '').trim();
         const who = findCharacter(state.characters, r.who.trim());
@@ -1358,6 +1380,11 @@ export async function addressCheck(
   };
   const findings: AddressFinding[] = [];
   for (const c of candidates) {
+    if (en) {
+      const tag = taggedSpeech(scene, c.at, c.at + c.quote.length + 2, state.characters.flatMap(formsOf));
+      const speaker = tag && findCharacter(state.characters, tag.name);
+      if (speaker && names.includes(speaker.name)) speakers[c.n] = speaker.name;
+    }
     const sp = speakers[c.n];
     const target = c.target ?? referentOf(c);
     if (!sp || !target) continue;
@@ -1365,7 +1392,7 @@ export async function addressCheck(
     if (v && !findings.some((f) => f.n === c.n && f.target === target && f.form === c.form)) findings.push({ ...c, target, speaker: sp, ...v });
   }
   const issues: Issue[] = findings.map((f) => ({
-    type: '称呼', fact: f.fact, claim: f.claim, evidence: f.quote.slice(Math.max(0, f.pos - 12), f.pos + f.form.length + 12),
+    type: '称呼', fact: f.fact, claim: f.claim, evidence: en ? f.quote : f.quote.slice(Math.max(0, f.pos - 12), f.pos + f.form.length + 12),
   }));
   return { issues, candidates, speakers, referents, findings };
 }

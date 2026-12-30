@@ -35,7 +35,7 @@ bin/nh serve ./my-book
 
 打开终端打印的网址，输入“让林晚在父亲的外套口袋里找到一张照片”，试写第一场。想查前文，可以问“林晚是在哪儿找到照片的？”
 
-顶栏的 **English / 简体中文** 切换界面。**书稿语言** 决定后续写作、记忆整理和问答用哪种语言，已有正文原样保留。新建英文小说时，把 `--language zh` 换成 `--language en`。
+顶栏的 **English / 简体中文** 切换界面语言，进度和报错也会跟着切换。**书稿语言** 决定后续写作、记忆整理和问答用哪种语言，已有正文原样保留。新建英文小说时，把 `--language zh` 换成 `--language en`。
 
 <details>
 <summary>导入旧稿或让旧版英文书用上英文记忆</summary>
@@ -69,6 +69,8 @@ bin/nh export ./my-book -o 灯塔.txt
 
 <details>
 <summary>可选设置和模型服务</summary>
+
+英文稿查重用 `bin/nh check draft.txt --language en`。想看同一个模型读全文续写和用 novel-harness 续写有什么差别，准备好英文开头和设定，运行 `bin/nh eval ./results --seed opening.txt --facts notes.md --language en --model YOUR_MODEL`，打开 `results/report.html` 看对比。
 
 想用 32K 上下文，可以在启动 Ollama 前设置 `OLLAMA_CONTEXT_LENGTH=32768`。直接改过 `scenes/` 里的正文后，运行 `bin/nh rebuild-memory ./my-book` 更新记忆。
 

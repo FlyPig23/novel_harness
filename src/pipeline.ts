@@ -8,9 +8,12 @@ import { writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { z } from 'zod';
 import { addressCheck, buildFamily, callGuide, kinGuard, type AddressFinding, type AddressResult } from './address.js';
-import { type Book, type Config, type State, type Turn, sceneContentHash, StateSchema, sceneRevision, TurnSchema } from './book.js';
-import { english } from './english-evidence.js';
-import { recoverCopiedAction } from './english-memory.js';
+import { type Book, type Config, type Language, type State, type Turn, sceneContentHash, StateSchema, sceneRevision, TurnSchema } from './book.js';
+import { diagnostic, diagnosticText } from './diagnostics.js';
+import { englishNotice, englishRejection } from './notices.js';
+import { english, hasName, quoteMarks } from './english-evidence.js';
+import { mentionsSecret } from './english-intent.js';
+import { possessionConflict, recoverCopiedAction } from './english-memory.js';
 import { CHECK_RULES, LIMITS, Sections, fill, loadPrompt } from './context.js';
 import { LlmError, type Llm } from './llm.js';
 import {
@@ -131,6 +134,51 @@ export interface SceneReport {
 const pct = (x: number) => `${(x * 100).toFixed(1)}%`;
 const CHARS_PER_TOKEN = 1.6;
 
+/** Keep language-dependent presentation at the event boundary. Scoring,
+ * retries and saved manuscript records must not change with the active tab. */
+export function pipelineProblem(text: string): string {
+  const known = englishNotice(text);
+  if (known !== text) return /^和词条冲突：/.test(text) ? known.replaceAll('”和“', '” and “').replaceAll('、', ', ') : known;
+  const assist: [RegExp, string][] = [
+    [/^比原稿少了 (.+)（原稿 (\d+) 字，这一版 (\d+) 字）$/, '$1 shorter than the original ($2 to $3 characters).'],
+    [/^比原稿多了 (.+)（原稿 (\d+) 字，这一版 (\d+) 字）$/, '$1 longer than the original ($2 to $3 characters).'],
+    [/^改动太大：这一版只有 (.+) 的字是原稿的$/, 'Only $1 of this draft matches the original.'],
+    [/^有原稿里没有的数字或日期：/, 'New numbers or dates — '],
+    [/^少了原稿里的数字或日期：/, 'Missing numbers or dates — '],
+    [/^数字和原稿对应不上：/, 'Number assigned to the wrong person or item — '],
+    [/^少了原稿里的人物：/, 'Missing characters — '],
+    [/^多了原稿里没有的人物：/, 'New characters — '],
+    [/^没有写开（框架 (\d+) 字，这一版 (\d+) 字）$/, 'Expand the outline further ($1 to $2 characters).'],
+    [/^框架里的数字或日期没写进去：/, 'Missing numbers or dates from the outline — '],
+    [/^框架里的人物没写进去：/, 'Missing characters from the outline — '],
+    [/^框架里写好的话没用上：/, 'Missing exact lines from the outline — '],
+    [/^框架的最后一点之后又写了 (\d+) 字（从“(.+)”起）$/, 'Continued for $1 characters past the outline, starting with “$2”.'],
+    [/^与前文可能有冲突：/, 'Possible inconsistency with an earlier scene — '],
+    [/^内部重复 /, 'Repetition '],
+    [/^称呼不对 (\d+) 处$/, 'Incorrect forms of address ($1).'],
+    [/^(.+)：连续 (\d+) 次都没有得到合法的 JSON$/, '$1 returned invalid JSON after $2 attempts.'],
+  ];
+  for (const [pattern, replacement] of assist) if (pattern.test(text)) return text.replace(pattern, replacement).replaceAll('、', ', ');
+  return text;
+}
+
+// Convert diagnostics only on the way to English run logs. The in-memory
+// reports and canonical book state keep their shared discriminants.
+function logIssue(issue: Issue) {
+  return { ...issue, type: ({ 矛盾: 'contradiction', 超自然: 'supernatural', 称呼: 'address' })[issue.type] };
+}
+
+function stage(send: (event: PipelineEvent) => void, language: Language) {
+  return (zh: string, en = englishNotice(zh)) => send({ type: 'step', text: diagnostic(zh, en, language) });
+}
+
+function errorText(e: unknown, language: Language) {
+  const text = diagnosticText(e instanceof Error ? e.message : String(e), language);
+  return language === 'en' ? pipelineProblem(text) : text;
+}
+
+const englishConflicts = (items: LoreConflict[]) => items.map((c) => '“' + c.trigger + '” and “' + c.term + '”').join(', ');
+
 /** 把模型提取的变化合并进状态。纯函数：不读写文件、不调用模型，方便测试。 */
 export function applyExtract(
   state: State, ex: Extract, sceneText: string, index: number,
@@ -163,7 +211,7 @@ export function applyExtract(
     const supported = ex.relations.flatMap((r) => {
       const proof = relationProof(next, src, r);
       if (proof) return [{ ...r, ...proof }];
-      rejected.push({ kind: '人物关系', text: r.a + '是' + r.b + '的' + r.relation,
+      rejected.push({ kind: '人物关系', text: english(r.evidence) ? r.a + ' is ' + r.b + '’s ' + r.relation : r.a + '是' + r.b + '的' + r.relation,
         reason: '需要能直接证明两人关系的叙述原句' });
       return [];
     });
@@ -340,6 +388,8 @@ export function sanitizePlan(plan: Plan, state: State): { plan: Plan; rejected: 
   // 换进去的悬念文字太长、这一项放不下时，先把悬念文字缩短到 24、12 字，还放不下就不放悬念文字，最后才截规划自己的话
   const hookText = new Map(state.hooks.map((h) => [h.id, h.text.replace(/[“「『]/g, '‘').replace(/[”」』]/g, '’')]));
   const expand = (s: string, n: number) => s
+    .replace(/\((?:advance|resolve|revisit|close|open|hold) H\d+\)/gi, '')
+    .replace(/\b(?:scene|chapter)s? #?\d+(?:\s*[-–]\s*\d+)?\b/gi, 'the earlier scene')
     .replace(/[（(]\s*(?:呼应|推进|对应|回收|关联|涉及)?\s*H\d+(?:\s*[、,，和/／]\s*H\d+)*\s*[）)]/g, '')
     .replace(/(?<![A-Za-z0-9])H\d{1,4}(?![\dA-Za-z])/g, (id) => (hookText.has(id) && n > 0 ? `“${clipWhole(hookText.get(id)!, n)}”` : ''))
     .replace(/第\s*[0-9０-９]+\s*(?:[-–~、至到]\s*[0-9０-９]+\s*)?场/g, '前面')
@@ -391,7 +441,8 @@ async function ensureGenreLocked(book: Book, llm: Llm, state: State, emit: (e: P
   if (!intent && !opening) return '';
   const en = (await book.config()).language === 'en';
   const none = en ? '(none)' : '（暂无）';
-  emit({ type: 'step', text: en ? 'Inferring genre rules from the premise and opening' : '根据作者意图和开头写题材约定' });
+  const step = stage(emit, en ? 'en' : 'zh');
+  step('根据作者意图和开头写题材约定', 'Inferring genre rules from the premise and opening');
   const rec = await llm.call({
     step: 'genre',
     prompt: fill(await loadPrompt(book, 'genre'), {
@@ -403,7 +454,7 @@ async function ensureGenreLocked(book: Book, llm: Llm, state: State, emit: (e: P
   const genre = clip(singleSpaced(rec.output).replace(/^\s*(?:【?题材约定】?[：:]?|genre(?: rules)?\s*:)\s*/i, '').trim(), LIMITS.genre);
   if (!genre) return '';
   await book.setControlDoc('genre', genre);
-  emit({ type: 'step', text: en ? 'Genre rules — ' + genre : `题材约定：${genre}（可以在 genre.md 或网页右边的“意图与重点”里改）` });
+  step(`题材约定：${genre}（可以在 genre.md 或网页右边的“意图与重点”里改）`, 'Genre rules — ' + genre);
   return genre;
 }
 
@@ -517,7 +568,7 @@ async function baseSections(book: Book, state: State, cfg: Config, recent: strin
   // 书的开头固定附上，原文开头滑出“最近的原文”之后，题材和基调也不会丢；全书还很短时不重复放
   const total = state.scenes.reduce((n, x) => n + x.chars, 0);
   const opening = state.scenes.length && total <= countChars(usedRecent) + 20
-    ? '（和下面【最近的原文】的开头相同）'
+    ? cfg.language === 'en' ? 'Same as the start of the recent text.' : '（和下面【最近的原文】的开头相同）'
     : await openingText(book, state);
   s.text('opening', opening, LIMITS.opening);
   return s;
@@ -532,7 +583,7 @@ function loreInto(s: Sections, entries: LoreEntry[], sources: string[], replace 
 }
 
 const TurnCheck = JudgeSchema.extend({ performed: TurnSchema.default({ choice: '', cost: '', result: '' }) });
-const EnglishChecks = z.array(JudgeSchema.shape.checks.element.extend({
+export const EnglishChecks = z.array(JudgeSchema.shape.checks.element.extend({
   verdict: z.enum(['contradiction', 'consistent']),
 }));
 const TopicCheck = TurnCheck.extend({ topics: TopicSchema });
@@ -541,6 +592,46 @@ const DatePairs = z.array(z.object({
   subject: z.string(), earlier: z.string(), later: z.string(),
   reason: z.string(), verdict: JudgeSchema.shape.checks.element.shape.verdict,
 })).default([]);
+
+// Constrain decoding to the language of the prompt. Convert at the boundary
+// so the existing validators and stored reports share one set of verdicts.
+const topicVerdicts = { within: '范围内', outside: '越界', exempt: '其他人或指定原句', uncertain: '不确定' } as const;
+const decisionVerdicts = { refused: '拒绝', complied: '答应或照办', missing: '未写到', uncertain: '不明' } as const;
+const reviewVerdicts = { sufficient: '直接可答', outside: '需要别的事', exempt: '其他人或指定原句', uncertain: '不确定' } as const;
+const EnglishTopics = z.array(TopicSchema.unwrap().element.extend({
+  speaker: z.string().default(''), verdict: z.enum(['within', 'outside', 'exempt', 'uncertain']),
+})).default([]);
+const EnglishDates = z.array(DatePairs.unwrap().element.extend({ verdict: EnglishChecks.element.shape.verdict })).default([]);
+const EnglishDecision = DecisionSchema.extend({ verdict: z.enum(['refused', 'complied', 'missing', 'uncertain']) })
+  .default({ verdict: 'uncertain', evidence: '', reason: '' });
+const EnglishDisclosure = DisclosureSchema.extend({ verdict: z.enum(['disclosed', 'other', 'uncertain']) });
+
+async function checkEnglish(llm: Llm, request: { step: string; prompt: string; temperature: number; maxTokens: number },
+  turn: boolean, limit: boolean, dates: boolean, order: boolean) {
+  const response = await llm.json(request, z.object({
+    checks: EnglishChecks,
+    ...(turn || limit ? { performed: TurnCheck.shape.performed } : {}),
+    ...(limit ? { topics: EnglishTopics } : {}),
+    ...(dates ? { dates: EnglishDates } : {}),
+    ...(order ? { decision: EnglishDecision } : {}),
+  }));
+  const verdict = (v: 'consistent' | 'contradiction') => v === 'contradiction' ? '矛盾' as const : '不矛盾' as const;
+  const decision = order ? EnglishDecision.parse(response.decision) : undefined;
+  return {
+    checks: response.checks.map((c) => ({ ...c, verdict: verdict(c.verdict) })),
+    ...(response.performed ? { performed: response.performed } : {}),
+    ...(limit ? { topics: EnglishTopics.parse(response.topics).map((q) => ({ ...q, verdict: topicVerdicts[q.verdict] })) } : {}),
+    ...(dates ? { dates: EnglishDates.parse(response.dates).map((p) => ({ ...p, verdict: verdict(p.verdict) })) } : {}),
+    ...(decision ? { decision: { ...decision, verdict: decisionVerdicts[decision.verdict] } } : {}),
+  };
+}
+
+function englishQuestionReview(ids: string[], known: boolean) {
+  return z.object({ reviews: z.array(z.object({
+    id: z.string().meta({ enum: ids }), speaker: z.string(), needed: z.string(),
+    verdict: known ? z.enum(['sufficient', 'outside', 'uncertain']) : z.enum(['sufficient', 'outside', 'exempt', 'uncertain']),
+  })).meta({ maxItems: ids.length }) });
+}
 const turnText = (t: Turn, en = false) => en ? ['Choice: ' + t.choice, 'Cost: ' + t.cost, 'Result: ' + t.result].join('\n') : '选择：' + t.choice + '\n代价：' + t.cost + '\n结果：' + t.result;
 export interface CheckResult { counted: Issue[]; dropped: Check[]; sections: Sections; lore: LoreSection; performed?: Turn; suggestion?: Violation }
 
@@ -564,14 +655,18 @@ export async function checkScene(
       parts.push(await checkScenePart(book, llm, state, chunk, label, preferChars, mem, context, opening, direction, turn, scene));
     } catch (e) {
       if (!(e instanceof LlmError) || chunks.length === 1) throw e;
-      errors.push(`第 ${i + 1}/${chunks.length} 段：${e.message}`);
+      errors.push(diagnostic(`第 ${i + 1}/${chunks.length} 段：${errorText(e, 'zh')}`,
+        `Part ${i + 1}/${chunks.length} — ${errorText(e, 'en')}`, mem.language));
     }
   }
-  if (!parts.length) throw new LlmError(errors.join('；'));
+  if (!parts.length) throw new LlmError(diagnostic(errors.map((s) => diagnosticText(s, 'zh')).join('；'),
+    errors.map((s) => diagnosticText(s, 'en')).join(' / '), mem.language));
   const counted = new Map<string, Issue>();
   for (const part of parts) for (const issue of part.counted) {
     counted.set(JSON.stringify([normalize(issue.fact), normalize(issue.evidence)]), issue);
   }
+  const possession = mem.language === 'en' && possessionConflict(state, scene);
+  if (possession) counted.set(JSON.stringify([normalize(possession.fact), normalize(possession.evidence)]), possession);
   return { ...parts[0]!, counted: [...counted.values()], dropped: parts.flatMap((p) => p.dropped), parts, errors };
 }
 
@@ -582,7 +677,7 @@ function directionCast(state: State, direction: string, planned: string[]) {
   const known = new Set(cast.flat());
   for (const raw of planned) {
     const name = raw.trim();
-    if (known.has(name) || !/^[\p{L}·]{2,20}$/u.test(name) || !direction.includes(name)) continue;
+    if (known.has(name) || !/^[\p{L}·][\p{L}·'’ -]{1,30}$/u.test(name) || !hasName(direction, name)) continue;
     if ([...known].some((other) => other.includes(name))) continue;
     cast.push([name]);
     known.add(name);
@@ -615,7 +710,11 @@ async function checkScenePart(
   s.text('direction', direction, LIMITS.direction).text('turn', turn ? turnText(turn, mem.language === 'en') : '', LIMITS.turn).text('scene', scene, LIMITS.scene);
   const limit = questionLimit(direction);
   const dates = relativeDays(scene).size > 1;
-  const scope = [
+  const en = mem.language === 'en';
+  const scope = en ? [
+    limit ? 'In topics give each question ID as evidence, speaker, verdict and reason (minimum information needed).' : '',
+    dates ? 'In dates check one subject for conflicting relative dates. Quote earlier and later from the scene. Include subject, reason and verdict as in checks. Skip time jumps, guesses and corrections.' : '',
+  ] : [
     limit ? '限定“' + limit + '”。另填 topics，逐句填问话 evidence、说话人 speaker。reason 只填作答必需的资料和时段。追问关联的另一件事也越界。' : '',
     dates ? '另填 dates，仅查同一物品或事件的日期矛盾。subject 填共有名词，不带修饰。earlier、later 顺次摘本场两段原文，各含该名词和一个相对日期，代词须带上邻句。reason、verdict 同 checks。跨天、不同动作、口误和猜测不算。没有填 []。' : '',
   ];
@@ -623,14 +722,18 @@ async function checkScenePart(
   const template = await loadPrompt(book, 'check');
   const cast = directionCast(state, direction, preferChars);
   const order = template.includes('{{decision}}') ? refusal(direction, cast.flat()) : undefined;
-  if (order) s.text('decision', '\n作者要求“' + order.line + '”。另填 decision，核实' + order.actor
+  if (order) s.text('decision', en
+    ? '\nIn decision classify the final response of ' + order.actor + ' as refused, complied (agreed or acted), missing or uncertain. Give verdict, exact evidence and reason. Ignore past acts and other people.'
+    : '\n作者要求“' + order.line + '”。另填 decision，核实' + order.actor
     + '最终的决定。先拒绝又答应、实际照办都填“答应或照办”。回忆旧事、他人做了不算。'
     + 'verdict 填判断，evidence 只抄能证明最终决定的连续原句，reason 说明依据。未写到或不明时引文留空。', LIMITS.decision);
   const dialogue = limit ? questionAttribution(direction, scene, cast) : undefined;
   const questions = dialogue?.questions ?? [];
   let shown: string[] = [];
   if (limit && template.includes('{{questionList}}')) {
-    const guide = '假设答话人只知道“' + limit + '”限定的内容，对其他时期和其他人的经历一无所知。'
+    const guide = en
+      ? 'Limit: "' + limit + '". Use within if this alone answers the question, outside if another event, time or source is needed, exempt for another speaker or required line, uncertain if ambiguous.'
+      : '假设答话人只知道“' + limit + '”限定的内容，对其他时期和其他人的经历一无所知。'
       + '仅凭这些就能回答，verdict 才填“范围内”。还得查另一时期、另一份材料或另一件事才能回答就填“越界”，即使问的是同一个人。'
       + '作者指定的原句或不受限的人问的填“其他人或指定原句”。拿不准填“不确定”。'
       + '列出的问句逐一填写，evidence 只填编号，其余问话摘原句。';
@@ -643,11 +746,8 @@ async function checkScenePart(
   const schema = order ? base.extend({ decision: DecisionSchema.default({ verdict: '不明', evidence: '', reason: '' }) }) : base;
   const request = { step, prompt: fill(template, s.vars), temperature: 0.1, maxTokens: 3000 };
   // Localize the model contract while keeping existing run reports readable.
-  const out = mem.language === 'en' && !limit && !dates && !order
-    ? await llm.json(request, (turn ? TurnCheck : JudgeSchema).extend({ checks: EnglishChecks }))
-      .then((r) => ({ ...r, checks: r.checks.map((c): Check => ({
-        ...c, verdict: c.verdict === 'contradiction' ? '矛盾' : '不矛盾',
-      })) }))
+  const out = en
+    ? await checkEnglish(llm, request, !!turn, !!limit, dates, !!order)
     : await llm.json(request, dates ? schema.extend({ dates: DatePairs }) : schema);
   const topics = 'topics' in out ? topicChecks(direction, scene, TopicSchema.parse(out.topics), shown, dialogue) : [];
   const decision = 'decision' in out && out.decision ? DecisionSchema.parse(out.decision) : undefined;
@@ -666,10 +766,11 @@ async function checkScenePart(
         direction: s.vars.direction!, scene: s.vars.scene!, line: dispute.evidence, scope: dispute.fact,
       });
       try {
-        const review = await llm.json({ step: 'verify-disclosure-' + step, prompt, temperature: 0.1, maxTokens: 460 }, DisclosureSchema, 0);
+        const request = { step: 'verify-disclosure-' + step, prompt, temperature: 0.1, maxTokens: 460 };
+        const review = en ? await llm.json(request, EnglishDisclosure, 0) : await llm.json(request, DisclosureSchema, 0);
         const quote = review.evidence.trim();
-        if (review.verdict === '另有所指' && quote.length >= 4 && dispute.evidence.includes(quote)
-          && review.received.trim() && !review.received.includes(dispute.secret)) {
+        if (review.verdict === (en ? 'other' : '另有所指') && quote.length >= 4 && dispute.evidence.includes(quote)
+          && review.received.trim() && !(en ? mentionsSecret(review.received, dispute.secret) : review.received.includes(dispute.secret))) {
           checked.counted.length = 0;
           mistakes.push({ fact: issue.fact, evidence: issue.evidence, reason: issue.claim, verdict: '矛盾' });
         }
@@ -699,7 +800,7 @@ async function checkScenePart(
       else checked.dropped.push(pair);
     }
     const local = countIssues(valid, scene, scene);
-    for (const issue of local.counted) checked.counted.push({ ...issue, fact: '本场前文“' + issue.fact + '”' });
+    for (const issue of local.counted) checked.counted.push({ ...issue, fact: en ? 'Earlier in this scene: "' + issue.fact + '"' : '本场前文“' + issue.fact + '”' });
     checked.dropped.push(...local.dropped);
   }
   // 同一件事连问几次，最容易把另一个时间的经历也算进来。只对仍可能采用的稿子单独核对，
@@ -708,13 +809,20 @@ async function checkScenePart(
   if (limit && !checked.counted.length && pending.length > 1) {
     const ids = pending.map((v) => v.id);
     const prompt = fill((await loadPrompt(book, 'verify-topics')).trimEnd(), {
-      direction: s.vars.direction!, scene: s.vars.scene!, questionLimit: limit,
+      direction: s.vars.direction!, scene: s.vars.scene!, questionLimit: clip(limit, LIMITS.questionLimit),
       questionList: pending.map(({ id, q }) => id + ' ' + q).join('\n'),
-      speakers: dialogue?.owner ? '只限制' + dialogue.owner.join('、') + '。每句都填实际说话人，再独立判断信息来源，程序会另行排除其他人的问话。'
+      speakers: en ? dialogue?.owner
+        ? 'Only ' + dialogue.owner.join(' / ') + ' is restricted. Identify each speaker and assess the required information separately.'
+        : 'Identify who is restricted from the wording of the direction. Use exempt for other speakers.'
+        : dialogue?.owner ? '只限制' + dialogue.owner.join('、') + '。每句都填实际说话人，再独立判断信息来源，程序会另行排除其他人的问话。'
         : '请按作者原话辨认提问者。其他人所问的填“其他人或指定原句”。',
     });
-    const review = await llm.json({ step: 'verify-topics-' + step, prompt, temperature: 0.1, maxTokens: 1100 },
-      questionReviewSchema(ids, !!dialogue?.owner), 0);
+    const request = { step: 'verify-topics-' + step, prompt, temperature: 0.1, maxTokens: 1100 };
+    const review = en
+      ? await llm.json(request, englishQuestionReview(ids, !!dialogue?.owner), 0).then((r) => ({
+          reviews: r.reviews.map((q) => ({ ...q, verdict: reviewVerdicts[q.verdict] })),
+        }))
+      : await llm.json(request, questionReviewSchema(ids, !!dialogue?.owner), 0);
     review.reviews = review.reviews.filter((r) => ids.includes(r.id));
     const extra = countIssues(reviewedTopics(direction, scene, review, shown, dialogue), scene, reference);
     checked.counted.push(...extra.counted);
@@ -873,9 +981,11 @@ async function saveRun(dir: string, files: Record<string, unknown>): Promise<voi
  * 在原来的错误后面补一句交代（已经存到了哪里、怎么接着来）。
  * 原来的消息留在开头，是 LlmError 的还是 LlmError：别处按消息开头、按错误的种类判断的照样认得。
  */
-function explained(e: unknown, more: string): Error {
-  const original = e instanceof Error ? e.message : String(e);
-  const message = `${original}${/[。！？!?]$/.test(original) ? '' : '。'}${more}`;
+function explained(e: unknown, more: string, moreEnglish: string, language: Language): Error {
+  const original = errorText(e, 'zh');
+  const originalEnglish = errorText(e, 'en');
+  const message = diagnostic(`${original}${/[。！？!?]$/.test(original) ? '' : '。'}${more}`,
+    `${originalEnglish}${/[.?!]$/.test(originalEnglish) ? '' : '.'} ${moreEnglish}`, language);
   // 不改原来那个错误的 message（有的错误的 message 是只读的），另包一层，原来的留在 cause 里
   const wrapped = e instanceof LlmError ? new LlmError(message) : new Error(message);
   // 原来的错误上另外带着的字段（比如网页用来定状态码的 status）也带过来
@@ -901,7 +1011,8 @@ async function withFailedScene(book: Book, index: number, text: string, calls: u
   }
   // failedScene：留底在书里的位置（相对书的文件夹）。这里只说存在哪，不说怎么收下：那要看这一次是在做什么
   // （写下一场直接 keep 就行；重写时旧的一场已经放回去，要先撤回；评测里接着跑，不用收），由调用的一方交代，见 session.ts、cli.ts
-  return Object.assign(explained(e, `选中的这一版正文存在 ${saved}（在书的文件夹里），书没有改动`), { failedScene: saved });
+  return Object.assign(explained(e, `选中的这一版正文存在 ${saved}（在书的文件夹里），书没有改动`,
+    `The draft is saved in ${saved} inside the book folder. The manuscript is unchanged.`, await book.languageHint()), { failedScene: saved });
 }
 
 /** 提取出错时留底的那一版正文在书里的位置（withFailedScene 记在错误上的）；别的错没有 */
@@ -920,12 +1031,13 @@ export interface NextOptions {
 }
 
 /** 原稿不能拿来润色或扩写的原因；能用就返回空串。 */
-export function draftProblem(mode: AssistMode, draft: string): string {
+export function draftProblem(mode: AssistMode, draft: string, language: Language = 'zh'): string {
   const chars = countChars(draft);
   const what = mode === 'polish' ? '原稿' : '框架';
-  if (!chars) return `没有收到${what}：要${ASSIST_NAME[mode]}的文字是空的。`;
-  if (chars > LIMITS.draft) return `${what}有 ${chars} 字，超过 ${LIMITS.draft} 字。请分成几场再${ASSIST_NAME[mode]}。`;
-  if (mode === 'polish' && chars < 50) return `原稿只有 ${chars} 字，没什么可润色的。想让模型把它写开，用扩写。`;
+  const reason = !chars ? `没有收到${what}：要${ASSIST_NAME[mode]}的文字是空的。`
+    : chars > LIMITS.draft ? `${what}有 ${chars} 字，超过 ${LIMITS.draft} 字。请分成几场再${ASSIST_NAME[mode]}。`
+    : mode === 'polish' && chars < 50 ? `原稿只有 ${chars} 字，没什么可润色的。想让模型把它写开，用扩写。` : '';
+  if (reason) return diagnostic(reason, englishNotice(reason), language);
   return '';
 }
 
@@ -963,13 +1075,14 @@ const OUTLINE_NUMBER = /^[ \t\u3000]*(?:[（(][\d０-９一二三四五六七八
 
 /** 作者在框架里用引号写好的话，包括带否定的短句 */
 function quotedLines(draft: string): string[] {
+  if (english(draft)) return [...quoteMarks(draft).matchAll(/[“"]([^”"\r\n]+)[”"]/g)].map((m) => m[1]!).filter((q) => /[a-z0-9]/i.test(q));
   const quotes = /“([^”\r\n]+)”|「([^」\r\n]+)」|『([^』\r\n]+)』|"([^"\r\n]+)"|(?<![a-z0-9])'([^'\r\n]+)'(?![a-z0-9])/gi;
   return [...draft.matchAll(quotes)].map((m) => (m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5])!).filter((q) => normalize(q).length >= 6 || /没有|并未|不曾|从未|不是|没去|不许|不能|不去|不知/.test(q));
 }
 
 /** 仅当证据和它在这一版所在的分句都是作者原话，才把矛盾留给作者处理。 */
 function authorEvidence(draft: string) {
-  const clauses = (s: string) => s.split(/[，,。！？!?；;\r\n]+/).map(normalize).filter(Boolean);
+  const clauses = (s: string) => s.split(/[，,。！？!?；;\r\n]+|[.](?=\s|$)/).map(normalize).filter(Boolean);
   const original = normalize(draft);
   const authored = new Set(clauses(draft));
   return (issue: Issue, text: string): boolean => {
@@ -1057,10 +1170,11 @@ export class NothingToStartFrom extends Error {}
 export async function blankStart(book: Book, scenes: number, direction: string | undefined, rewriting = false): Promise<string> {
   if (scenes > 0 || direction?.trim()) return '';
   if (await book.controlDoc('intent') || await book.controlDoc('focus')) return '';
-  return (rewriting
+  const reason = (rewriting
     ? '要重写的是全书的第一场，作者意图和当前重点都没写，原来和这一次也都没给方向：模型只能自己随便再开一个故事，所以没有重写，第 1 场没有动。\n给这一场一个方向再重写，'
     : '这本书还没有正文，作者意图和当前重点都没写，这一场也没给方向：模型只能自己随便开一个故事，所以没有写。\n给第一场一个方向，')
     + '或者先写几句作者意图（intent.md，网页右边的“意图与重点”）。想让模型自己定，就把这句话当方向，比如“你自己开个头”。';
+  return diagnostic(reason, englishNotice(reason), await book.languageHint());
 }
 
 /** 续写一场。成功后正文和状态一起保存；中途失败不会改动书。 */
@@ -1072,14 +1186,17 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
   const t0 = performance.now();
   const emit = opts.onEvent ?? (() => {});
   const cfg = await book.config();
+  const language = cfg.language ?? 'zh';
+  const step = stage(emit, language);
   const state = await book.state();
   const orphans = await book.orphanScenes(state);
-  if (orphans.length) throw new Error(`scenes/ 里有上次中断留下的文件：${orphans.join('、')}。确认没用后删掉再继续。`);
+  if (orphans.length) throw new Error(diagnostic(`scenes/ 里有上次中断留下的文件：${orphans.join('、')}。确认没用后删掉再继续。`,
+    `Check leftover files in scenes/ before continuing. Move any drafts you want to keep to a safe location first. Files — ${orphans.join(', ')}`, language));
   // 控制文档不是 UTF-8 的话，下面读进提示词的是乱码：先停下
   await book.assertControlDocsReadable();
   const assist = opts.assist ? { mode: opts.assist.mode, draft: singleSpaced(opts.assist.draft).trim() } : undefined;
   if (assist) {
-    const bad = draftProblem(assist.mode, assist.draft);
+    const bad = draftProblem(assist.mode, assist.draft, language);
     if (bad) throw new Error(bad);
   }
   // 作者交了自己写的稿子，就不算“什么都没交代”
@@ -1107,24 +1224,21 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
   // 规划看到的、存下来的（重写时沿用的）都是这一份
   const usedDirection = clipWhole(direction, LIMITS.direction);
   if (assist && direction.length > LIMITS.direction) {
-    emit({ type: 'step', text: `对这一次${ASSIST_NAME[assist.mode]}的要求有 ${direction.length} 字，超过 ${LIMITS.direction} 字：只用前 ${usedDirection.length} 字（到“${usedDirection.slice(-12)}”为止）` });
+    step(`对这一次${ASSIST_NAME[assist.mode]}的要求有 ${direction.length} 字，超过 ${LIMITS.direction} 字：只用前 ${usedDirection.length} 字（到“${usedDirection.slice(-12)}”为止）`);
   } else if (direction.length > LIMITS.direction) {
-    emit({ type: 'step', text: `本次方向有 ${direction.length} 字，超过 ${LIMITS.direction} 字：规划只看得到前 ${usedDirection.length} 字（到“${usedDirection.slice(-12)}”为止），后面的规划看不到，只用来找前文资料；重写时也只沿用这一部分。要紧的话放在前面；要一直记住的，写进作者意图或当前重点` });
+    step(`本次方向有 ${direction.length} 字，超过 ${LIMITS.direction} 字：规划只看得到前 ${usedDirection.length} 字（到“${usedDirection.slice(-12)}”为止），后面的规划看不到，只用来找前文资料；重写时也只沿用这一部分。要紧的话放在前面；要一直记住的，写进作者意图或当前重点`);
   }
   // 已经做到的当前重点不再拿去找旧资料，免得把解释过的事又翻出来
   const focusDoc = focusForPrompt(await book.controlDoc('focus'), state).query;
   const recentTail = tailParagraphs(recent, 600);
 
   // 1. 规划：按方向、当前重点和最近原文的结尾去找旧内容（包括较早场次的原文）；另外放几条最早的未解决悬念
-  emit({
-    type: 'step',
-    text: !assist ? `规划第 ${index} 场`
+  step(!assist ? `规划第 ${index} 场`
       : assist.mode === 'polish' ? `润色第 ${index} 场：原稿 ${draftChars} 字`
-        : `扩写第 ${index} 场：框架 ${draftChars} 字，写到约 ${target} 字`,
-  });
+        : `扩写第 ${index} 场：框架 ${draftChars} 字，写到约 ${target} 字`);
   // 词条：作者在 lore.md 里写定的专业词、自造词和情境的写法。提到了才放进提示词
   const lore = parseLore(await book.controlDoc('lore'));
-  if (lore.problems.length) emit({ type: 'step', text: `词条里有 ${lore.problems.length} 处没用上：${lore.problems[0]}${lore.problems.length > 1 ? ' 等' : ''}（在 lore.md 或网页右边“意图与重点”里的“词条”一栏改）` });
+  if (lore.problems.length) step(`词条里有 ${lore.problems.length} 处没用上：${lore.problems[0]}${lore.problems.length > 1 ? ' 等' : ''}（在 lore.md 或网页右边“意图与重点”里的“词条”一栏改）`);
   // 作者自己在方向或当前重点里把两个词写在一起的（“陆衡想把老丛水仙挪进湿仓，沈知秋不同意”），是作者要的情节：这一场不按这一条查
   // 辅助创作时，作者在原稿里自己写在同一段的也一样
   // 方向里的换行换成逗号：分几行写的方向，每一行是一个分句，禁令和它禁的那件事常常不在同一行（换成空格会粘成一句）。
@@ -1134,7 +1248,8 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
   // 别的搭配照旧按段放行。框架里用引号写好的话（quotedLines）是正文，要一字不改地用上，先拿掉，不当成禁令
   const outline = assist?.mode === 'expand' ? quotedLines(assist.draft).reduce((text, q) => text.split(q).join(''), assist.draft) : '';
   const allowedPairs = requestedLorePairs(lore.entries, `${usedDirection.replace(/\s*\n\s*/g, '，')}\n${focusDoc}${outline ? `\n${outline}` : ''}`, assist?.draft);
-  if (allowedPairs.length) emit({ type: 'step', text: `${assist ? '原稿、要求' : '方向'}或当前重点里把${conflictSummary(allowedPairs)}写在了一起：这一场不查这几处词条冲突` });
+  if (allowedPairs.length) step(`${assist ? '原稿、要求' : '方向'}或当前重点里把${conflictSummary(allowedPairs)}写在了一起：这一场不查这几处词条冲突`,
+    `The author used these terms together. Skipping their glossary exclusions for this scene — ${englishConflicts(allowedPairs)}.`);
   const offLore = (text: string) => loreConflicts(lore.entries, text).filter((c) => !allowedPairs.some((a) => a.name === c.name && a.term === c.term));
   const threads = threadFocus(state, focusDoc, usedDirection);
   const limit = !assist && questionLimit(usedDirection);
@@ -1145,14 +1260,19 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
   const decision = order ? '\n作者要求“' + order.line + '”。让' + order.actor + '亲口拒绝或用动作拒绝，维持到场末。只说有难处不够。可凭记忆回应，不能松口或实际照办。' : '';
   const phone = !assist && keepLine.test(usedDirection)
     ? '\n停笔时电话仍接通，留在对话里，不写忙音或断线。听不到、看不见的事须先有人告知。只在一端看得到的细节可由在场者发现，交给旁白点明。' : '';
-  const scope = clip(phone + decision + topic, LIMITS.scope);
+  const scope = clip(en ? [
+    phone ? 'Keep the call connected. A listener cannot see events at the other end.' : '',
+    order ? order.actor + ' must refuse and must not comply later.' : '',
+    limit ? 'Ask only questions answerable from the specified topic and time. Do not pursue side issues.' : '',
+  ].filter(Boolean).join('\n') : phone + decision + topic, LIMITS.scope);
   const planTemplate = await loadPrompt(book, 'plan');
   const hasSuggestions = planTemplate.includes('{{threadsToAdvance}}');
   // 简短的轮换建议有自己的位置，无需再挤掉相关的悬念。部分答案和推翻记录仍须连同问题一起读。
   const withHistory = threads.older.filter((h) =>
     h.events?.length || h.text.length > 120 || !hasSuggestions);
-  const selectedFacts = await selectFacts(book, cfg, mem, usedDirection || (assist ? assist.draft : focusDoc), llm, (text) => emit({ type: 'step', text }));
-  if (selectedFacts.length) emit({ type: 'step', text: '按作者要求补选了 ' + selectedFacts.length + ' 条已有记录。' });
+  const selectedFacts = await selectFacts(book, cfg, mem, usedDirection || (assist ? assist.draft : focusDoc), llm,
+    (text) => step('辅助检索没有拿到可用结果，沿用原文检索。', englishNotice(text)));
+  if (selectedFacts.length) step('按作者要求补选了 ' + selectedFacts.length + ' 条已有记录。');
   const planSections = await baseSections(book, state, cfg, recent, mem, {
     query: mem.query([{ text: direction, weight: 3 }, { text: focusDoc, weight: 1 }, { text: recentTail, weight: 1 }]),
     chars: namesIn(state, direction, focusDoc, recentTail),
@@ -1204,7 +1324,8 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
   let planConflicts = firstPlanConflicts;
   let replanLore: LoreSection | undefined;
   if (planConflicts.length) {
-    emit({ type: 'step', text: `规划和词条冲突（${conflictSummary(planConflicts)}写在了一起），带着词条重新规划一次` });
+    step(`规划和词条冲突（${conflictSummary(planConflicts)}写在了一起），带着词条重新规划一次`,
+      'Replanning to separate glossary terms — ' + englishConflicts(planConflicts));
     // 冲突的那几条词条放在最前面，然后是第一版规划提到的：它自己引入的专业词，第一次规划时可能没给它看对应的词条
     replanLore = loreInto(planSections, lore.entries, [planConflicts.map((c) => c.trigger).join('\n'), planBody(plan), ...planSources], true);
     try {
@@ -1220,15 +1341,16 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
         planRejected = second.rejected;
         planConflicts = left;
       }
-      if (planConflicts.length) emit({ type: 'step', text: `重新规划以后还有和词条冲突的地方（${conflictSummary(planConflicts)}），写作时带着词条，写出来再查` });
+      if (planConflicts.length) step(`重新规划以后还有和词条冲突的地方（${conflictSummary(planConflicts)}），写作时带着词条，写出来再查`,
+        'The revised plan still conflicts with the glossary. Checking the draft for ' + englishConflicts(planConflicts));
     } catch (e) {
       // 重新规划只是多一道把关：拿不到合法结果就用第一版，不让这一场作废
       if (!(e instanceof LlmError)) throw e;
-      emit({ type: 'step', text: `重新规划没有拿到合法的结果，沿用第一版规划（${e.message}）` });
+      step(`重新规划没有拿到合法的结果，沿用第一版规划（${errorText(e, 'zh')}）`, `Keeping the first plan. Replanning failed (${errorText(e, 'en')}).`);
     }
   }
   planRejected.forEach((item) => { rejected.push(item); emit({ type: 'rejected', item }); });
-  if (!assist) emit({ type: 'step', text: `目标：${plan.goal}` });
+  if (!assist) step(`目标：${plan.goal}`);
 
   // 2. 写作，代码查重，不合格就带着问题重写，最后选最好的一版
   // 写作：按规划去找，计划里的人物和要推进的悬念必须在
@@ -1252,12 +1374,14 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
     [planText, ...plan.mustAvoid].join('\n'), direction, recentTail, Object.values(writeSections.vars).join('\n'),
   ]);
   if (writeLore.used.length) {
-    emit({ type: 'step', text: `用到的词条：${writeLore.used.map((h) => h.name).join('、')}${writeLore.cut.length ? `（放不下、没用上：${writeLore.cut.map((h) => h.name).join('、')}）` : ''}` });
+    step(`用到的词条：${writeLore.used.map((h) => h.name).join('、')}${writeLore.cut.length ? `（放不下、没用上：${writeLore.cut.map((h) => h.name).join('、')}）` : ''}`,
+      'Glossary entries — ' + writeLore.used.map((h) => h.name).join(', ')
+      + (writeLore.cut.length ? '. Omitted for length — ' + writeLore.cut.map((h) => h.name).join(', ') : ''));
   }
   const found = writeSections.recovered();
   if (Object.keys(found).length) {
     const NAMES: Record<string, string> = { perspectives: '人物认知', outcomes: '剧情变化', characters: '人物', hooks: '悬念', facts: '事实', summaries: '摘要', passages: '原文' };
-    emit({ type: 'step', text: `从前文找回：${Object.entries(found).map(([k, n]) => `${NAMES[k] ?? k} ${n} 条`).join('、')}` });
+    step(`从前文找回：${Object.entries(found).map(([k, n]) => `${NAMES[k] ?? k} ${n} 条`).join('、')}`);
   }
   const writeStep = assist?.mode ?? 'write';
   const writeTemplate = await loadPrompt(book, writeStep);
@@ -1309,13 +1433,15 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
       addr = await addressCheck(llm, speakersTemplate, state, addrInfo, text, namesIn(state, text), `speakers-${attempt}`);
       addressRuns.push({ attempt, ...addr });
       addrFindings.push(...addr.findings);
-      if (addr.error) emit({ type: 'step', text: `标说话人没有拿到合法的结果，这一版没查称呼（${addr.error}）` });
+      if (addr.error) step(`标说话人没有拿到合法的结果，这一版没查称呼（${errorText(addr.error, 'zh')}）`,
+        `Could not verify speakers for this draft (${errorText(addr.error, 'en')}).`);
       else if (addr.candidates.length) {
-        emit({ type: 'step', text: `查称呼：${addr.candidates.length} 句对话可能叫错，${addr.issues.length ? `叫错 ${addr.issues.length} 处：${addr.issues.map((i) => i.claim).join('；')}` : '都没叫错'}` });
+        step(`查称呼：${addr.candidates.length} 句对话可能叫错，${addr.issues.length ? `叫错 ${addr.issues.length} 处：${addr.issues.map((i) => i.claim).join('；')}` : '都没叫错'}`,
+          `Checked forms of address in ${addr.candidates.length} lines. ${addr.issues.length ? addr.issues.map((i) => i.claim).join(' ') : 'No errors found.'}`);
       }
     }
     if (cfg.consistencyCheck) {
-      emit({ type: 'step', text: '检查和前文有没有矛盾' });
+      step('检查和前文有没有矛盾');
       try {
         checkMem ??= await Memory.load(book, state, { passages: true, skipText: openingClip });
         const chk = await checkScene(book, llm, state, text, `check-${attempt}`, speakers, checkMem, planText, usedDirection, expectedTurn);
@@ -1323,7 +1449,7 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
           suggestion = chk.suggestion;
           problems.push(suggestion.reason);
           penalty += 0.35;
-          emit({ type: 'step', text: '修订建议：' + suggestion.reason });
+          step('修订建议：' + suggestion.reason);
         }
         const performed = chk.parts.flatMap((p) => p.performed ? [p.performed] : []);
         if (expectedTurn && performed.length && !chk.errors.length) {
@@ -1336,13 +1462,15 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
         }
         checkTrace = chk.parts.flatMap((p) => p.sections.trace);
         for (const { lore } of chk.parts) checkLore.push({ attempt, used: lore.used, cut: lore.cut });
-        const error = chk.errors.join('；');
+        const error = chk.errors.map((s) => diagnosticText(s, language)).join(en ? ' / ' : '；');
         issues = error && !chk.counted.length ? undefined : chk.counted;
         checks.push({ attempt, counted: chk.counted, dropped: chk.dropped, ...(error ? { error } : {}) });
-        if (error) emit({ type: 'step', text: `这一版的部分正文没有完成一致性检查：${error}` });
+        if (error) step('这一版的部分正文没有完成一致性检查：' + chk.errors.map((s) => diagnosticText(s, 'zh')).join('；'),
+          'Continuity check incomplete — ' + chk.errors.map((s) => diagnosticText(s, 'en')).join(' / '));
         if (issues) emit({ type: 'check', attempt, issues, dropped: chk.dropped.length });
         const added = chk.counted.filter((i) => !fromAuthor(i, text));
-        if (added.length < chk.counted.length) emit({ type: 'step', text: `有 ${chk.counted.length - added.length} 处可能的矛盾是原稿里就有的句子，照原稿留着，没有让模型改` });
+        if (added.length < chk.counted.length) step(`有 ${chk.counted.length - added.length} 处可能的矛盾是原稿里就有的句子，照原稿留着，没有让模型改`,
+          `Preserved passages from the original draft with ${chk.counted.length - added.length} possible inconsistencies.`);
         if (added.length) {
           problems.push(`和前文矛盾 ${added.length} 处`);
           penalty += 0.5 * added.length;
@@ -1350,8 +1478,9 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
       } catch (e) {
         // 检查只是把关，拿不到合法结果不该让已经写好的这一版作废：记下来，这一版当作没检查
         if (!(e instanceof LlmError)) throw e;
-        checks.push({ attempt, counted: [], dropped: [], error: e.message });
-        emit({ type: 'step', text: `一致性检查没有拿到合法的结果，这一版没检查（${e.message}）` });
+        checks.push({ attempt, counted: [], dropped: [], error: errorText(e, language) });
+        step(`一致性检查没有拿到合法的结果，这一版没检查（${errorText(e, 'zh')}）`,
+          `Continuity check skipped for this draft (${errorText(e, 'en')}).`);
       }
     }
     if (addr?.issues.length) {
@@ -1401,19 +1530,19 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
   };
   for (let attempt = 1; attempt <= 1 + cfg.maxRetries; attempt++) {
     const doing = assist ? ASSIST_NAME[assist.mode] : '写作';
-    emit({ type: 'step', text: attempt === 1 ? doing : assist ? `重新${doing}（第 ${attempt} 版）` : `重写（第 ${attempt} 版）` });
+    step(attempt === 1 ? doing : assist ? `重新${doing}（第 ${attempt} 版）` : `重写（第 ${attempt} 版）`);
     emit({ type: 'draft', attempt });
     const generate = () => llm.call({
       step: `${writeStep}-${attempt}`,
       prompt: fill(writeTemplate, { ...writeSections.vars, ...planVars, ...assistVars, retryNote,
         scope: limit && earlierIssues.some((issue) => issue.fact.includes(limit))
-          ? clip(scope + '上稿追问越界。跳过计划中引向别的事情的情节点，连同引出它的铺垫一起改。', LIMITS.scope) : scope }),
+          ? clip(scope + (en ? '\nRemove the off-topic question and its setup.' : '上稿追问越界。跳过计划中引向别的事情的情节点，连同引出它的铺垫一起改。'), LIMITS.scope) : scope }),
       maxTokens: Math.ceil((target / CHARS_PER_TOKEN) * 2) + 300,
       onDelta: (d) => emit({ type: 'delta', text: d }),
     });
     let rec: Awaited<ReturnType<typeof generate>> | undefined;
     if (repair) {
-      emit({ type: 'step', text: '上一版只有一个段落需要改，保留其他段落。' });
+      step('上一版只有一个段落需要改，保留其他段落。');
       const { prefix, line, suffix, problem } = repair;
       triedRepairs.add(problem);
       const prompt = fill(await loadPrompt(book, 'repair'), {
@@ -1431,19 +1560,19 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
         if (!(e instanceof LlmError)) throw e;
       }
       repair = undefined;
-      if (!rec) emit({ type: 'step', text: '没有拿到可单独替换的一段，按原要求重新写。' });
+      if (!rec) step('没有拿到可单独替换的一段，按原要求重新写。');
     }
     rec ??= await generate();
     let text = singleSpaced(rec.output);
-    const plain = assist ? text : trimEndingCue(usedDirection, text, cast);
+    const plain = assist ? text : trimEndingCue(usedDirection, text, named);
     if (plain !== text) {
-      emit({ type: 'step', text: '已去掉指定末句前多出的引导语，保留作者原话。' });
+      step('已去掉指定末句前多出的引导语，保留作者原话。');
       text = plain;
     }
     const problems: string[] = [];
     const stopped = assist ? text : stopAtEnding(usedDirection, text);
     if (stopped !== text) {
-      emit({ type: 'step', text: '已在作者指定的末句停笔，省去模型在这句话后面续写的部分。' });
+      step('已在作者指定的末句停笔，省去模型在这句话后面续写的部分。');
       text = stopped;
     } else if (rec.stopReason === 'length') {
       const end = Math.max(en ? lastSentenceEnd(text) - 1 : -1, text.lastIndexOf('。'), text.lastIndexOf('！'), text.lastIndexOf('？'), text.lastIndexOf('”'));
@@ -1481,7 +1610,8 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
     const copiedLore = loreCopy.length > cfg.copyCharsMax && !(assist && normalize(assist.draft).includes(loreCopy)) ? loreCopy : '';
     if (copiedLore) problems.push(`照抄词条连续 ${copiedLore.length} 字`);
     if (lore.entries.length) loreRuns.push({ attempt, conflicts, copied: copiedLore });
-    emit({ type: 'attempt', attempt, chars, rep, problems: [...problems], ...(assist ? { kept: kept!, mode: assist.mode } : {}) });
+    emit({ type: 'attempt', attempt, chars, rep, problems: problems.map((p) => diagnostic(p, pipelineProblem(p), language)),
+      ...(assist ? { kept: kept!, mode: assist.mode } : {}) });
     // 不能用的版本：几乎是空的、一半以上在复读、一半以上照抄前文。存下来会变成下一场的“最近的原文”，把后面也带歪。
     // 书的配置把查重阈值放得比一半还宽的，按配置来
     const unusable = chars < target * 0.25 ? `只有 ${chars} 字`
@@ -1517,7 +1647,8 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
         const questions = authorIssues.filter((i) => i.fact.includes(limit) && /[？?]/u.test(i.evidence));
         if (questions.length) {
           const lines = [...new Set(questions.map((q) => '“' + clipWhole(q.evidence, 55) + '”'))];
-          repair.problem = '去掉越界问话' + lines.join('、') + '。保留人物的动作或停顿，让它接上后文。'
+          repair.problem = en ? 'Remove the off-topic question ' + lines.join(', ') + '. Keep the action or pause. Do not add a different question or an answer. Preserve required lines. ' + repair.problem
+            : '去掉越界问话' + lines.join('、') + '。保留人物的动作或停顿，让它接上后文。'
             + '不用再问新问题，别替人物补出答案。保留作者指定的原话。' + repair.problem;
         }
       }
@@ -1531,9 +1662,10 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
       + (copiedLore ? `照抄词条的是这一段：“${clip(copiedLore, 40)}”，词条只是参考，换成故事里的人和事来写。` : '');
     if (en) {
       const feedback = [
+        ...(guide ? ['Use the correct form of address for each speaker. ' + clip(guide, 200)] : []),
+        ...edits.map((c) => c.reason),
         ...[...(issues ?? []), ...earlierIssues].filter((i) => !assist || !fromAuthor(i, text))
-          .map((i) => 'Reconcile "' + i.evidence + '" with "' + i.fact + '". ' + i.claim),
-        ...constraints.map((c) => c.reason),
+          .map((i) => i.type === '称呼' ? clip(i.claim, 150) : 'Reconcile "' + clip(i.evidence, 80) + '" with "' + clip(i.fact, 80) + '". ' + clip(i.claim, 140)),
         ...loreSeen.map((c) => 'Keep ' + c.name + ' and ' + c.term + ' in separate paragraphs.'),
         ...(leaks.length ? ['Remove all planning notes, scene labels and IDs.'] : []),
         ...(copiedLore ? ['Paraphrase the glossary rather than quoting it.'] : []),
@@ -1541,7 +1673,8 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
           ? ['Do not repeat earlier paragraphs or phrases. Continue from the last action.'] : []),
         ...(chars < target * 0.5 ? ['Develop the beats to the requested length.'] : []),
         ...(rec.stopReason === 'length' ? ['Shorten the scene to finish within the length limit.'] : []),
-        ...(assist ? ['Keep every quoted line, event, name and number from the draft.'] : []),
+        ...(assist ? ['Keep every quoted line, event, name and number from the draft.',
+          ...assistProblems(assist.mode, assist.draft, text, state, kept).map(pipelineProblem)] : []),
       ];
       retryNote = clip('Revise the scene in English. ' + [...new Set(feedback)].join('\n'), LIMITS.retryNote);
     } else retryNote = assist
@@ -1559,12 +1692,14 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
   let best = lowest();
   // 每一版都不能用：不保存，书不变。空的一场、整场复读存下来，比这一次没写成更糟
   if (best.unusable) {
-    throw new Error(`第 ${index} 场写了 ${attempts.length} 版都不能用（${attempts.map((a) => `第 ${a.attempt} 版${a.unusable}`).join('；')}），没有保存。`
-      + (assist ? `你的${assist.mode === 'polish' ? '原稿' : '框架'}没有动，可以再试一次，或者原样收下` : '可以换个方向，或者把篇幅调小再试'));
+    throw new Error(diagnostic(`第 ${index} 场写了 ${attempts.length} 版都不能用（${attempts.map((a) => `第 ${a.attempt} 版${a.unusable}`).join('；')}），没有保存。`
+      + (assist ? `你的${assist.mode === 'polish' ? '原稿' : '框架'}没有动，可以再试一次，或者原样收下` : '可以换个方向，或者把篇幅调小再试'),
+      `Scene ${index} was not saved. ${attempts.map((a) => `Draft ${a.attempt} — ${pipelineProblem(a.unusable)}.`).join(' ')} `
+      + (assist ? 'Your original text is unchanged. Retry or use Keep to save it verbatim.' : 'Try a shorter scene or a new direction.'), language));
   }
   // 没过代码检查的版本没查称呼和矛盾，分数可能反而比查过的低：要保存它，先补查，再重新比
   while (!best.blocked.length && !best.checked && (addrInfo || cfg.consistencyCheck)) {
-    emit({ type: 'step', text: `第 ${best.attempt} 版没过代码检查，没查称呼和矛盾，但分数最低：保存前补查` });
+    step(`第 ${best.attempt} 版没过代码检查，没查称呼和矛盾，但分数最低：保存前补查`);
     const d = await deepCheck(best.attempt, best.text);
     best.checked = true;
     best.checkedBeforeSave = true;
@@ -1575,12 +1710,15 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
     best = lowest();
   }
   if (best.blocked.length) {
-    const problem = new Error('未满足作者的明确要求，未存入正文。' + best.blocked.join('。'));
+    const problem = new Error(diagnostic('未满足作者的明确要求，未存入正文。' + best.blocked.join('。'),
+      'Scene not saved. Unmet author requirements — ' + best.blocked.map(pipelineProblem).join(' / '), language));
     throw await withFailedScene(book, index, best.text, llm.calls.slice(firstCall), problem);
   }
-  if (best.loreConflicts?.length) emit({ type: 'step', text: `注意：每一版都有不合词条的地方，保存的这一版里${conflictSummary(best.loreConflicts)}还写在同一段，需要自己改` });
+  if (best.loreConflicts?.length) step(`注意：每一版都有不合词条的地方，保存的这一版里${conflictSummary(best.loreConflicts)}还写在同一段，需要自己改`,
+    'Review the saved draft. These glossary terms still share a paragraph — ' + englishConflicts(best.loreConflicts));
   const bestLeaks = modelLeaks(best.text);
-  if (bestLeaks.length) emit({ type: 'step', text: `注意：每一版都有写作资料漏进正文，保存的这一版里还有：${bestLeaks.map((l) => `“${l.snippet.trim()}”`).join('、')}，需要自己改` });
+  if (bestLeaks.length) step(`注意：每一版都有写作资料漏进正文，保存的这一版里还有：${bestLeaks.map((l) => `“${l.snippet.trim()}”`).join('、')}，需要自己改`,
+    'Review possible planning notes in the saved scene — ' + bestLeaks.map((l) => '“' + l.snippet.trim() + '”').join(', '));
 
   // 辅助创作：保存的这一版还动了作者的内容，要明说，让作者对照原稿看
   const touched = assist ? assistProblems(assist.mode, assist.draft, best.text, state) : [];
@@ -1588,10 +1726,11 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
     const added = best.issues?.filter((i) => !fromAuthor(i, best.text)) ?? [];
     if (added.length) touched.push(`与前文可能有冲突：“${clip(added[0]!.evidence, 40)}”`);
   }
-  if (touched.length) emit({ type: 'step', text: `注意：每一版都没完全照${assist!.mode === 'polish' ? '原稿' : '框架'}来，保存的这一版${touched.join('；')}。对照原稿看一下，不合适就撤回` });
+  if (touched.length) step(`注意：每一版都没完全照${assist!.mode === 'polish' ? '原稿' : '框架'}来，保存的这一版${touched.join('；')}。对照原稿看一下，不合适就撤回`,
+    'Review the saved scene against your original text. ' + touched.map(pipelineProblem).join(' / ') + ' Use Undo to restore the previous state.');
 
   // 3. 提取状态变化并核对
-  emit({ type: 'step', text: '提取人物、悬念和事实' });
+  step('提取人物、悬念和事实');
   let extracted: Awaited<ReturnType<typeof extractSceneState>>;
   try {
     extracted = await extractSceneState(
@@ -1604,7 +1743,9 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
   const { next, parts, rejected: exRejected, merged } = extracted;
   const revealed = next.hooks.find((h) => threads.held.has(h.id) && h.events?.some((e) => e.kind === 'answer' && e.origin.scene === index));
   if (revealed) {
-    throw await withFailedScene(book, index, best.text, llm.calls.slice(firstCall), new Error('作者要求暂不揭晓的悬念被提前回答，未存入正文。' + revealed.text));
+    throw await withFailedScene(book, index, best.text, llm.calls.slice(firstCall), new Error(diagnostic(
+      '作者要求暂不揭晓的悬念被提前回答，未存入正文。' + revealed.text,
+      'Scene not saved. The draft answered a question marked Hold — ' + revealed.text, language)));
   }
   next.scenes.at(-1)!.generationMs = Math.round(performance.now() - t0);
   next.scenes.at(-1)!.metrics = {
@@ -1612,7 +1753,7 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
     ...(best.issues ? { issues: best.issues.length } : {}),
   };
   exRejected.forEach((item) => { rejected.push(item); emit({ type: 'rejected', item }); });
-  for (const m of merged) emit({ type: 'step', text: `“${m.from}”和“${m.into}”是同一个人，合成一条：${m.into}` });
+  for (const m of merged) step(`“${m.from}”和“${m.into}”是同一个人，合成一条：${m.into}`);
   // 存下的和规划看到的一样（不超过上限、不带“……”）：重写时沿用它，不会再提示太长
   if (usedDirection) next.scenes.at(-1)!.direction = usedDirection;
   if (expectedTurn) {
@@ -1627,14 +1768,14 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
           missing.push({ choice: '选择', cost: '代价', result: '结果' }[field]);
         }
       }
-      if (missing.length) emit({ type: 'step', text: '计划里的' + missing.join('、') + '未找到成稿证据，可在本场阅读器中核对。' });
+      if (missing.length) step('计划里的' + missing.join('、') + '未找到成稿证据，可在本场阅读器中核对。');
     }
   }
   if (suggested.length) next.scenes.at(-1)!.suggestedHooks = suggested;
   if (plan.advanceHooks.length) {
     next.scenes.at(-1)!.plannedHooks = plan.advanceHooks;
     const missed = plan.advanceHooks.filter((id) => !next.hooks.find((h) => h.id === id)?.events?.some((e) => !e.tentative && e.origin.scene === index));
-    if (missed.length) emit({ type: 'step', text: '计划中有悬念没找到推进证据，仍待跟进：' + missed.join('、') });
+    if (missed.length) step('计划中有悬念没找到推进证据，仍待跟进：' + missed.join('、'));
   }
 
   // 4. 保存正文和状态，并留下这次运行的完整记录
@@ -1669,7 +1810,13 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
     // 写进文件的是相对书的文件夹的路径：书的文件夹交给别人、提交进仓库时，不带出本机的用户名和目录。返回给调用方的还是完整路径
     const { drafts: _d, ...reportFile } = { ...report, runDir: relative(book.dir, dir) };
     await saveRun(dir, {
-      'report.json': reportFile,
+      'report.json': en ? {
+        ...reportFile, issues: reportFile.issues?.map(logIssue),
+        attempts: reportFile.attempts.map((a) => ({
+          ...a, problems: a.problems.map(pipelineProblem), issues: a.issues?.map(logIssue),
+        })),
+        rejected: reportFile.rejected.map(englishRejection),
+      } : reportFile,
       ...(assist ? {} : { 'plan-raw.json': rawPlan }),
       'extract.json': parts.length === 1 ? parts[0]!.ex : {
         summary: next.scenes.at(-1)!.summary, characters: parts.flatMap((p) => p.ex.characters),
@@ -1677,12 +1824,17 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
         hookUpdates: parts.flatMap((p) => p.ex.hookUpdates ?? []), changes: parts.flatMap((p) => p.ex.changes ?? []),
         facts: parts.flatMap((p) => p.ex.facts), relations: parts.flatMap((p) => p.ex.relations),
       },
-      ...(cfg.consistencyCheck ? { 'check.json': checks } : {}),
-      ...(addrInfo ? { 'address.json': addressRuns } : {}),
+      ...(cfg.consistencyCheck ? { 'check.json': en ? checks.map((c) => ({
+        ...c, counted: c.counted.map(logIssue),
+        dropped: c.dropped.map((check) => ({ ...check, verdict: check.verdict === '矛盾' ? 'contradiction' : 'consistent' })),
+      })) : checks } : {}),
+      ...(addrInfo ? { 'address.json': en ? addressRuns.map((a) => ({
+        ...a, issues: a.issues.map(logIssue), error: a.error && errorText(a.error, 'en'),
+      })) : addressRuns } : {}),
       // 词条：每一步给模型看了哪几条、哪几条放不下，规划和每一版正文各有哪些冲突
-      ...(lore.entries.length ? {
+      ...(lore.entries.length || lore.problems.length ? {
         'lore.json': {
-          problems: lore.problems,
+          problems: en ? lore.problems.map(englishNotice) : lore.problems,
           // 作者在方向或当前重点里自己写在一起的，这一场没查
           allowed: allowedPairs,
           plan: { used: (replanLore ?? planLore).used, cut: (replanLore ?? planLore).cut, conflicts: firstPlanConflicts, replanned: replanLore !== undefined, left: planConflicts },
@@ -1700,7 +1852,8 @@ async function writeNextSceneLocked(book: Book, llm: Llm, opts: NextOptions): Pr
     });
     report.runDir = dir;
   } catch (e) {
-    emit({ type: 'step', text: `第 ${index} 场已经保存，但这次运行的记录没能写下来（${e instanceof Error ? e.message : String(e)}）` });
+    step(`第 ${index} 场已经保存，但这次运行的记录没能写下来（${errorText(e, 'zh')}）`,
+      `Scene ${index} was saved. Could not write the log (${errorText(e, 'en')}).`);
   }
   return report;
 }
@@ -1714,13 +1867,14 @@ export async function importText(
   book: Book, llm: Llm, text: string, onEvent: (e: PipelineEvent) => void = () => {},
 ): Promise<{ scenes: number; skipped: number; rejected: Rejected[] }> {
   // 空文件也会切出一块空的，模型对着“（暂无）”写一句摘要，存成 0 字的一场
-  if (!countChars(text)) throw new Error('没有可导入的正文：文件是空的，或者只有空白。');
+  if (!countChars(text)) throw new Error(diagnostic('没有可导入的正文：文件是空的，或者只有空白。',
+    'The manuscript contains no text to import.', await book.languageHint()));
   return book.withWriteLock((locked) => importTextLocked(locked, llm, text, onEvent));
 }
 
 /** 原样收下作者的稿子：在同一把写锁里提取各场，再一并提交正文、撤回记录和状态。 */
 export async function keepText(book: Book, llm: Llm, text: string, onEvent: (e: PipelineEvent) => void = () => {}) {
-  if (!countChars(text)) throw new Error('没有收到原稿：要收下的文字是空的。');
+  if (!countChars(text)) throw new Error(diagnostic('没有收到原稿：要收下的文字是空的。', 'The draft is empty.', await book.languageHint()));
   return book.withWriteLock((locked) => importTextLocked(locked, llm, text, onEvent, true));
 }
 
@@ -1775,9 +1929,10 @@ function keepChunks(text: string, size: number): string[] {
 }
 
 /** “第 3 场”或者“第 3–5 场” */
-const sceneSpan = (scenes: { index: number }[]): string => {
+const sceneSpan = (scenes: { index: number }[], language: Language = 'zh'): string => {
   const a = scenes[0]!.index;
   const b = scenes.at(-1)!.index;
+  if (language === 'en') return a === b ? `scene ${a}` : `scenes ${a}–${b}`;
   return a === b ? `第 ${a} 场` : `第 ${a}–${b} 场`;
 };
 
@@ -1844,9 +1999,12 @@ async function importedPrefix(book: Book, state: State, text: string): Promise<{
 
 async function importTextLocked(book: Book, llm: Llm, text: string, onEvent: (e: PipelineEvent) => void, keep = false) {
   const cfg = await book.config();
+  const language = cfg.language ?? 'zh';
+  const step = stage(onEvent, language);
   let state = await book.state();
   const orphans = await book.orphanScenes(state);
-  if (orphans.length) throw new Error(`scenes/ 里有上次中断留下的文件：${orphans.join('、')}。请先核对原稿，再继续。`);
+  if (orphans.length) throw new Error(diagnostic(`scenes/ 里有上次中断留下的文件：${orphans.join('、')}。请先核对原稿，再继续。`,
+    `Check leftover manuscript files in scenes/ before continuing — ${orphans.join(', ')}.`, language));
   // 提取的提示词里也有作者意图、题材约定和词条：不是 UTF-8 的先停下，不然人物、事实是对着乱码记的
   await book.assertControlDocsReadable();
   const size = Math.min(cfg.importChunk, LIMITS.scene);
@@ -1857,14 +2015,15 @@ async function importTextLocked(book: Book, llm: Llm, text: string, onEvent: (e:
   let done = keep ? 0 : await importedAlready(book, state, chunks);
   // 真想把同一份稿子再导一遍的人，要知道为什么被跳过、该怎么办
   const again = '先写下一场，或者用 keep 原样收下';
+  const duplicate = 'Use Keep to append another copy verbatim.';
   if (done) {
     const where = sceneSpan(state.scenes.slice(-done));
-    onEvent({
-      type: 'step',
-      text: done < chunks.length
+    const span = sceneSpan(state.scenes.slice(-done), 'en');
+    step(done < chunks.length
         ? `前 ${done} 块已经在书里（${where}），从第 ${done + 1} 块接着导。书末这几场和这份稿子的开头一字不差，所以没有再导一遍；确实要重复导入的话，${again}`
         : `这份稿子的 ${chunks.length} 块已经全部在书里（${where}），没有重复导入。确实要再导一遍的话，${again}`,
-    });
+      done < chunks.length ? `Skipped ${done} existing chunks (${span}). Resuming at chunk ${done + 1}. ${duplicate}`
+        : `Manuscript already imported as ${span}. ${duplicate}`);
   } else if (!keep) {
     // 块对不上（上次以后换行符变了、改过 importChunk、稿子后半改过）：按字认，已经在书里的那一段不再导，剩下的另切
     const found = await importedPrefix(book, state, text);
@@ -1874,18 +2033,16 @@ async function importTextLocked(book: Book, llm: Llm, text: string, onEvent: (e:
       // 前面占位的几块对应已经在书里的那几场：“第几块”的数法、出错时报的进度都照旧
       chunks = [...Array<string>(done).fill(''), ...rest];
       const where = sceneSpan(state.scenes.slice(-done));
-      onEvent({
-        type: 'step',
-        text: rest.length
+      const span = sceneSpan(state.scenes.slice(-done), 'en');
+      step(rest.length
           ? `书末的${where}就是这份稿子的开头（不算空白，一字不差），没有再导一遍：从“${clip(rest[0]!.trim().replace(/\s+/g, ' '), 20)}”接着导，剩下的切成 ${rest.length} 块。确实要重复导入的话，${again}`
           : `这份稿子已经全部在书里（${where}），没有重复导入。确实要再导一遍的话，${again}`,
-      });
+        rest.length ? `The opening is already saved as ${span}. Resuming at “${clip(rest[0]!.trim().replace(/\s+/g, ' '), 45)}” (${rest.length} chunks left). ${duplicate}`
+          : `Manuscript already imported as ${span}. ${duplicate}`);
     } else if (found.similar) {
-      onEvent({
-        type: 'step',
-        text: `注意：第 ${state.scenes.at(-1)!.index} 场里的话在这份稿子里也有，像是这份稿子上次已经导入过一部分；但书末的场次和稿子的开头对不上（稿子的前半或者已经导入的场次改过），没法接着导。`
+      step(`注意：第 ${state.scenes.at(-1)!.index} 场里的话在这份稿子里也有，像是这份稿子上次已经导入过一部分；但书末的场次和稿子的开头对不上（稿子的前半或者已经导入的场次改过），没法接着导。`
           + '这次是从头整份导入，已经在书里的那一段会重复。不想重复就现在中断，把稿子里已经导入的部分删掉，只导入剩下的',
-      });
+        `This file overlaps scene ${state.scenes.at(-1)!.index}, but the opening has changed. Importing from the beginning can duplicate text. To avoid duplicates, cancel now and import just the remaining text.`);
     }
   }
   if (done && done === chunks.length) return { scenes: chunks.length, skipped: done, rejected, added: state.scenes.slice(before) };
@@ -1897,13 +2054,13 @@ async function importTextLocked(book: Book, llm: Llm, text: string, onEvent: (e:
   for (const [k, chunk] of chunks.entries()) {
     if (k < done) continue;
     const index = (state.scenes.at(-1)?.index ?? 0) + 1;
-    onEvent({ type: 'step', text: `导入第 ${k + 1}/${chunks.length} 块（${countChars(chunk)} 字）` });
+    step(`导入第 ${k + 1}/${chunks.length} 块（${countChars(chunk)} 字）`);
     try {
       // 原样收下是整份一起提交的。前面各场还在内存里，和改稿一样要按待提交的原文核对。
       const { next, rejected: r, merged } = await extractSceneState(book, llm, state, keep ? chunk : chunk.trim(),
         index, 'imported', await relationOptions(book, cfg), undefined, [], { pendingScenes: scenes });
       r.forEach((item) => { rejected.push(item); onEvent({ type: 'rejected', item }); });
-      for (const m of merged) onEvent({ type: 'step', text: `“${m.from}”和“${m.into}”是同一个人，合成一条：${m.into}` });
+      for (const m of merged) step(`“${m.from}”和“${m.into}”是同一个人，合成一条：${m.into}`);
       if (keepGroup) {
         next.scenes.at(-1)!.keepGroup = keepGroup;
         scenes.set(index, chunk);
@@ -1916,26 +2073,29 @@ async function importTextLocked(book: Book, llm: Llm, text: string, onEvent: (e:
       // 原样收下这时什么都还没存，书没有变：原样抛出
       if (keep) throw e;
       // 已经做完的调用留个记录；写不下来也不能盖住原来的错误
-      await saveRun(runDir, { 'calls.json': llm.calls.slice(firstCall), 'rejected.json': rejected }).catch(() => {});
+      await saveRun(runDir, { 'calls.json': llm.calls.slice(firstCall), 'rejected.json': language === 'en' ? rejected.map(englishRejection) : rejected }).catch(() => {});
       if (!k) throw e;
       // 前面的块已经存进书里，不回滚（长稿不白跑）。但要说清存到了哪里、怎么接着来，不然作者只能猜，照原样重跑还怕重复
       throw explained(e, `前 ${k} 块已经存为${sceneSpan(state.scenes.slice(-k))}，第 ${k + 1} 块（开头是“${clip(chunk.trim().replace(/\s+/g, ' '), 20)}”）起没有导入；`
-        + '修好以后用 nh import 把同一份稿子再导入一次，会从这里接着导');
+        + '修好以后用 nh import 把同一份稿子再导入一次，会从这里接着导',
+        `Saved through ${sceneSpan(state.scenes.slice(-k), 'en')}. Import stopped before chunk ${k + 1} (“${clip(chunk.trim().replace(/\s+/g, ' '), 45)}”). `
+        + 'Run nh import again with the same file to resume here.', language);
     }
   }
   if (keep) await book.replaceManuscript({ scenes, history, state });
   // 正文已经收下，生成题材约定或写运行记录失败时，避免作者误以为需要重交全文：只提示，不当成失败。
   // 两步各自兜住：题材约定没写成，这次的调用记录照样要写下来
-  const later = (what: string, e: unknown) => onEvent({ type: 'step', text: `正文已经保存，后续整理出错：${what}（${e instanceof Error ? e.message : String(e)}）。` });
+  const later = (what: string, english: string, e: unknown) => step(`正文已经保存，后续整理出错：${what}（${errorText(e, 'zh')}）。`,
+    `The manuscript was saved. ${english} (${errorText(e, 'en')}).`);
   try {
     await ensureGenre(book, llm, state, onEvent);
   } catch (e) {
-    later('题材约定没写成，下次写作时会再试', e);
+    later('题材约定没写成，下次写作时会再试', 'Could not infer genre rules. This will retry on the next scene', e);
   }
   try {
-    await saveRun(runDir, { 'calls.json': llm.calls.slice(firstCall), 'rejected.json': rejected });
+    await saveRun(runDir, { 'calls.json': llm.calls.slice(firstCall), 'rejected.json': language === 'en' ? rejected.map(englishRejection) : rejected });
   } catch (e) {
-    later('这次的运行记录没写下来', e);
+    later('这次的运行记录没写下来', 'Could not save the run log', e);
   }
   return { scenes: chunks.length, skipped: done, rejected, added: state.scenes.slice(before) };
 }

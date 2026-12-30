@@ -2,6 +2,7 @@
  * still owns the citations, revisions and historical validity intervals. */
 import type { Character, State } from './book.js';
 import type { FactClaim, FactKind } from './world.js';
+import type { Issue } from './metrics.js';
 import { enclosing, localDream } from './narration.js';
 import { formsOf } from './relations.js';
 import {
@@ -26,7 +27,9 @@ export function englishScope(line: string): FactKind {
     return /\b(?:passphrase|password|code(?: word)?|name|inscription|motto|sign|signal|letter|label|address|word|alias|read|called|named|marked|means?|meant|known as|nicknamed)(?: (?:is|was|read|reads|said|called))?[:,]?\s*$/i.test(before)
       ? quoted.slice(1, -1) : quoted;
   });
-  if (/[“”"]|(?<![\p{L}\p{N}])['‘](?=\S)/u.test(prose) || englishReport.test(prose)) return 'claim';
+  if (/[“”"]|(?<![\p{L}\p{N}])['‘](?=\S)/u.test(prose) || englishReport.test(prose)
+    || /\b(?:wrote|writes?|denied|denies|insisted|insists|asserted|asserts|pretended|pretends)\s+that\b/i.test(prose)) return 'claim';
+  if (/\b(?:(?:false|untrue|wrong|a lie|a myth|not true|not the case|\w+n['’]t true) that\b|had (?:\w+ ){1,3}known\b.+,|doubt(?:s|ed)? (?:that|whether)\b)/i.test(prose)) return 'uncertain';
   if (englishHypothesis.test(prose) || /\?/.test(prose)) return 'uncertain';
   if (englishBelief.test(prose)) return 'belief';
   return 'world';
@@ -78,6 +81,18 @@ export function explicitKnowledge(line: string) {
   return !!verb && /\b(?:know[s]?|knew|known|knowledge|idea|clue|(?:un)?aware|ignorant|oblivious|learn(?:s|ed|t)?|discover(?:s|ed)?|found out|finds? out)\b/i.test(verb);
 }
 
+/** Knowledge of a detail, or awareness that a secret exists, is not knowledge
+ * of the secret itself. Never drop these qualifiers during subject matching. */
+function indirectObject(tail: string) {
+  return /^(?:(?:only|just|merely|barely|partly|vaguely|little|something|anything|nothing|half|part|some|about|of|that|whether|who|where|when|why|how|if)\b|(?:the |a |an )?(?:\w+\s+){1,5}(?:of|about|regarding|concerning)\b)/i.test(tail.trim())
+    || /\b(?:had|has|changed|forgotten|existed|exists|hidden|missing|lie|rumou?r|first letter|last letter|part of|half of)\b/i.test(tail);
+}
+
+export function limitedKnowledge(line: string) {
+  return [...line.matchAll(englishCognition)].some((verb) =>
+    !englishNoKnow.test(verb[0]) && indirectObject(line.slice(verb.index + verb[0].length).split(/[.,!?;]/)[0]!));
+}
+
 /** Never equate two different secrets just because both contain "password". */
 export function directKnowledgeTopic(line: string, names: string[], people: string[]) {
   const senses = [...line.matchAll(englishCognition)];
@@ -90,7 +105,9 @@ export function directKnowledgeTopic(line: string, names: string[], people: stri
   // A named source is a channel, not part of the secret.
   const from = object.match(/\s+from\s+(.+)$/i);
   if (from && people.includes(from[1]!)) object = object.slice(0, from.index);
-  object = object.replace(/^(?:(?:of|about|the|a|an|what|that|clearly)\s+)+/i, '');
+  if (englishNoKnow.test(verb[0]) && /^(?:unaware|ignorant|oblivious)$/i.test(verb[0])) object = object.replace(/^of\s+/i, '');
+  if (indirectObject(object)) return;
+  object = object.replace(/^(?:(?:the|a|an|clearly)\s+)+/i, '');
   if (!object || /^(?:it|that|this|him|her|them|anything|nothing|everything|something)$/i.test(object)) return;
   if (/\b(?:was|is|could|would|should|may|might|must|not|no|never|without|any)\b/i.test(object)) return;
   return object.toLowerCase().replace(/\s+/g, ' ');
@@ -142,6 +159,50 @@ export function recoverCopiedAction(state: State, f: FactClaim, scene: string, p
   return { text: evidence, evidence, kind: 'world', holder: '', replaces: key };
 }
 
+/** A private pocket in the preceding scene and a different holder now.
+ * Flag an unexplained transition, never infer a new owner from the warning. */
+export function possessionConflict(state: State, scene: string): Issue | undefined {
+  const prior = state.scenes.at(-1);
+  if (!prior || /\b(?:gave|given|handed|passed|returned|received|lent|borrowed|offered|stole|stolen|snatched|retrieved|found|picked up|handing|giving|another|second|spare|duplicate|replica|identical|cop(?:y|ies)|different)\b/i.test(scene)) return;
+  for (const old of state.facts) {
+    if (old.scene !== prior.index || old.kind !== 'world' || old.until || old.holder || old.text !== old.evidence
+      || !old.origin || old.origin.revision !== prior.revision || old.origin.scene !== prior.index) continue;
+    const owner = state.characters.find((c) => old.text.startsWith(c.name + ' '));
+    if (!owner) continue;
+    const kept = /^(?:(?:put|placed|kept|tucked) the ([a-z-]+(?: [a-z-]+){1,3})|(?:took|retrieved|removed|picked up) the ([a-z-]+(?: [a-z-]+){1,3}) from [a-z -]+ and (?:put|placed|tucked) it) (?:in|into|inside) (his|her|their) (?:coat |jacket |trouser |breast )?pocket\.$/.exec(old.text.slice(owner.name.length + 1));
+    if (!kept || englishNegation.test(old.text)) continue;
+    const object = kept[1] ?? kept[2]!;
+    if (!scene.includes('the ' + object) || state.facts.some((f) => f !== old && !f.until && f.kind === 'world' && f.text.includes(object))) continue;
+    const held = new RegExp('\\b(?:held|clutched|gripped|kept|keeping|clutching|holding|gripping|carried|carrying) the ' + escaped(object) + '(?=[.!?;,]| (?:safe|tight|in|inside|within|beneath|by|at|between|to|under|against|and)\\b|$)');
+    for (const match of scene.matchAll(/[^.!?\r\n]+[.!?]?/g)) {
+      const line = match[0].trim();
+      const action = held.exec(line);
+      if (!action || englishScope(line) !== 'world' || englishNegation.test(line) || englishPending.test(line)
+        || /\b(?:would|could|might|should|once|earlier|previously|before|remembered|imagined|as if|instead of)\b/i.test(line)) continue;
+      const start = match.index, end = start + match[0].length;
+      const before = scene.slice(0, start);
+      if (enclosing({ text: scene, offset: 0 }, { start, end }) || localDream(before, line, scene.slice(end))
+        || /\b(?:took|taking|picked|got|grabbed|lifted|removed|withdrew|pulled|slipped|dropped|left|delivered|sent|mailed)\b/i.test(before + line.slice(0, action.index))) continue;
+      const lead = line.slice(0, action.index).trim();
+      let actor = state.characters.find((c) => formsOf(c).includes(lead));
+      // Allow a continuing subject only when the pronouns distinguish the prior
+      // holder and a single named subject has led this paragraph.
+      if (!actor && /\b(?:she|he) (?:reached|stood|walked|turned|knelt)\b[^;]*,$/i.test(lead)) {
+        const pronoun = kept[3] === 'his' ? 'her' : kept[3] === 'her' ? 'his' : '';
+        const paragraph = before.split(/\n/).at(-1)!.trim();
+        if (!pronoun || !new RegExp('^(?: safe)? (?:in|within|inside) ' + pronoun + ' (?:palm|hand|pocket)\\b').test(line.slice(action.index + action[0].length))) continue;
+        const actors = state.characters.filter((c) => formsOf(c).some((name) => new RegExp('(?:^|[.!?]\\s+)' + escaped(name) + ' ').test(paragraph)));
+        if (actors.length === 1 && paragraph.startsWith(actors[0]!.name + ' ')
+          && people(state.characters, paragraph).length === 1
+          && people(state.characters, lead).every((c) => c === actors[0] || c === owner)) actor = actors[0];
+      }
+      if (!actor || actor === owner) continue;
+      return { type: '矛盾', fact: old.text, evidence: line,
+        claim: actor.name + ' holds the ' + object + ', last in ' + owner.name + '’s pocket. Show how it changed hands or keep it with ' + owner.name + '.' };
+    }
+  }
+}
+
 function matchesTopic(subject: string[], line: string, other: string) {
   const mine = englishTerms(line);
   const elsewhere = englishTerms(other);
@@ -177,15 +238,25 @@ export function englishKnower(text: string, evidence: string, names: string[], c
   const claimed = directKnowledgeTopic(text, names, cast);
   const recorded = directKnowledgeTopic(evidence, names, cast);
   if (claimed && recorded && !matchesTopic(topics(claimed, []), recorded, '')) return false;
-  const clauses = groupedClauses(evidence, cast);
+  // Remove a parenthetical contrast before splitting on commas. Otherwise the
+  // last noun in "Ben, unlike Mara, knew" becomes the verb's implied subject.
+  const scoped = evidence.replace(/\s*[,—(]\s*(?:unlike|not(?: even)?|except(?: for)?|rather than|but not|as opposed to)\s+[^,()—.!?;]+[,—)]\s*/gi, ' ');
+  const clauses = groupedClauses(scoped, cast);
   for (const [i, line] of clauses.entries()) {
-    if (pendingAction(line, cast) || englishHypothesis.test(line)) continue;
+    if (pendingAction(line, cast) || englishHypothesis.test(line) || /\b(?:denied|denies|pretended|wrote|falsely|barely|hardly|scarcely|supposedly)\b/i.test(line)) continue;
     const senses = [...line.matchAll(englishCognition)];
     for (const [j, verb] of senses.entries()) {
       const prev = senses[j - 1], next = senses[j + 1];
-      if (englishNoKnow.test(verb[0]) !== unaware || (prev && (!verified || englishNoKnow.test(prev[0])))) continue;
       const prefix = line.slice(prev ? prev.index + prev[0].length : 0, verb.index).trim();
       const tail = line.slice(verb.index + verb[0].length);
+      const neither = /^neither (.+?) nor (.+?)$/i.exec(prefix);
+      if (neither) {
+        if (!unaware || englishNoKnow.test(verb[0]) || !names.some((n) => neither.slice(1).includes(n))) continue;
+      } else if (englishNoKnow.test(verb[0]) !== unaware || englishNegation.test(prefix)
+        || /\b(?:unlike|except|rather than|as opposed to)\b/i.test(prefix)) continue;
+      if (prev && (!verified || englishNoKnow.test(prev[0]))) continue;
+      const complement = stated && text.slice(stated.index + stated[0].length).trim().replace(/[.!]$/, '');
+      if (!unaware && !next && text !== evidence && indirectObject(tail) && complement !== tail.trim()) continue;
       if (next && !text.includes(line.slice(verb.index + verb[0].length, next.index + next[0].length))) continue;
       if (/^(?:\s+(?:not|nothing|no)\b)/i.test(tail) && !unaware) continue;
       // Support a shared subject or one separated from the verb by adverbs/auxiliaries.
@@ -195,7 +266,7 @@ export function englishKnower(text: string, evidence: string, names: string[], c
       const joint = verified && names.some((n) => hasName(before, n) && cast.some((b) => before.endsWith(n + ' and ' + b)));
       const pronoun = verified && !prev && (englishPronoun.test(before) || !before)
         && pronounBound(clauses[i - 1] ?? '', names, cast);
-      if (!direct && !joint && !pronoun) continue;
+      if (!direct && !joint && !pronoun && !neither) continue;
       const rest = clauses.filter((_, k) => k !== i).join(' ');
       const detail = topics(tail, []);
       // A bare "she knew it" is checked against its preceding context below.
@@ -273,16 +344,19 @@ export function englishMismatch(cast: Cast, text: string, evidence: string, veri
 }
 
 export function englishRelation(evidence: string, relation: string, a: string[], b: string[]) {
-  const mutual = /^(?:friends?|partners?|siblings?|colleagues?|neighbou?rs?|classmates?|allies|enemies|rivals?|cousins?|teammates?|roommates?|spouses?)$/i.test(relation);
+  const mutual = /^(?:friends?|partners?|siblings?|brothers?|sisters?|colleagues?|neighbou?rs?|classmates?|allies|enemies|rivals?|cousins?|teammates?|roommates?|spouses?)$/i.test(relation);
   const copula = '(?:is|was|became|remains?|has been|had been)';
   for (const line of evidence.split(/[.!?;\r\n]+/)) {
-    if (englishNegation.test(line) || pendingAction(line.trim(), [...a, ...b])) continue;
+    if (englishNegation.test(line) || pendingAction(line.trim(), [...a, ...b])
+      || /\b(?:denied|pretended|denies|untrue|false|wrong|posing as|supposedly|allegedly|used to be)\b/i.test(line)) continue;
     for (const x of a) for (const y of b) {
-      const left = '\\b' + escaped(x) + '\\b', right = '\\b' + escaped(y) + '\\b', role = escaped(relation);
-      const pair = left + '\\s+' + copula + '\\s+(?:' + right + "['’]s\\s+" + role + '|(?:the\\s+)?' + role + '\\s+of\\s+' + right + ')\\b';
-      const inverse = right + "['’]s\\s+" + role + '(?:\\s+' + copula + '|,)?\\s+' + left;
-      if (new RegExp(pair + '|' + inverse, 'i').test(line)) return true;
-      if (mutual && new RegExp('(?:' + left + ' and ' + right + '|' + right + ' and ' + left + ') (?:are|were|became) ' + role + 's?\\b', 'i').test(line)) return true;
+      const left = '(?<![\\p{L}-])' + escaped(x) + '(?![\\p{L}-])', right = '(?<![\\p{L}-])' + escaped(y) + '(?![\\p{L}-])';
+      const role = escaped(relation), stop = "(?![\\w'-]|’s)";
+      const possessive = right + "['’]s\\s+" + role + stop;
+      const pair = left + '(?:\\s+' + copula + '|,)\\s+(?:' + possessive + '|(?:the\\s+)?' + role + '\\s+of\\s+' + right + stop + ')';
+      const inverse = possessive + '(?:\\s+' + copula + '|,)?\\s+' + left + stop;
+      if (new RegExp(pair + '|' + inverse, 'iu').test(line)) return true;
+      if (mutual && new RegExp('(?:' + left + ' and ' + right + '|' + right + ' and ' + left + ') (?:are|were|became) ' + role + 's?' + stop, 'iu').test(line)) return true;
     }
   }
   return false;

@@ -5,7 +5,7 @@
 import { readFile, access } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { ensureInsideBook, type Book, type State } from './book.js';
+import { ensureInsideBook, type Book, type Language, type State } from './book.js';
 import { pick, type Index, type Memory, type Pick, type PickOptions, type Query } from './retrieve.js';
 import { clip, tailParagraphs } from './text.js';
 
@@ -175,13 +175,13 @@ export const recentSection = (recent: string) => ({ original: recent, used: tail
 const BUILTIN_PROMPTS = join(dirname(fileURLToPath(import.meta.url)), '..', 'prompts');
 
 /** 书的文件夹里有 prompts/<name>.md 就用书自己的，否则用项目自带的。 */
-export async function loadPrompt(book: Book, name: string): Promise<string> {
+export async function loadPrompt(book: Book, name: string, override?: Language): Promise<string> {
   // Reports and offline evaluations also use this loader without a book.json.
   const hasBook = await access(book.configPath).then(() => true, (e: NodeJS.ErrnoException) => {
     if (e.code === 'ENOENT') return false;
     throw e;
   });
-  const language = hasBook ? (await book.config()).language ?? 'zh' : 'zh';
+  const language = override ?? (hasBook ? (await book.config()).language ?? 'zh' : 'zh');
   const file = name + '.md';
   // Language-specific overrides take precedence over the original shared override.
   for (const own of [join(book.dir, 'prompts', language, file), join(book.dir, 'prompts', file)]) {
