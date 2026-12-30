@@ -1,8 +1,19 @@
-# novel-harness
+# ![novel-harness](./docs/assets/cover.svg)
 
-**简体中文** · [切换到英文版（English）](./README.md)
+<p align="center">
+  <a href="https://github.com/FlyPig23/novel_harness/archive/refs/heads/main.zip"><img src="./docs/assets/source.svg" alt="下载源码 ZIP"></a>
+  <a href="https://nodejs.org/en/download"><img src="./docs/assets/node.svg" alt="Node.js 22.19+"></a>
+  <a href="https://ollama.com/download"><img src="./docs/assets/ollama.svg" alt="下载本地模型服务 Ollama"></a>
+  <a href="./eval/story-check.md"><img src="./docs/assets/recall.svg" alt="68 题检索评测方法"></a>
+</p>
 
-novel-harness 用本地小模型逐场写长篇小说。你决定下一场发生什么，程序找出相关前文，让模型先列情节，再写正文。书稿保存在本地。
+<p align="center">
+  <a href="./README.md">English</a> · <b>简体中文</b> / <a href="https://flypig23.github.io/novel_harness/?lang=zh"><b>在线体验</b></a> · <a href="#怎么用">怎么用</a>
+</p>
+
+**novel-harness** 用本地小模型逐场写长篇小说。你决定下一场发生什么，程序找出相关前文，让模型先列情节，再写正文。书稿保存在本地。
+
+> [**在线体验**](https://flypig23.github.io/novel_harness/?lang=zh) · 林晚知道船库的口令吗？从第 3 场切到第 4 场，点引文看她听清口令的那句话。演示用的是预录样例，无需安装模型。
 
 ## 这套写作流程的优势
 
@@ -14,7 +25,7 @@ novel-harness 用本地小模型逐场写长篇小说。你决定下一场发生
 
 准备 Node.js 22.19 或更高版本，启动本机 Ollama。把下面的 `YOUR_MODEL` 换成 `ollama list` 里已有的模型名。
 
-建议把上下文开到 32K，给旧稿和新写的正文都留出空间。启动 Ollama 前设置 `OLLAMA_CONTEXT_LENGTH=32768`，或在模型的 Modelfile 里写 `PARAMETER num_ctx 32768`。
+[下载源码 ZIP](https://github.com/FlyPig23/novel_harness/archive/refs/heads/main.zip) 后，解压并打开 `docs/index.html` 可以离线试读。要写自己的书，在解压后的目录从 `npm ci` 开始。
 
 ```bash
 git clone https://github.com/FlyPig23/novel_harness.git
@@ -26,7 +37,17 @@ bin/nh serve ./my-book
 
 在浏览器里打开终端打印的网址，输入“让林晚在父亲的外套口袋里找到一张照片”，试写第一场。
 
+<details>
+<summary>回看剧情和伏笔</summary>
+
 回头改第 30 场时，打开“剧情”，把截止场次填成 30，搜人名看他当时知道什么。展开“追溯前因”或“查看后果”，点引文回到原稿。在“悬念”里点“加入主线”或“暂不揭晓”，保存“当前重点”。读稿时展开“本场计划与剧情变化”，核对选择和后果。满意时点“采纳这场”。
+
+![点开引文后，编辑器在第 2 场标出林晚交出信封的后果。](./docs/assets/editor.png)
+
+</details>
+
+<details>
+<summary>导入、改稿和导出</summary>
 
 导入旧稿时，给 `init` 加上 `--from 旧稿.txt`。默认读 UTF-8，GBK 文件加 `--encoding gb18030`。中途停了，用 `bin/nh import ./my-book 旧稿.txt` 接着导。
 
@@ -39,8 +60,12 @@ bin/nh next ./my-book -d "让林晚去码头找拍照的人"
 bin/nh export ./my-book -o 灯塔.txt
 ```
 
+</details>
+
 <details>
 <summary>可选设置和模型服务</summary>
+
+建议把上下文开到 32K，给旧稿和新写的正文都留出空间。启动 Ollama 前设置 `OLLAMA_CONTEXT_LENGTH=32768`，或在模型的 Modelfile 里写 `PARAMETER num_ctx 32768`。
 
 旧版本建的书，或直接改过 `scenes/` 里的正文，运行 `bin/nh rebuild-memory ./my-book` 让模型逐场重读。正文原样保留，旧记忆和撤回快照会备份到 `trash/`。
 

@@ -1,22 +1,31 @@
-# novel-harness
+# ![novel-harness](./docs/assets/cover.svg)
 
-**English** · [简体中文](./README.zh-CN.md)
+<p align="center">
+  <a href="https://github.com/FlyPig23/novel_harness/archive/refs/heads/main.zip"><img src="./docs/assets/source.svg" alt="Download source ZIP"></a>
+  <a href="https://nodejs.org/en/download"><img src="./docs/assets/node.svg" alt="Node.js 22.19+"></a>
+  <a href="https://ollama.com/download"><img src="./docs/assets/ollama.svg" alt="Ollama for local models"></a>
+  <a href="./eval/story-check.md"><img src="./docs/assets/recall.svg" alt="How to run the 68 recall cases"></a>
+</p>
 
-novel-harness helps you write a novel one scene at a time with a small local language model. Each book has its own folder for the manuscript and notes on the characters and plot.
+<p align="center">
+  <b>English</b> · <a href="./README.zh-CN.md">简体中文</a> / <a href="https://flypig23.github.io/novel_harness/?lang=en"><b>Live demo</b></a> · <a href="#start-a-book">Setup</a>
+</p>
 
-## How a scene gets written
+Write a novel in Chinese, one scene at a time. **novel-harness** finds relevant passages, plans the next scene and drafts it with a small local model. Each book has its own folder for the manuscript and story notes.
 
-Lin Wan returns to the lighthouse in scene 200. Where did she hide the key? The harness searches earlier scenes for that passage. It can also bring back the next paragraph, where someone took the key.
+> [**Try the interactive demo**](https://flypig23.github.io/novel_harness/?lang=en) · Does Lin Wan know the boathouse passphrase? Go from scene 3 to scene 4 and click the citation to see when she learned it. The demo uses recorded examples and needs no model.
 
-Who posted the letter, and why? The story can answer the first question and leave the second open. New evidence can reopen either one. If Lin Wan believes a lie, her belief gets a separate entry from what actually happened.
+## How it works
 
-You can give the model an exact closing line. The harness checks it word for word, flags repetition and continuity errors, and tries a local edit when the problem fits in one paragraph.
+- When Lin Wan looks for the lighthouse key in scene 200, the model can read the passage where she hid it and the next paragraph, where someone took it.
+- Who mailed the letter, and why? Finding the sender leaves the motive open. If the evidence turns out to be fake, the question reopens. What Lin Wan believes stays separate from what happened.
+- Specify a closing line and the editor checks it word for word. It flags repetition and continuity errors and tries to fix just the paragraph at fault.
 
 ## Start a book
 
 Use Node.js 22.19 or later and run Ollama locally. Replace `YOUR_MODEL` with an installed model name from `ollama list`.
 
-Give the model a 32K context window so there’s room for earlier scenes and the new draft. Set `OLLAMA_CONTEXT_LENGTH=32768` before starting Ollama or add `PARAMETER num_ctx 32768` to the model’s Modelfile.
+If you [downloaded the ZIP](https://github.com/FlyPig23/novel_harness/archive/refs/heads/main.zip), unzip it and open `docs/index.html` for the offline demo. To write a book, open the extracted folder in a terminal and start with `npm ci`.
 
 ```sh
 git clone https://github.com/FlyPig23/novel_harness.git
@@ -28,7 +37,17 @@ bin/nh serve ./my-book
 
 Open the URL printed in the terminal in a browser tab. The interface and prompts are in Chinese. Try `让林晚在父亲的外套口袋里找到一张照片。` (“Have Lin Wan find a photograph in her father’s coat pocket”).
 
+<details>
+<summary>Trace a plot thread back to the manuscript</summary>
+
 Revising scene 30? Open 剧情 (plot history), set the cutoff to 30 and search a character’s name to see what they knew then. Use 追溯前因 to trace a cause or 查看后果 to see what followed. Click a quote to read the passage. In 悬念 (plot threads), choose a thread to follow or an answer to hold back, then save 当前重点 (current focus). In the reader, expand 本场计划与剧情变化 to compare the plan with the draft. Click 采纳这场 to mark a scene you like.
+
+![The reader highlights the line in scene 2 where Lin Wan no longer has the envelope.](./docs/assets/editor.png)
+
+</details>
+
+<details>
+<summary>Import, revise or export a manuscript</summary>
 
 To import a manuscript, add `--from draft.txt` to `init`. The default is UTF-8. For GBK, add `--encoding gb18030`. Resume an interrupted import with `bin/nh import ./my-book draft.txt`.
 
@@ -41,8 +60,12 @@ bin/nh next ./my-book -d "让林晚去码头找拍照的人"
 bin/nh export ./my-book -o manuscript.txt
 ```
 
+</details>
+
 <details>
 <summary>Optional settings and model servers</summary>
+
+Give the model a 32K context window so there’s room for earlier scenes and the new draft. Set `OLLAMA_CONTEXT_LENGTH=32768` before starting Ollama or add `PARAMETER num_ctx 32768` to the model’s Modelfile.
 
 If you created the book with an earlier version or edited files in `scenes/` directly, run `bin/nh rebuild-memory ./my-book`. The model rereads each scene. Your prose stays intact, and the old notes and undo history go to `trash/`.
 
