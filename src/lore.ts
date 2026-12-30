@@ -51,11 +51,22 @@ function headingOf(line: string): string | null {
   // 名称中间夹着单独的回车符或行分隔符：和以前一样不算标题
   return /[\r\u2028\u2029]/.test(name) ? null : name;
 }
-const FIELD = /^[-*·•]?\s*(触发词?|别名|写法|不能同段(?:出现)?)\s*[：:]\s*(.*)$/;
-const SITUATION = /^情境\s*[：:]\s*/;
+const FIELD = /^[-*·•]?\s*(触发词?|别名|写法|不能同段(?:出现)?|triggers?|aliases|description|avoid)\s*[：:]\s*(.*)$/i;
+const SITUATION = /^(?:情境|scenario)\s*[：:]\s*/i;
 const chars = (s: string) => [...s].length;
 const listOf = (s: string) => s.split(/[、，,；;\n]/).map((x) => x.trim().replace(/^[“"‘「]|[”"’」。]$/g, '').trim()).filter(Boolean);
 const low = (s: string) => s.toLowerCase();
+
+// Do not trigger "key" on "monkey" or a character named "Ann" on "Joanna".
+function termPosition(text: string, term: string) {
+  const word = low(term);
+  for (let at = text.indexOf(word); at !== -1; at = text.indexOf(word, at + 1)) {
+    const left = /^[a-z]/.test(word) && /[a-z]/.test(text[at - 1] ?? '');
+    const right = /[a-z]$/.test(word) && /[a-z]/.test(text[at + word.length] ?? '');
+    if (!left && !right) return at;
+  }
+  return -1;
+}
 
 /** 解析 lore.md。格式不对的地方不报错，记在 problems 里，其余的照常用。 */
 export function parseLore(doc: string): Lore {
@@ -75,7 +86,7 @@ export function parseLore(doc: string): Lore {
     if (!cur) { stray = true; continue; }
     const f = FIELD.exec(line);
     const value = f ? f[2]! : line;
-    if (f) field = f[1]!.startsWith('写法') ? 'text' : f[1]!.startsWith('不能') ? 'avoid' : 'triggers';
+    if (f) field = /^(?:写法|description)/i.test(f[1]!) ? 'text' : /^(?:不能|avoid)/i.test(f[1]!) ? 'avoid' : 'triggers';
     if (!value) continue;
     if (field === 'text') cur.text.push(value);
     // 一个一个放：把一行里的词当参数展开，十几万个词会超出调用栈
@@ -89,7 +100,7 @@ export function parseLore(doc: string): Lore {
     if (!r.name) { problems.push('有一条词条没有名称，没有用'); continue; }
     const name = chars(r.name) > NAME_MAX ? [...r.name].slice(0, NAME_MAX).join('') : r.name;
     if (seen.has(name)) { problems.push(`有两条“${name}”，后一条没有用`); continue; }
-    const full = r.text.join('').trim();
+    const full = r.text.join(/[A-Za-z]/.test(r.name) ? ' ' : '').trim();
     if (!full) { problems.push(`“${name}”没有写法，不会用`); continue; }
     const text = clipWhole(full, LORE_TEXT_MAX);
     if (text.length < full.length) problems.push(`“${name}”的写法有 ${full.length} 字，超过 ${LORE_TEXT_MAX} 字，只用到“${sliceWhole(text, Math.max(0, text.length - 10))}”为止`);
@@ -109,9 +120,9 @@ export function parseLore(doc: string): Lore {
     for (const a of new Set(r.avoid)) {
       if (chars(a) < 2) problems.push(`“${name}”的不能同段出现里，“${a}”只有一个字，太容易误中，没有用`);
       // 这个词就在触发词里面：每次提到这条词条都会算冲突
-      else if (triggers.some((t) => low(t).includes(low(a)))) problems.push(`“${name}”的不能同段出现里，“${a}”就在触发词里，每次都会算冲突，没有用`);
+      else if (triggers.some((t) => termPosition(low(t), a) >= 0)) problems.push(`“${name}”的不能同段出现里，“${a}”就在触发词里，每次都会算冲突，没有用`);
       // 写法里自己就用了这个词（“不进湿仓”）：模型照着写法写就会算冲突，重写提示又让它照写法写，改不出来
-      else if (low(text).includes(low(a))) problems.push(`“${name}”的不能同段出现里，“${a}”在写法里也用了，模型照着写法写就会算冲突，没有用：写法里换个说法`);
+      else if (termPosition(low(text), a) >= 0) problems.push(`“${name}”的不能同段出现里，“${a}”在写法里也用了，模型照着写法写就会算冲突，没有用：写法里换个说法`);
       else avoid.push(a);
     }
     // 真的用上了才占名字：前一条没有写法或没有触发词时，后面同名的、写全了的那一条照常用
@@ -140,7 +151,7 @@ export function matchLore(entries: LoreEntry[], sources: string[]): LoreHit[] {
     for (const [source, text] of texts.entries()) {
       let best: { trigger: string; pos: number } | undefined;
       for (const t of e.triggers) {
-        const pos = text.indexOf(low(t));
+        const pos = termPosition(text, t);
         if (pos >= 0 && (!best || pos < best.pos)) best = { trigger: t, pos };
       }
       if (best) { hits.push({ name: e.name, trigger: best.trigger, source, pos: best.pos, order }); break; }
@@ -151,7 +162,8 @@ export function matchLore(entries: LoreEntry[], sources: string[]): LoreHit[] {
 }
 
 /** 放进提示词的一行。文字里用的是别的叫法时注明，模型才知道说的是同一个东西 */
-export const loreLine = (e: LoreEntry, trigger = e.name): string =>
+export const loreLine = (e: LoreEntry, trigger = e.name, language: 'zh' | 'en' = 'zh'): string =>
+  language === 'en' ? '- ' + e.name + (low(trigger) !== low(e.name) ? ' (also called ' + trigger + ')' : '') + ': ' + e.text :
   `- ${e.name}${low(trigger) !== low(e.name) ? `（也写作“${trigger}”）` : ''}：${e.text}`;
 
 export interface LoreSection {
@@ -165,7 +177,7 @@ export interface LoreSection {
 }
 
 /** 按提到的先后把词条放进 max 字以内；一条放不下就试下一条，短一点的也许还放得下。 */
-export function loreSection(entries: LoreEntry[], sources: string[], max: number): LoreSection {
+export function loreSection(entries: LoreEntry[], sources: string[], max: number, language: 'zh' | 'en' = 'zh'): LoreSection {
   const byName = new Map(entries.map((e) => [e.name, e]));
   const lines: string[] = [];
   const used: LoreHit[] = [];
@@ -173,7 +185,7 @@ export function loreSection(entries: LoreEntry[], sources: string[], max: number
   let n = 0;
   let allChars = 0;
   for (const h of matchLore(entries, sources)) {
-    const line = loreLine(byName.get(h.name)!, h.trigger);
+    const line = loreLine(byName.get(h.name)!, h.trigger, language);
     allChars += line.length + 1;
     if (n + line.length + 1 > max) { cut.push(h); continue; }
     lines.push(line);
@@ -206,10 +218,10 @@ export function loreConflicts(entries: LoreEntry[], text: string): LoreConflict[
   for (const para of text.split(/\n+/)) {
     const p = low(para);
     for (const e of checked) {
-      const trigger = e.triggers.find((t) => p.includes(low(t)));
+      const trigger = e.triggers.find((t) => termPosition(p, t) >= 0);
       if (!trigger) continue;
       for (const term of e.avoid) {
-        const at = p.indexOf(low(term));
+        const at = termPosition(p, term);
         const key = `${e.name}\u0000${term}`;
         if (at < 0 || seen.has(key)) continue;
         seen.add(key);

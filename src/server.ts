@@ -13,7 +13,7 @@ import { z } from 'zod';
 import { storyCorrections } from './threads.js';
 import { acceptanceStats, markAcceptance } from './acceptance.js';
 import { factLabel } from './world.js';
-import { ChangedScene, sameSceneText, sceneRevision, SceneTargetSchema, type Book } from './book.js';
+import { LanguageSchema, ChangedScene, sameSceneText, sceneRevision, SceneTargetSchema, type Book } from './book.js';
 import { LIMITS } from './context.js';
 import { readGenreCheck, genreUsed } from './genre-check.js';
 import type { Llm } from './llm.js';
@@ -135,6 +135,7 @@ async function bookInfo(book: Book, busy: string | null, bookId: string) {
   return {
     bookId,
     title: cfg.title,
+    language: cfg.language ?? 'zh',
     model: cfg.model,
     sceneChars: cfg.sceneChars,
     consistencyCheck: cfg.consistencyCheck,
@@ -169,9 +170,11 @@ async function bookInfo(book: Book, busy: string | null, bookId: string) {
       question: LIMITS.question,
     },
     acceptance: acceptanceStats(state.scenes),
-    factLabels: state.facts.map(factLabel),
+    factLabels: state.facts.map((f) => factLabel(f)),
     withdrawn: Object.fromEntries(storyCorrections(state).withdrawn),
     totalChars: state.scenes.reduce((n, s) => n + s.chars, 0),
+    totalWords: cfg.language === 'en' && state.scenes.every((s) => s.words !== undefined)
+      ? state.scenes.reduce((n, s) => n + s.words!, 0) : undefined,
     orphans: await book.orphanScenes(state),
     busy,
     state,
@@ -326,6 +329,19 @@ export function createBookServer(book: Book, opts: ServeOptions): Server {
         return;
       }
 
+      if (url.pathname === '/api/language') {
+        if (busy) return send(res, 409, { error: 'Book is busy. Try again when the current task finishes.' });
+        const change = z.object({ language: LanguageSchema, base: LanguageSchema.optional() }).safeParse(body);
+        if (!change.success) return send(res, 400, { error: 'Expected language zh or en.' });
+        busy = '切换书稿语言';
+        try {
+          await book.setLanguage(change.data.language, change.data.base);
+          return send(res, 200, { ok: true, language: change.data.language });
+        } finally {
+          busy = null;
+        }
+      }
+
       if (url.pathname === '/api/doc') {
         if (busy) return send(res, 409, { error: `正在处理“${busy}”，处理完再保存` });
         const which = body.which;
@@ -409,6 +425,14 @@ export function createBookServer(book: Book, opts: ServeOptions): Server {
         if (busy) return send(res, 409, { error: `正在处理：${busy}` });
         // 标签里带着方向、重点或问题的原文，页面把它放在顶栏里：截短了用，完整的还在 action 里
         busy = clip(describeAction(action), BUSY_LABEL_MAX);
+        if (body.language !== undefined) {
+          try {
+            if ((await book.config()).language !== body.language) {
+              busy = null;
+              return send(res, 409, { error: 'Book language changed. Refresh before continuing.' });
+            }
+          } catch (error) { busy = null; throw error; }
+        }
         startStream(res);
         const write = (e: object) => { if (!res.writableEnded && !res.destroyed) res.write(JSON.stringify(e) + '\n'); };
         write({ type: 'action', action, label: busy });

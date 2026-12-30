@@ -29,6 +29,10 @@ class SceneFileMissing extends Error {
 async function searchOnce(book: Book, query: string): Promise<{ matches: ManuscriptMatch[]; truncated: boolean }> {
   return book.readConsistent(async () => {
     const matches: ManuscriptMatch[] = [];
+    // Fold ASCII only. Some Unicode lowercase transformations change UTF-16 offsets.
+    const fold = (s: string) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
+    const needle = fold(query);
+    const latin = /[a-z]/.test(needle);
     for (const scene of (await book.state()).scenes) {
       const text = await book.sceneText(scene.index).catch((e: unknown) => {
         throw (e as NodeJS.ErrnoException)?.code === 'ENOENT' ? new SceneFileMissing(book, scene.index, e) : e;
@@ -37,7 +41,7 @@ async function searchOnce(book: Book, query: string): Promise<{ matches: Manuscr
       for (const line of text.matchAll(/[^\r\n]+/g)) {
         if (!line[0].trim()) continue;
         paragraph++;
-        const hit = line[0].indexOf(query);
+        const hit = (latin ? fold(line[0]) : line[0]).indexOf(needle);
         if (hit < 0) continue;
         if (matches.length === 80) return { matches, truncated: true };
         matches.push({

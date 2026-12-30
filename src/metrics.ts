@@ -54,13 +54,14 @@ export function countIssues(checks: Check[], scene: string, facts: string): { co
   // 同一处矛盾（同一条资料、同一句正文）模型有时列两三遍：只算一次，不然分数和重写提示都被它撑大
   const seen = new Set<string>();
   for (const c of checks) {
-    const ok = c.verdict === '矛盾' && !SELF_NEGATED.test(c.reason)
+    const cleared = /\b(?:no (?:actual |direct |clear )?(?:contradiction|conflict|inconsistency)|(?:does not|doesn['’]t|did not) (?:contradict|conflict with|violate)|(?:is|remains) (?:fully )?consistent with)\b/i.test(c.reason);
+    const ok = !cleared && c.verdict === '矛盾' && !SELF_NEGATED.test(c.reason)
       && quoteFound(c.fact, facts) && quoteFound(c.evidence, scene);
     const key = `${normalize(c.fact)}\u0000${normalize(c.evidence)}`;
     if (!ok || seen.has(key)) { dropped.push(c); continue; }
     seen.add(key);
     // 按裁判给的理由分类：设定表里“写实”那一条也常被引来说明前后不连贯，不能只看引用的是哪条设定
-    const type = /超自然|鬼|魂|穿越|超能力|时间倒流|维度|科幻|奇幻|违背(物理|重力)|悬浮|魔法/.test(c.reason) ? '超自然' : '矛盾';
+    const type = /\b(?:supernatural|magic|time travel|ghost|teleportation|levitation)\b|超自然|鬼|魂|穿越|超能力|时间倒流|维度|科幻|奇幻|违背(物理|重力)|悬浮|魔法/i.test(c.reason) ? '超自然' : '矛盾';
     counted.push({ type, fact: c.fact, claim: c.reason, evidence: c.evidence });
   }
   return { counted, dropped };

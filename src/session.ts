@@ -2,22 +2,22 @@
  * 对话层：把用户的一句话变成一个固定的动作，再由程序执行。终端对话和网页共用这一层。
  * 模型不决定下一步做什么：一句话要么是命令，要么是这一场的方向，要么是一个问题。
  */
-import { access } from 'node:fs/promises';
+import { access, readFile } from 'node:fs/promises';
 import { relative } from 'node:path';
 import { acceptanceStats } from './acceptance.js';
 import { currentWorld, factLabel } from './world.js';
 import { selectFacts } from './selector.js';
 import { progressText } from './threads.js';
 import { UNANSWERED_NOTE } from './narration.js';
-import { answerWithEvidence, unansweredQuery } from './knowledge-answer.js';
-import { ChangedScene, emptyState, sceneRevision, type Book, type SceneTarget, type State, type Undone } from './book.js';
+import { answerWithEvidence, directKnowledgeAnswer, unansweredQuery } from './knowledge-answer.js';
+import { StateSchema, ensureInsideBook, ChangedScene, emptyState, sceneRevision, type Book, type SceneTarget, type State, type Undone } from './book.js';
 import { LIMITS, Sections, fill, loadPrompt } from './context.js';
 import { checkGenre, genreCheckText, readGenreCheck, summarize as summarizeGenreCheck, genreChanged } from './genre-check.js';
 import type { Llm } from './llm.js';
 import { loreSection, parseLore } from './lore.js';
 import { ASSIST_NAME, REMOVED_BEFORE, blankStart, draftProblem, failedSceneOf, focusForPrompt, keepText, writeNextScene, type AssistMode, type PipelineEvent, type Rejected, type SceneReport } from './pipeline.js';
 import { authoredFor, authoredLines, findCharacter, formsOf } from './relations.js';
-import { reanchorRemoved, findRecords, putBackFact, putBackHook, removeFact, removeHook, type Found } from './removed.js';
+import { rebase, reanchorRemoved, findRecords, putBackFact, putBackHook, removeFact, removeHook, type Found } from './removed.js';
 import { bigrams, Memory, namesIn } from './retrieve.js';
 import { clip, countChars, normalize, tailParagraphs } from './text.js';
 
@@ -175,6 +175,28 @@ export async function statusText(book: Book): Promise<string> {
   const cfg = await book.config();
   const s = await book.state();
   const total = s.scenes.reduce((n, x) => n + x.chars, 0);
+  if (cfg.language === 'en') {
+    const stats = acceptanceStats(s.scenes);
+    const authored = authoredLines(await book.controlDoc('relations'));
+    const genre = await book.controlDoc('genre');
+    const gc = await readGenreCheck(book, s);
+    const parts = [
+      [cfg.title + ' | ' + cfg.model + ' | ' + s.scenes.length + ' scenes, ' + total + ' non-space characters',
+        'Accepted ' + stats.accepted + ' scenes, retained ' + stats.retained + ' after five scenes.',
+        'Genre: ' + (genre || '(not set)'),
+        ...(gc ? [summarizeGenreCheck(gc) + (genreChanged(gc, genre) ? ' Genre rules have changed since this review.' : '')] : [])],
+      ['Cast', ...s.characters.map((c) => [c.name, c.aliases?.join(', '), c.traits, c.status].filter(Boolean).join(' | '))],
+      ['Relationships', ...authored, ...s.relations.filter((r) => !r.until && !authoredFor(authored, r.a, r.b, s))
+        .map((r) => r.a + ' is ' + r.b + '’s ' + r.relation + ' (scene ' + r.since + ')')],
+      ['Open threads', ...s.hooks.filter((h) => h.status === 'open').map((h) => h.id + ' ' + h.text + ' ' + progressText(h, 'en'))],
+      ['Current facts', ...s.facts.filter(currentWorld).slice(-8).map((f) => 'Scene ' + f.scene + ' | ' + f.text)],
+      ['Perspectives', ...s.facts.filter((f) => !f.until && !currentWorld(f)).slice(-8).map((f) => 'Scene ' + f.scene + ' | ' + factLabel(f, 'en') + ' | ' + f.text)],
+      ['Recent scenes', ...s.scenes.slice(-5).map((sc) => 'Scene ' + sc.index + ' | ' + sc.summary)],
+    ];
+    const orphans = await book.orphanScenes(s);
+    if (orphans.length) parts.push(['Unattached files in scenes/', ...orphans]);
+    return parts.map((lines) => lines.join('\n')).join('\n\n');
+  }
   const out: string[] = [`《${cfg.title}》 模型 ${cfg.model} | ${s.scenes.length} 场，${total} 字`];
   const stats = acceptanceStats(s.scenes);
   if (stats.accepted) out.push('作者采纳 ' + stats.accepted + ' 场，其中五场后仍保留 ' + stats.retained + ' 场。');
@@ -237,8 +259,8 @@ type Records = Pick<State, 'facts' | 'hooks'>;
 const NONE: Records = { facts: [], hooks: [] };
 
 /** /find：按文字、悬念编号或者“第12场”找，写着的和删掉的分开列 */
-function findText(s: State, query: string): string {
-  const scene = /^第\s*(\d+)\s*场$/.exec(query.trim());
+function findText(s: State, query: string, en = false): string {
+  const scene = /^(?:第\s*|scene\s*#?)(\d+)(?:\s*场)?$/i.exec(query.trim());
   const pick = (r: Records): Found[] => {
     if (!scene) return findRecords(r, query);
     const n = Number(scene[1]);
@@ -249,6 +271,14 @@ function findText(s: State, query: string): string {
   };
   const now = pick(s);
   const gone = pick(s.removed ?? NONE);
+  if (en) {
+    const lines = (items: Found[]) => items.slice(0, LIST_MAX).map(({ kind, item }) => kind === 'fact'
+      ? 'Fact, scene ' + item.scene + ' — ' + item.text
+      : item.id + ', scene ' + item.opened + ' (' + item.status + ') — ' + item.text);
+    if (!now.length && !gone.length) return 'No matching records.';
+    return ['Records (' + now.length + ')', ...lines(now),
+      ...(gone.length ? ['Removed (' + gone.length + ')', ...lines(gone)] : [])].join('\n');
+  }
   const what = scene ? `第 ${scene[1]} 场记下的事实和悬念` : `带“${query}”的事实或悬念`;
   if (!now.length && !gone.length) return `没有找到${what}。`;
   const out: string[] = [];
@@ -269,7 +299,7 @@ const sceneOf = (x: Found) => (x.kind === 'fact' ? x.item.scene : x.item.opened)
  */
 function pickRecords(records: Records, query: string): Found[] {
   const literal = findRecords(records, query);
-  const m = SCENE_PREFIX.exec(query.trim());
+  const m = SCENE_PREFIX.exec(query.trim()) ?? /^scene\s*#?(\d+)[\s:,]+([\s\S]+)$/i.exec(query.trim());
   // 场次后面也要至少两个字（和 parseInput 对整句的要求一样）：只剩一个字时不按场次找，只留整句的读法
   if (!m || normalize(m[2]!).length < 2) return literal;
   const n = Number(m[1]);
@@ -419,14 +449,52 @@ function questionScope(state: State, s: Sections, parts: string[]) {
   return knowledge && scope.length + hint.length <= LIMITS.scope ? scope + hint : scope;
 }
 
+// Resolve one explicit story-time boundary before retrieval. A final state with future
+// facts filtered out would still leak later summaries, names and solved mysteries.
+function englishCutoff(question: string) {
+  const refs = [...question.matchAll(/\b(as of(?: the end of)?|by(?: the end of)?|up to|through|in|at(?: the end of)?|before|after|during)\s+scene\s*#?(\d+)\b/gi)];
+  if (refs.length !== 1 || /\b(?:later|afterwards|since|next scene|from then on)\b/i.test(question)) return;
+  const [, when, n] = refs[0]!;
+  if (when!.toLowerCase() === 'after') return;
+  const match = refs[0]!;
+  return {
+    through: Number(n) - Number(when!.toLowerCase() === 'before'),
+    question: (question.slice(0, match.index).trimEnd() + question.slice(match.index! + match[0].length)).replace(/^[,\s]+/, ''),
+  };
+}
+
+async function beforeScene(book: Book, current: State, cut: number): Promise<State> {
+  if (cut <= 0) return emptyState();
+  const file = book.historyPath(cut + 1);
+  try {
+    await ensureInsideBook(book.dir, file);
+    const snapshot = StateSchema.parse(JSON.parse(await readFile(file, 'utf8')));
+    if (snapshot.scenes.length === cut && snapshot.scenes.every((s, i) => s.index === i + 1
+      && sceneRevision(s) === sceneRevision(current.scenes[i]!) && s.contentHash === current.scenes[i]!.contentHash)) {
+      return rebase(snapshot, current.removed, cut + 1);
+    }
+  } catch (e) {
+    if (!(e instanceof SyntaxError) && (e as NodeJS.ErrnoException).code !== 'ENOENT' && (e as Error).name !== 'ZodError') throw e;
+  }
+  // Legacy books without a compatible undo snapshot can still be searched verbatim.
+  return { ...emptyState(), scenes: current.scenes.slice(0, cut).map(({ index, source, chars, createdAt }) =>
+    ({ index, source, chars, createdAt, summary: '' })) };
+}
+
 /** 根据状态回答问题：输入有上限，不把全文塞进去。 */
 export async function askBook(book: Book, llm: Llm, question: string, onDelta?: (d: string) => void): Promise<string> {
   let state = await book.state();
+  const cfg = await book.config();
+  const en = cfg.language === 'en';
+  const at = en ? englishCutoff(question) : undefined;
+  const cut = at?.through;
+  const past = cut !== undefined && cut < state.scenes.length;
+  if (past) state = await beforeScene(book, state, cut);
   // 按问题去找：问到的人物必须在，和问题有关的旧事实、旧悬念、旧场次原文也放进来
   const recent = await book.recentText(state, LIMITS.recent * 2);
   const usedRecent = tailParagraphs(recent, LIMITS.recent);
   // 已经在【最近的原文】里的段落不重复找；事实带上第几场，回答时才说得出场次
-  const options = { passages: true, skipText: usedRecent, factScenes: true };
+  const options = { passages: true, skipText: usedRecent, factScenes: true, omitAuthored: past };
   let mem: Memory;
   let notice = '';
   try {
@@ -434,20 +502,27 @@ export async function askBook(book: Book, llm: Llm, question: string, onDelta?: 
   } catch (e) {
     if (!(e instanceof ChangedScene)) throw e;
     // 书外改动可能影响后面所有摘要、身份和因果。仍可查原文，暂不借用任何派生结论。
-    notice = e.message + ' 本次问答只检索当前原文和作者设定。\n\n';
+    notice = en ? 'The manuscript changed outside the editor. Answering from the current text only.\n\n' : e.message + ' 本次问答只检索当前原文和作者设定。\n\n';
     onDelta?.(notice);
     state = { ...emptyState(), scenes: state.scenes.map(({ index, source, chars, createdAt }) =>
       ({ index, source, chars, createdAt, summary: '' })) };
     mem = await Memory.load(book, state, options);
   }
+  if (en && (cut === undefined || cut === state.scenes.length)) {
+    const answer = await directKnowledgeAnswer(book, state, at?.question ?? question);
+    if (answer) {
+      onDelta?.(answer);
+      return notice + answer;
+    }
+  }
   const query = mem.query([{ text: question, weight: 1 }]);
   const ask = clip(question, LIMITS.question);
   const parts = ask.split(/[。！？?；;\n]/u).map((v) => v.trim()).filter(Boolean);
   const pins = mem.questionPins(parts);
-  const selectedFacts = await selectFacts(book, await book.config(), mem, ask, llm);
-  const focus = focusForPrompt(await book.controlDoc('focus'), state);
-  const s = new Sections()
-    .text('intent', await book.controlDoc('intent'), LIMITS.intent)
+  const selectedFacts = await selectFacts(book, cfg, mem, ask, llm);
+  const focus = focusForPrompt(past ? '' : await book.controlDoc('focus'), state);
+  const s = new Sections(cfg.language)
+    .text('intent', past ? '' : await book.controlDoc('intent'), LIMITS.intent)
     .add('focus', focus.full, clip(focus.text, LIMITS.focus))
     .picked('characters', mem.characters, { max: LIMITS.characters, query, pinned: namesIn(state, question), newestShare: 0.3 })
     .picked('relations', mem.relations, { max: LIMITS.relations, query, pinned: mem.relationPins(namesIn(state, question)) })
@@ -460,11 +535,11 @@ export async function askBook(book: Book, llm: Llm, question: string, onDelta?: 
   s.text('question', question, LIMITS.question);
   s.add('recent', recent, usedRecent);
   // 问到的词条：作者写定的写法也是回答的依据
-  const lore = loreSection(parseLore(await book.controlDoc('lore')).entries, [question], LIMITS.lore);
+  const lore = loreSection(parseLore(past ? '' : await book.controlDoc('lore')).entries, [question], LIMITS.lore, cfg.language);
   s.add('lore', lore.allChars, lore.text);
   const pending = unansweredQuery(state, mem, s, parts);
   if (pending) {
-    const scope = '\n4. 核对信息如何传到本人。只按 JSON 返回 status、scene、evidence。区分明确知道、明确不知道和未交代。'
+    const scope = pending.language === 'en' ? 'Return only JSON with status (knows, unaware, unknown), scene and evidence. A question without a reply does not establish knowledge. For explicit evidence copy one continuous passage up to 100 characters with the name and topic. Otherwise return unknown, 0 and an empty string.' : '\n4. 核对信息如何传到本人。只按 JSON 返回 status、scene、evidence。区分明确知道、明确不知道和未交代。'
       + '只提问或没收到答复不能判断知情。旁白和他人的想法没有说给提问者听。'
       + '若有独立证据，scene 填场号，evidence 从原文连续摘录一句含本人姓名和知情内容的叙述，最多100字。否则填“未交代”、0和空字符串。';
     const answer = await answerWithEvidence(book, llm, state, s, pending, fill(await loadPrompt(book, 'ask'), { ...s.vars, scope }));
@@ -472,7 +547,7 @@ export async function askBook(book: Book, llm: Llm, question: string, onDelta?: 
     return notice + answer;
   }
   const rec = await llm.call({
-    step: 'ask', prompt: fill(await loadPrompt(book, 'ask'), { ...s.vars, scope: questionScope(state, s, parts) }), temperature: 0.3, maxTokens: 800,
+    step: 'ask', prompt: fill(await loadPrompt(book, 'ask'), { ...s.vars, scope: en ? (past ? 'Use evidence through scene ' + cut + ' only.' : '') : questionScope(state, s, parts) }), temperature: 0.3, maxTokens: 800,
     ...(onDelta ? { onDelta } : {}),
   });
   return notice + rec.output.trim();
@@ -525,7 +600,7 @@ async function runActionInner(book: Book, makeLlm: () => Promise<Llm>, action: A
       return;
     }
     case 'find':
-      emit({ type: 'info', text: findText(await book.state(), action.text) });
+      emit({ type: 'info', text: findText(await book.state(), action.text, (await book.config()).language === 'en') });
       return;
     case 'remove': {
       const s = await book.state();

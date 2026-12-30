@@ -1,0 +1,33 @@
+Line-edit the supplied scene in English. Return only the edited prose.
+
+## Author intent
+{{intent}}
+
+## Genre constraints
+{{genre}}
+
+## Opening and voice
+{{opening}}
+
+## Cast
+{{characters}}
+
+## Relationships
+{{relations}}
+
+## Author glossary
+{{lore}}
+
+## Most recent manuscript
+{{recent}}
+
+## Original draft
+{{draft}}
+
+## Author notes
+{{note}}
+
+## Revision instructions
+{{retryNote}}
+
+Keep the characters, viewpoint, events, facts, tone, tense and ending. Preserve the meaning and attribution of dialogue. Fix awkward sentences, word choice and repetition without adding scenes, explanations or revelations. Keep close to the original length of {{draftChars}} non-space characters. Output only polished English prose.

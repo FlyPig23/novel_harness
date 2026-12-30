@@ -1,4 +1,5 @@
 /** 作者可以自由描述方向。这里只拦有明确原话、数值或正文证据的冲突。 */
+import { english, englishBelief, englishDream, englishReport, englishTerms, englishPending, englishNegation, englishHypothesis, hasName } from './english-evidence.js';
 import { clip, monthDays, normalize, numbersGrounded, numbersNotIn } from './text.js';
 import { z } from 'zod';
 import type { Check, Issue } from './metrics.js';
@@ -103,6 +104,15 @@ export function datedPair(text: string, pair: Check & { subject: string }): Chec
 
 // 计划中改变物品归属、朝向或信息归属的动作，不能只凭同一物件再次出现就算完成。
 const actions = [
+  /\b(?:gives?|gave|given|giving|hand(?:s|ed|ing)?|pass(?:es|ed|ing)?)\b/i,
+  /\b(?:return(?:s|ed|ing)?|gave back)\b/i,
+  /\b(?:take[sn]?|took|taking|collect(?:s|ed|ing)?)\b/i,
+  /\b(?:destroy(?:s|ed|ing)?|burn(?:s|ed|t|ing)?|tear(?:s|ing)?|tore|torn)\b/i,
+  /\b(?:hide[sn]?|hid|hidden|hiding|conceal(?:s|ed|ing)?)\b/i,
+  /\b(?:hear[sd]?|heard|hearing|overheard)\b/i,
+  /\b(?:sign(?:s|ed|ing)?)\b/i,
+  /\b(?:refuse[sd]?|refusing|decline[sd]?|declining)\b/i,
+  /\b(?:tell[s]?|telling|told|reveal(?:s|ed|ing)?|disclos(?:e[sd]?|ing))\b/i,
   /交出|交给|递给|交到|递到|交付|移交|递出/u,
   /归还|交还|还给|送还|还回/u,
   /拿走|取走|带走|收走|夺走|取回/u,
@@ -131,16 +141,16 @@ function separateActions(parts: string[], evidence: string) {
 /** 计划和证据要指向同一个动作或事物。人在场、发出命令、担心某件事都不证明后果已发生。 */
 export function performedTurns(src: Source, turn: Turn, records: Turn[], cast: string[], aliases: string[][] = []) {
   const names = [...new Set(cast)].filter((n) => n.length >= 2).sort((a, b) => b.length - a.length);
-  const content = (s: string) => bigrams(names.reduce((t, n) => t.replaceAll(n, ' '), s))
+  const content = (s: string) => (english(s) ? englishTerms : bigrams)(names.reduce((t, n) => t.replaceAll(n, ' '), s))
     .filter((g) => !/^(?:选择|可能|已经|之前|自己|终于|最终|决定|突然|开始|原本|最后|变成|失去|因此)$/.test(g));
-  const speech = /告诉|要求|命令|提醒|问|拒绝|答复|答应|承认|说出|谎称|回复|约定|表白|发誓|宣布|坦白|承诺|叮嘱|警告/;
+  const speech = /\b(?:said|says?|tell|tells|told|order(?:s|ed)?|ask(?:s|ed)?|admit(?:s|ted)?|refuse[sd]?|promise[ds]?|warn(?:s|ed)?|repli(?:es|ed))\b|告诉|要求|命令|提醒|问|拒绝|答复|答应|承认|说出|谎称|回复|约定|表白|发誓|宣布|坦白|承诺|叮嘱|警告/;
   return (['choice', 'cost', 'result'] as const).flatMap((field) => {
     const goal = turn[field].trim();
     if (!goal) return [];
     // “听从对方的要求翻转照片”要求的是翻转。不能因为修饰语里有“要求”就把命令算成执行。
     const action = goal.replace(/(?:在|应|听从|遵照|按照)[^，。！？]{0,12}的(?:要求|命令|追问|提醒|催促|叮嘱|指令)(?:下|后)?|的要求[。！]?$/gu, ' ');
-    const dialogue = speech.test(action);
-    const who = names.find((n) => goal.startsWith(n));
+    const dialogue = speech.test(action.toLowerCase());
+    const who = names.find((n) => goal.startsWith(n) && hasName(goal, n));
     const terms = new Set(content(goal));
     // 规划有时把两个人先后做的事塞在同一格。只摘到前一个人的话不能给整格打勾。
     const parts = goal.split(/[，,；;。！!？?]/u).map((s) => s.trim()).filter((s) =>
@@ -154,11 +164,16 @@ export function performedTurns(src: Source, turn: Turn, records: Turn[], cast: s
       if (mode === 'dream' || mode === 'uncertain' || mode === 'belief') continue;
       // 摘录可能恰好略去了主语、“没有”、“要求某人”等词。把当前分句开头带回来核对。
       const at = origin.start - src.offset;
-      const left = src.text.slice(Math.max(0, at - 50), at).split(/[。！？；\r\n，,]/u).at(-1)!;
+      const left = src.text.slice(Math.max(0, at - 50), at).split(/[。！？；\r\n，,]|[.!?;]\s+/u).at(-1)!;
       const clause = (left + evidence).trim().replace(/^(?:于是|因此|后来|随即|随后|这时|最终|但是|然而|最后)/u, '');
       const subject = names.find((n) => clause.startsWith(n));
       if (who && subject && who !== subject && !aliases.some((a) => a.includes(who) && a.includes(subject))) continue;
       if (who && subject && relatedActor(goal.slice(who.length)) !== relatedActor(clause.slice(subject.length))) continue;
+      if (english(clause)) {
+        if (englishPending.test(clause) || englishHypothesis.test(clause)) continue;
+        if (englishNegation.test(clause) !== englishNegation.test(goal)) continue;
+        if (!dialogue && /\b(?:demanded|asked|ordered|urged|told|commanded|instructed)\b.*\bto\b/i.test(clause)) continue;
+      }
       if (omittedDenial.test(left) || prospective.test(left) || /(?:想要|准备)(?:再|真的|立刻|亲自)?$/u.test(left)) continue;
       if (!dialogue && /(?:命令|吩咐|要求|劝说|嘱咐|请求|责令)/u.test(clause)) continue;
       if (/拒绝|不肯|不答应/.test(goal) && /同意|答应|接受/.test(evidence) && !/拒绝|不肯|不答应/.test(evidence)) continue;
@@ -261,6 +276,31 @@ const disclaim = /(?:没|没有|还没|未|并未|不曾|不敢|不会|不要|�
 /** 摘要可能把“我先挂了”写成通话已结束，把一句命令写成对方已经照做。
  * 这类会改变下一场起点的结果需要在叙述里另有依据。证据不足时交回原文。 */
 export function unsupportedOutcome(summary: string, source: Source, cast: string[][]) {
+  if (english(summary) && english(source.text)) {
+    // Small models sometimes turn a plan or an old location into a completed
+    // transfer. A summary without matching narration must not become memory.
+    const events = [
+      /\b(?:retriev(?:es?|ed)|recover(?:s|ed)?|collect(?:s|ed)?|pick(?:s|ed)? up|took|takes?|grab(?:s|bed)?|snatch(?:es|ed)?)\b/gi,
+      /\b(?:gave|gives?|hand(?:s|ed)? over|pass(?:es|ed)?|deliver(?:s|ed)?|return(?:s|ed)?)\b/gi,
+      /\b(?:hung up|hangs? up|disconnect(?:s|ed)?|(?:end(?:s|ed)?|cut(?:s)? off) the call)\b/gi,
+    ];
+    const asserted = (text: string, pattern: RegExp) => [...text.matchAll(pattern)].filter((m) => {
+      const lead = text.slice(Math.max(0, m.index - 90), m.index).split(/[.!?;\n]/).at(-1)!;
+      return !englishNegation.test(lead) && !englishHypothesis.test(lead) && !englishPending.test(lead)
+        && !englishBelief.test(lead) && !englishReport.test(lead) && !englishDream.test(lead)
+        && !/\b(?:to|might|would|could|can|must|should|let|asked|refused|failed)\s+$/i.test(lead);
+    });
+    for (const pattern of events) {
+      const claim = asserted(summary, pattern)[0];
+      if (!claim) continue;
+      const supported = asserted(source.text, pattern).some((m) => {
+        const start = source.offset + m.index;
+        return modality(source, { scene: source.index, revision: source.revision, start, end: start + m[0].length }, m[0]) === 'world';
+      });
+      if (!supported) return claim[0];
+    }
+    return;
+  }
   const busy = /忙音(?!般|似的|一样)/gu;
   const comply = /照(?:着)?[办做]|依言|执行[了过]?(?:他|她|对方)?的?(?:命令|指令|指示)|服从了?(?:命令|指示)/gu;
   const close = withDisconnection(/挂断(?:了)?(?:电话|手机|听筒)?|挂[了掉](?:了)?(?:电话|手机|听筒)|结束了?通话/u);
@@ -472,13 +512,13 @@ function quotedRequirements(direction: string) {
   return [...direction.matchAll(quoted)].map((m) => {
     const before = direction.slice(0, m.index).split(/[，,。？！；;\n]/).at(-1)!.trim();
     const after = direction.slice(m.index + m[0].length).trimStart();
-    const end = before.match(lastLine);
+    const end = before.match(lastLine) ?? before.match(/\b(?:(?:end|close|finish)(?:\s+(?:the |this )?(?:scene|chapter|story))?(?:\s+(?:exactly|verbatim))?\s+(?:with|on)|(?:final|last)\s+(?:sentence|line|words?)(?:\s+(?:must be|is|should be|must read))?)(?:\s+(?:the|exact|line|words?|phrase|verbatim|exactly|sentence))*\s*[:=]?\s*$/i);
     const suffix = /(?:以|用)$/.test(before) && /^(?:作为|做|作|为)?(?:收尾|结尾|最后一句)/.test(after);
-    return { phrase: m[1]!, before, ending: !!end || suffix, negative: no.test(before.slice(0, end?.index ?? -1)) || no.test(before) };
+    return { phrase: m[1]!, before, ending: !!end || suffix, negative: /\b(?:do not|must not|don['’]t|never|avoid)\s*$/i.test(before.slice(0, end?.index)) || no.test(before.slice(0, end?.index ?? -1)) || no.test(before) };
   });
 }
 
-const boundary = (prefix: string) => /(^|[。！？!?\r\n“「『"：:…])[ \t　]*$/u.test(prefix);
+const boundary = (prefix: string) => /(^|[.。！？!?\r\n“「『"：:…])[ \t　]*$/u.test(prefix);
 function endsWithSentence(text: string, phrase: string) {
   const body = text.trimEnd().replace(/[”」』"]+$/u, '');
   return body.endsWith(phrase) && boundary(body.slice(0, -phrase.length));
@@ -505,7 +545,7 @@ export function stopAtEnding(direction: string, text: string): string {
   const endings = quotedRequirements(direction).filter((r) => r.ending && !r.negative);
   if (endings.length !== 1) return text;
   const { phrase } = endings[0]!;
-  if (!/[。！？!?]$/.test(phrase) || endsWithSentence(text, phrase)) return text;
+  if (!/[.。！？!?]$/.test(phrase) || endsWithSentence(text, phrase)) return text;
   const pos = text.indexOf(phrase);
   if (pos < 0 || pos !== text.lastIndexOf(phrase) || !boundary(text.slice(0, pos))) return text;
   const after = text.slice(pos + phrase.length);
@@ -576,6 +616,12 @@ export function directionViolations(direction: string, text: string, names: stri
   for (const { phrase, before, ending, negative } of quotedRequirements(direction)) {
     if (ending) {
       if (negative) continue;
+      if (english(before)) {
+        if (!endsWithSentence(text, phrase) || text.indexOf(phrase) !== text.lastIndexOf(phrase)) {
+          blocked.push({ reason: 'End with this exact standalone line once: "' + phrase + '"', at: Math.max(0, text.trimEnd().length - 1) });
+        }
+        continue;
+      }
       if (!endsWithSentence(text, phrase)) {
         blocked.push({ reason: '最后一句须逐字写“' + phrase + '”，单独成句，前面不加称呼或其他词，写完停笔', at: Math.max(0, text.trimEnd().length - 1) });
       } else if (before.includes('逐字') && !phrase.includes('逐字')) {
@@ -591,6 +637,10 @@ export function directionViolations(direction: string, text: string, names: stri
           blocked.push({ reason: '直接写指定的末句，删去引出它的写作指令', at: at - lead.length + lead.lastIndexOf('逐字') });
         }
       }
+    } else if (/\b(?:do not|must not|don['’]t|never|avoid)\s+(?:say|include|mention|use|write|reveal|using|mentioning)\s*:?$/i.test(before) && text.includes(phrase)) {
+      blocked.push({ reason: 'Remove the prohibited phrase "' + phrase + '"', at: text.indexOf(phrase) });
+    } else if (/\b(?:must (?:include|say|write)|include verbatim|use the exact (?:phrase|words|line))\s*:?$/i.test(before) && !text.includes(phrase)) {
+      blocked.push({ reason: 'Include the exact phrase "' + phrase + '"' });
     } else if (utterance.test(before) && !no.test(before.replace(utterance, '')) && !text.includes(phrase)) {
       blocked.push({ reason: '缺少作者指定的原句“' + phrase + '”' });
     } else if (/(?:不要|不得|不许|禁止|不能)(?:在正文(?:中|里)?)?(?:写出|使用|出现|提及|提到|写|用)\s*$/.test(before) && text.includes(phrase)) {

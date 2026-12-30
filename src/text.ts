@@ -12,6 +12,23 @@ export function sliceWhole(text: string, from: number, to: number = text.length)
   return text.slice(inPair(from) ? from - 1 : from, inPair(to) ? to + 1 : to);
 }
 
+// The same UTF-16 boundaries drive prompt clipping, importing and evidence offsets.
+// A period embedded in a decimal, abbreviation or initial is not a sentence break.
+const sentenceEnd = /[。！？!?…]+[”’」』）)]*|(?<!\bMr|\bMrs|\bMs|\bDr|\bProf|\bSr|\bJr|\bSt|\b[A-Z]|\be\.g|\bi\.e)\.[”’"')]*(?=\s|$)/gu;
+export function lastSentenceEnd(text: string): number {
+  let end = 0;
+  for (const m of text.matchAll(sentenceEnd)) end = m.index + m[0].length;
+  return end;
+}
+const hardSplit = (s: string, max: number) => {
+  let i = max;
+  if (/[a-z]/i.test(s.slice(i - 1, i)) && /[a-z]/i.test(s[i] ?? '')) {
+    const space = s.lastIndexOf(' ', i);
+    if (space > i * 0.55) i = space + 1;
+  }
+  return i;
+};
+
 /**
  * 取末尾约 max 个字符，尽量从完整的一段开始。
  * 末尾这一截大半是一个超长段落的后半截、后面只跟着一两句短句时（一段到底的旧稿、大段的独白），
@@ -25,10 +42,10 @@ export function tailParagraphs(text: string, max: number): string {
   // 从哪里开始都要留下至少一半，不然宁可从半句话开始
   const nl = cut.indexOf('\n');
   if (nl >= 0 && cut.length - nl - 1 >= max / 2) return cut.slice(nl + 1);
-  const end = /[。！？!?…]+[”’」』）)]*/.exec(cut);
+  const end = cut.matchAll(sentenceEnd).next().value;
   const at = end ? end.index + end[0].length : -1;
   // 句末正好也是段末：后面那个换行不要
-  if (at >= 0 && cut.length - at >= max / 2) return cut.slice(at).replace(/^\n/, '');
+  if (at >= 0 && cut.length - at >= max / 2) return cut.slice(at).replace(/^[ \n]/, '');
   return cut;
 }
 
@@ -38,6 +55,10 @@ export function clip(text: string, max: number): string {
   let s = text.slice(0, max);
   // 同上：后面那半个字不要
   if (/[\uD800-\uDBFF]$/.test(s)) s = s.slice(0, -1);
+  if (/[a-z]/i.test(s) && !/\p{Script=Han}/u.test(s)) {
+    const last = lastSentenceEnd(s);
+    return s.slice(0, last > max * 0.6 ? last : hardSplit(text, s.length)).trimEnd() + '…';
+  }
   const end = Math.max(s.lastIndexOf('。'), s.lastIndexOf('！'), s.lastIndexOf('？'), s.lastIndexOf('\n'));
   return (end > max * 0.6 ? s.slice(0, end + 1) : s) + '……';
 }
@@ -58,7 +79,7 @@ export function clipWhole(text: string, max: number): string {
   const depth = [0];
   for (let i = 0; i < s.length; i++) depth.push(Math.max(0, depth[i]! + ('“「『'.includes(s[i]!) ? 1 : '”」』'.includes(s[i]!) ? -1 : 0)));
   const digit = (c: string | undefined) => c !== undefined && /[0-9０-９]/.test(c);
-  const ends = [...s.matchAll(/[。！？!?；;]+[”’」』）)]*|\n/g)].map((m) => m.index! + (m[0] === '\n' ? 0 : m[0].length)).filter((i) => i > 0);
+  const ends = [...t.slice(0, max + 1).matchAll(new RegExp(sentenceEnd.source + '|[；;]+[”’」』）)]*|\\n', 'gu'))].map((m) => m.index! + (m[0] === '\n' ? 0 : m[0].length)).filter((i) => i > 0 && i <= max);
   const commas = [...s.matchAll(/[，,]/g)].map((m) => m.index!).filter((i) => i > 0 && !(digit(t[i - 1]) && digit(t[i + 1])));
   const last = (xs: number[]) => Math.max(-1, ...xs);
   for (const outside of [true, false]) {
@@ -71,7 +92,7 @@ export function clipWhole(text: string, max: number): string {
   const sep = (c: string | undefined) => c !== undefined && /[.,．]/.test(c);
   const splits = (i: number) => (digit(t[i - 1]) && (digit(t[i]) || (sep(t[i]) && digit(t[i + 1]))))
     || (sep(t[i - 1]) && digit(t[i - 2]) && digit(t[i]));
-  let cut = max;
+  let cut = hardSplit(t, max);
   while (cut > max * 0.5 && splits(cut)) cut--;
   if (/[\uD800-\uDBFF]/.test(t[cut - 1] ?? '')) cut--;
   return t.slice(0, cut);
@@ -84,14 +105,14 @@ export function splitAtSentences(text: string, max: number): string[] {
   const out: string[] = [];
   let cur = '';
   let from = 0;
-  for (const end of text.matchAll(/[。！？!?…]+[”’」』）)]*|\r\n|[\r\n]|$/g)) {
+  for (const end of text.matchAll(new RegExp(sentenceEnd.source + '|\\r\\n|[\\r\\n]|$', 'gu'))) {
     const to = end.index + end[0].length;
     const sentence = text.slice(from, to);
     from = to;
     if (cur && cur.length + sentence.length > max) { out.push(cur); cur = ''; }
     cur += sentence;
     while (cur.length > max) {
-      let cut = max;
+      let cut = hardSplit(cur, max);
       if (/[\uD800-\uDBFF]/.test(cur[cut - 1]!) && /[\uDC00-\uDFFF]/.test(cur[cut]!)) cut = max === 1 ? 2 : max - 1;
       out.push(cur.slice(0, cut));
       cur = cur.slice(cut);
@@ -704,6 +725,8 @@ const PROMPT_SECTIONS = ['最近的原文', '这一场的计划', '题材约定'
   '人物认知与未确认的线索', '已发生的因果和已解悬念', '地点和物件的别名', '本场值得回看的旧线索', '计划中的选择与后果',
   '作者写的框架', '作者写的这一场', '作者本场要求', '前文，不能照抄', '后文，不能照抄', '要解决的问题'];
 const LEAK_PATTERNS: [RegExp, string][] = [
+  [/^#{1,3}\s+(?:Current facts|Author intent|Open questions|Scene plan|Most recent manuscript|Revision instructions|Planned choice and consequence)\s*$/gim, 'Prompt heading'],
+  [/\b(?:as (?:established|mentioned|stated|revealed) in scene|according to (?:the )?(?:scene plan|earlier scene summaries|author glossary)|(?:hold|advance|resolve) H\d+)\b/gi, 'Planning note'],
   [/(?<![A-Za-z0-9])H\d{1,4}(?![\dA-Za-z])/g, '悬念编号'],
   [/第\s*[0-9０-９]+\s*(?:[-–~、至到]\s*[0-9０-９]+\s*)?场/g, '场次编号'],
   // 只认写作资料里的用法（“前文已确立”“如前文所述”）：“信纸上文字”“桌上文件”“之前文件袋”是正常的叙述

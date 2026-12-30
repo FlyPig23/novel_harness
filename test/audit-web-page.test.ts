@@ -33,7 +33,8 @@ function constant(name: string): string {
 /** 把几个页面函数放进同一个沙箱：globals 里是它们用到的变量和桩，页面里对变量的赋值也落在这个对象上 */
 function load(names: string[], globals: Record<string, unknown>, constants: string[] = []): Loose {
   const sandbox = { ...globals };
-  runInNewContext([...constants.map(constant), ...names.map(source)].join('\n'), sandbox);
+  const language = page.match(/<script id="language">([\s\S]*?)<\/script>/)![1]!;
+  runInNewContext([language, ...constants.map(constant), ...names.map(source)].join('\n'), sandbox);
   return sandbox;
 }
 

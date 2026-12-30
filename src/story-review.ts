@@ -7,6 +7,8 @@ import { LlmError, type Llm } from './llm.js';
 import type { Extract } from './pipeline.js';
 import { currentWorld, locate, modality, prospective, quoteSpan, quoteWithSubject, unspokenEvidence, type Rejection, type Source } from './world.js';
 import { formsOf } from './relations.js';
+import { english, englishDream, englishNegation, englishPronoun, englishReport, hasName } from './english-evidence.js';
+import { asksIdentity, asksReason, englishExplanation, englishRefersBack, leadingConsequence, verifiedConsequence } from './english-plot.js';
 import { activeAnswers, hookQuestions, recordUpdates, similarQuestion, type Update } from './threads.js';
 import { clip, normalize } from './text.js';
 
@@ -56,14 +58,15 @@ function sharedReply(scene: string, u: Update, second: string, answer: string) {
  * 只接回同一句逗号之前唯一的姓名，且去掉这个名字后结论必须就是那句否定。 */
 function deniedAction(state: State, scene: string, text: string, fragment: string, reviewed: string) {
   const quote = fragment.trim();
-  if (!/^(?:不可能|无法|并未|从未|没有|没能|未能|不曾|未曾)/u.test(quote)) return;
+  const en = english(quote);
+  if (!/^(?:不可能|无法|并未|从未|没有|没能|未能|不曾|未曾|(?:(?:did|could|had|would) not|[a-z]+n['’]t|never|cannot|was unable to)\b)/iu.test(quote)) return;
   const at = scene.indexOf(quote);
   if (at < 1 || at !== scene.lastIndexOf(quote)) return;
-  const prefix = scene.slice(0, at).split(/[。！？!?\r\n]/u).at(-1)!.trimStart();
-  if (!/^[^，,：:；;“”]{2,60}[，,]$/u.test(prefix) || !reviewed.includes(prefix + quote)) return;
+  const prefix = scene.slice(0, at).split(en ? /[.!?\r\n]/ : /[。！？!?\r\n]/u).at(-1)!.trimStart();
+  if (!/^[^，,：:；;“”"]{2,60}[，,]\s*$/u.test(prefix) || !reviewed.includes(prefix + quote)) return;
   const matches = state.characters.filter((c) => formsOf(c).some((n) => prefix.includes(n)));
   if (matches.length !== 1) return;
-  if (formsOf(matches[0]!).some((n) => prefix.startsWith(n) && !prefix.startsWith(n + '的')
+  if (formsOf(matches[0]!).some((n) => prefix.startsWith(n) && !/^(?:的|['’]s\b)/.test(prefix.slice(n.length))
     && normalize(text) === normalize(n + quote))) return prefix + quote;
 }
 
@@ -78,8 +81,10 @@ export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extrac
     visibleFacts: new Set(shown('previousFacts')),
   };
   const rows: string[] = [];
+  const en = s.language === 'en';
   const firstQuestions = new Map<string, number>();
   const repeated = new Map<number, number>();
+  let verifyNarratedExplanation = false;
   const known = new Set(state.characters.flatMap(formsOf));
   const newcomers = new Set(ex.characters.map((c) => c.name.trim()).filter((name) => name.length >= 2 && !known.has(name) && scene.includes(name)));
   const cast = [...state.characters, ...[...newcomers].map((name) => ({ name }))];
@@ -93,16 +98,17 @@ export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extrac
     // 复核仍需独立答出姓名，并且引用原来那句动作，光引用姓名无效。
     const name = u.text.trim();
     if (!u.evidence.includes(name)) {
-      if (u.kind !== 'answer' || !/谁|何人|身份/.test(q) || (!known.has(name) && !newcomers.has(name))) continue;
+      if (u.kind !== 'answer' || (!/谁|何人|身份/.test(q) && !asksIdentity.test(q)) || (!known.has(name) && !newcomers.has(name))) continue;
       const expanded = quoteWithSubject(cast, scene, u.evidence.trim(), name);
       if (!expanded?.includes(name) || !quoteSpan(scene, expanded)) continue;
       admission.hookQuotes.set(i, expanded);
     }
     const old = activeAnswers(h).get(u.part)?.text;
+    if (u.kind === 'answer' && asksReason.test(q) && /["“”]/.test(u.evidence)) verifyNarratedExplanation = true;
     // 同一场可能既问“谁做的”，又问“谁做的、为什么”。重复发问容易把两问的答案混在一起。
     // 只合并同场开出、题面相同且两份提取逐字一致的第一问。后续各问的指代取决于前文，仍须分别核对。
     if (u.kind === 'answer' && u.part === 1 && !old && h.status === 'open') {
-      const question = q.trim().replace(/[？?]$/u, '').replace(/(?:究竟|到底)(?=是?谁|为何|为什么|何时|在哪里|哪[个天里])/gu, '');
+      const question = q.trim().replace(/[？?]$/u, '').replace(/(?:究竟|到底)(?=是?谁|为何|为什么|何时|在哪里|哪[个天里])|\b(?:really|exactly|actually) +/giu, '');
       const signature = JSON.stringify([h.opened, question, u.text.trim(), u.evidence.trim()]);
       const prior = firstQuestions.get(signature);
       if (prior !== undefined) {
@@ -110,6 +116,14 @@ export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extrac
         continue;
       }
       firstQuestions.set(signature, i);
+    }
+    if (en) {
+      const action = u.kind === 'retract'
+        ? 'Does new evidence overturn ' + (old ? '"' + old + '"' : 'the previous answer') + ' for'
+        : u.kind === 'progress' ? 'Is "' + clip(u.text, 50) + '" a new clue for' : 'Does the scene answer';
+      const refers = u.part > 1 ? ' (Context only: ' + clip(hookQuestions(h)[0]!, 60) + ')' : '';
+      rows.push('H' + i + ' ' + action + ' "' + clip(q, 80) + '"?' + refers);
+      continue;
     }
     const action = u.kind === 'retract'
       ? '是否明确推翻原答案' + (old ? '“' + old + '”' : '（旧书，只记录了已解）')
@@ -120,23 +134,34 @@ export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extrac
   for (const [i, f] of ex.facts.slice(0, 5).entries()) {
     // 原句本身没有推断，保留本地检查。跨句改写、人物认知和状态替代要另查。
     if (!f.kind && !f.replaces) continue;
-    if (!f.replaces && f.kind === 'world' && f.evidence.includes(f.text) && !/[“”问说梦谎猜]/.test(f.evidence)) continue;
+    const attributed = english(f.evidence) && (englishDream.test(f.evidence) || englishReport.test(f.evidence) || /"/.test(f.evidence));
+    if (!f.replaces && f.kind === 'world' && f.evidence.includes(f.text) && !/[“”问说梦谎猜]/.test(f.evidence)
+      && !attributed && !(verifyNarratedExplanation && englishExplanation(f.evidence))) continue;
     admission.checkedFacts.add(i);
     const old = admission.visibleFacts.has(f.replaces ?? '') ? state.facts[Number(f.replaces!.slice(1))] : undefined;
-    rows.push('F' + i + ' ' + f.kind + ' ' + clip(f.holder ?? '', 20) + '：' + clip(f.text, 100)
-      + (old ? '，并且明确取代“' + clip(old.text, 100) + '”' : ''));
+    rows.push('F' + i + ' ' + f.kind + ' ' + clip(f.holder ?? '', 20) + (en ? ': ' : '：') + clip(f.text, 100)
+      + (old ? en ? ' replacing "' + clip(old.text, 100) + '"' : '，并且明确取代“' + clip(old.text, 100) + '”' : ''));
   }
   for (const [i, c] of (ex.changes ?? []).slice(0, 3).entries()) {
     const prior = await previousProof(book, state, c.cause, shown('priorChanges'), admission.visibleFacts, pendingScenes);
     if (!prior && /^(?:F\d+|C\d+-\d+)$/.test(c.cause)) continue;
     if (!prior) {
-      rows.push('C' + i + ' “' + clip(c.effect, 100) + '”确已发生吗？具体由什么造成？');
+      rows.push('C' + i + (en ? ' Did "' + clip(c.effect, 100) + '" happen? What caused it?'
+        : ' “' + clip(c.effect, 100) + '”确已发生吗？具体由什么造成？'));
       continue;
     }
-    if (!quoteSpan(scene, c.effect)) continue;
-    const adjacent = prior.atEnd && !slot?.part && scene.trimStart().startsWith(c.effect.trim());
+    const effect = quoteSpan(scene, c.effect);
+    if (!effect) continue;
+    const lead = scene.slice(0, effect.start).trim();
+    const adjacent = prior.atEnd && !slot?.part && (!lead || (en && leadingConsequence(lead)));
     if (!adjacent && !refersBack(state, prior.evidence, c.effect)) continue;
     admission.prior.set(i, { origin: prior.origin, evidence: prior.evidence });
+    if (en) {
+      rows.push('C' + i + ' Scene ' + prior.origin.scene + (adjacent ? ' directly precedes this scene.' : ' (intervening events).')
+        + '\nEarlier: "' + prior.evidence + '"\nHere: "' + clip(adjacent ? scene.slice(0, effect.end).trim() : c.effect, 280) + '"\nDid the first cause the second? '
+        + 'If confirmed, copy the first into answer and the second into evidence. Reject ambiguous references.');
+      continue;
+    }
     // 跨场要把两段原文都当作证据。只有实际读过上一场的尾部，才能声称两句紧接。
     const where = adjacent ? '末句和本场开头紧接，合起来读' : '的原句与本场原句，中间另有情节';
     rows.push('C' + i + ' 以下两处均是已核实的正文。第' + prior.origin.scene + '场' + where + '：\n'
@@ -221,8 +246,16 @@ export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extrac
         const first = normalize(u.text);
         const expanded = admission.hookQuotes.get(i);
         if (expanded && first !== answer) continue;
-        const grounded = evidence.includes(answer) || (normalize(expanded ?? u.evidence).includes(answer) && /[他她它]/.test(evidence));
+        const grounded = evidence.includes(answer) || (normalize(expanded ?? u.evidence).includes(answer)
+          && (/[他她它]/.test(evidence) || englishPronoun.test(c.evidence.trim())));
         const sameQuote = overlaps(u.evidence);
+        // A surname or first name embedded in a different word ("Ann" in "Anne")
+        // is not independent confirmation, even when the same paragraph mentions both.
+        if (sameQuote && u.kind === 'answer' && english(u.text) && first !== answer) {
+          const shorter = first.length < answer.length ? u.text : c.answer;
+          const longer = first.length < answer.length ? c.answer : u.text;
+          if (!hasName(longer, shorter.trim().replace(/[.!,]$/, ''))) continue;
+        }
         if (sameQuote && /[“「『"]/u.test(u.evidence) && !quoteSpan(scene, c.evidence)) continue;
         const joined = sameQuote ? undefined : sharedReply(scene, u, c.evidence, answer);
         if (first && grounded && (joined || sameQuote) &&
@@ -238,8 +271,10 @@ export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extrac
         const f = ex.facts[i]!;
         // F 的 answer 可以复述候选。实际入库只采用经过 checkFact 验证的连续原句。
         if (!answer && (!f.kind || f.kind === 'world' || f.replaces)) continue;
+        const pronoun = c.evidence.trim().match(englishPronoun)?.[0];
         if (!evidence.includes(answer) && !normalize(f.text).includes(answer)
-          && !(/^[他她它]/.test(evidence) && answer.endsWith(evidence.slice(1)))) continue;
+          && !(/^[他她它]/.test(evidence) && answer.endsWith(evidence.slice(1)))
+          && !(pronoun && evidence.length > normalize(pronoun).length && answer.endsWith(evidence.slice(normalize(pronoun).length)))) continue;
         const fragments = f.evidence.split(/…+|\.{3,}/).map(normalize).filter(Boolean);
         if (!overlaps(f.evidence) && !(fragments.length > 1 && fragments.every((t) => evidence.includes(t)))) {
           // 引文后的叙述可能才标出说话人，或点明此前是梦。两处必须紧邻且能定位到同一个原文区间。
@@ -250,7 +285,8 @@ export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extrac
             || scene.lastIndexOf(f.evidence) !== start || scene.lastIndexOf(c.evidence) !== next) continue;
           const joined = scene.slice(start, next + c.evidence.length);
           if (joined.length > 280 || (f.holder && !joined.includes(f.holder))) continue;
-          if (f.kind === 'dream' ? !/梦里|梦境|一场梦/.test(c.evidence) : !/说|传闻|听闻|的话|谎/.test(c.evidence)) continue;
+          if (f.kind === 'dream' ? !/梦里|梦境|一场梦/.test(c.evidence) && !englishDream.test(c.evidence)
+            : !/说|传闻|听闻|的话|谎/.test(c.evidence) && !englishReport.test(c.evidence)) continue;
           admission.factQuotes.set(i, joined);
         }
         admission.facts.add(i);
@@ -266,7 +302,9 @@ export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extrac
       } else if (c.key.startsWith('C')) {
         const change = ex.changes![i]!;
         const prior = admission.prior.get(i);
-        if (overlaps(change.effect) && agreesOnCause(prior?.evidence ?? change.cause, c.answer)) admission.changes.add(i);
+        if (!overlaps(change.effect)) continue;
+        if (agreesOnCause(prior?.evidence ?? change.cause, c.answer)
+          || (!prior && en && verifiedConsequence(change.cause, change.effect, c.answer, c.evidence))) admission.changes.add(i);
       }
     }
     for (const [index, first] of repeated) {
@@ -287,6 +325,13 @@ export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extrac
 
 /** 引文能包含一整段，复核者实际指出的原因也要与提取者一致。不能把段内别的事接到这个结果上。 */
 function agreesOnCause(cause: string, answer: string) {
+  if (english(cause)) {
+    const clean = (s: string) => s.trim().replace(/\s+/g, ' ').replace(/[.!?;,]+$/, '');
+    const a = clean(cause), b = clean(answer);
+    if (normalize(a).length < 4 || normalize(b).length < 4) return false;
+    if (englishNegation.test(a) !== englishNegation.test(b)) return false;
+    return hasName(a, b) || hasName(b, a);
+  }
   const clean = (s: string) => s.replace(/\s/gu, '').replace(/[。！？；，,;!?]+$/u, '');
   const a = clean(cause), b = clean(answer);
   return normalize(a).length >= 4 && normalize(b).length >= 4 && (a.includes(b) || b.includes(a));
@@ -295,6 +340,7 @@ function agreesOnCause(cause: string, answer: string) {
 const explanation = /之所以|原因|缘故|因为|由于|为了|为的是|源于|引起|引发|导致|使得|所致|造成|才会|在[^。！？\n]{2,36}后(?:才|就|会)?(?:发生|出现|形成|变成)/u;
 
 function possibleExplanation(line: string) {
+  if (english(line)) return line.length <= 100 && englishExplanation(line);
   return line.length <= 100 && explanation.test(line) && !prospective.test(line)
     && !/否认|不属实|不成立|被(?:推翻|否定|排除)|未能?证实|并非因为|不是因为|没(?:有|能)?(?:引发|导致|造成)/u.test(line);
 }
@@ -304,8 +350,11 @@ function narratedSentences(state: State, source: Source, answer: string) {
   const span = quoteSpan(source.text, answer);
   if (!span) return [];
   const sentences: string[] = [];
-  for (const m of source.text.slice(span.start, span.end).matchAll(/[^。！？!?\r\n]+[。！]/gu)) {
-    if (m.index === 0 && !/(?:^|[。！？!?\r\n])\s*$/u.test(source.text.slice(0, span.start))) continue;
+  const en = english(answer);
+  const sentence = en ? /[^.?!\r\n]+[.!](?=\s|$)/gu : /[^。！？!?\r\n]+[。！]/gu;
+  const boundary = en ? /(?:^|[.!?\r\n])\s*$/u : /(?:^|[。！？!?\r\n])\s*$/u;
+  for (const m of source.text.slice(span.start, span.end).matchAll(sentence)) {
+    if (m.index === 0 && !boundary.test(source.text.slice(0, span.start))) continue;
     const line = m[0].trim();
     if (!possibleExplanation(line)) continue;
     const proof = locate(source, line);
@@ -347,11 +396,14 @@ export async function reviewNarratedReasons(book: Book, llm: Llm, state: State, 
     if (!h || activeAnswers(h).has(u.part) || h.events?.some((e) =>
       e.part === u.part && e.kind === 'retract' && e.origin.scene === source.index)) continue;
     const question = hookQuestions(h)[u.part - 1];
-    if (!question || !/原因|为何|为什么|机制|缘故|原理|起因|动机/u.test(question)) continue;
+    if (!question || (!/原因|为何|为什么|机制|缘故|原理|起因|动机/u.test(question) && !asksReason.test(question))) continue;
     const spoken = locate(source, u.evidence);
     if (!spoken || modality(source, spoken.origin, spoken.evidence) !== 'claim'
       || unspokenEvidence(source, spoken.origin, u.text)) continue;
-    const topic = question.replace(/原因|为何|为什么|机制|缘故|原理|起因|动机|是什么|究竟|到底|这么做|这样做/gu, ' ');
+    // In "Who mailed it, and why?" the second question has no subject of
+    // its own. Match explanations against the event in the first part.
+    const first = u.part > 1 && english(question) ? hookQuestions(h)[0] : '';
+    const topic = (first ? first + ' ' + question : question).replace(/原因|为何|为什么|机制|缘故|原理|起因|动机|是什么|究竟|到底|这么做|这样做/gu, ' ');
     const answer = admitted.narrated.get(i);
     const choices = [...evidence].filter(([key, line]) => key.startsWith('E') && refersBack(state, topic, line)
       && (!answer || answer.includes(line))).map(([key]) => key);
@@ -364,12 +416,14 @@ export async function reviewNarratedReasons(book: Book, llm: Llm, state: State, 
         choices.push(id);
       }
     }
-    if (choices.length) questions.set('Q' + i, { item: u, question, choices });
+    if (choices.length) questions.set('Q' + i, { item: u, question: first ? question + ' (about: ' + first + ')' : question, choices });
   }
   if (!questions.size) return;
+  const en = (await book.config()).language === 'en';
   const choices = new Set([...questions.values()].flatMap((q) => q.choices));
   const prompt = fill(await loadPrompt(book, 'verify-reason'), {
-    questions: [...questions].map(([id, q]) => id + ' ' + q.question + '（可选 ' + q.choices.join('、') + '）').join('\n'),
+    questions: [...questions].map(([id, q]) => id + ' ' + q.question
+      + (en ? ' (options: ' + q.choices.join(', ') + ')' : '（可选 ' + q.choices.join('、') + '）')).join('\n'),
     evidence: [...choices].map((id) => id + ' ' + evidence.get(id)).join('\n'), scene: source.text,
   });
   const response = z.object({ matches: z.array(z.object({
@@ -395,6 +449,7 @@ export async function reviewNarratedReasons(book: Book, llm: Llm, state: State, 
 
 /** 隔了别的事件时，“因此”本身不能证明指代。至少要提到同一事物或动作，光是同名人物也不够。 */
 function refersBack(state: State, cause: string, effect: string) {
+  if (english(cause) && english(effect)) return englishRefersBack(state, cause, effect);
   const names = state.characters.flatMap((c) => [c.name, ...(c.aliases ?? [])]).filter((s) => s.length >= 2);
   const topic = (s: string) => names.reduce((t, n) => t.replaceAll(n, ' '), s)
     .replace(/因此|只好|不得不|因为|于是|终于|导致|所以|后来|当时|已经|这一|那一|从此|由此|才得以|只得|因而|造成|使得|结果|为此/g, ' ');

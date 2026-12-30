@@ -277,12 +277,13 @@ export function findRecords(records: { facts: Fact[]; hooks: Hook[] }, query: st
   const hooks = records.hooks.map((item): Found => ({ kind: 'hook', item }));
   const id = /^H\d+$/i.test(query.trim()) ? query.trim().toUpperCase() : null;
   if (id) return records.hooks.filter((h) => h.id === id).map((item): Found => ({ kind: 'hook', item }));
-  const q = normalize(query);
+  const searchKey = (s: string) => normalize(s).toLowerCase();
+  const q = searchKey(query);
   if (!q) return [];
   const facts = records.facts.filter((f, i, list) => list.findIndex((x) => sameFact(x, f)) === i).map((item): Found => ({ kind: 'fact', item }));
   const all = [...facts, ...hooks];
-  const exact = all.filter((x) => normalize(x.item.text) === q);
-  return exact.length ? exact : all.filter((x) => normalize(x.item.text).includes(q));
+  const exact = all.filter((x) => searchKey(x.item.text) === q);
+  return exact.length ? exact : all.filter((x) => searchKey(x.item.text).includes(q));
 }
 
 /** 两句话说的像不像同一件事：短的那句有一半以上的两字片段在另一句里 */

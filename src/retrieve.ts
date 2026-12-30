@@ -1,12 +1,13 @@
 /**
  * 检索：从书的状态和旧场次里，挑出和这一场有关的内容放进提示词。
  *
- * 只用代码，不调用模型：把文字切成两个字一组的片段，用 BM25 打分。
+ * 不调用模型。中文用双字片段，英文用归一化的单词，共用 BM25 排序。
  * 每一段的字数上限不变，所以单次调用的输入仍然有固定上限；变的只是“上限以内放什么”：
  * 以前只放最新的，放满为止；现在先放必须有的和最新的几条，剩下的名额给和这一场有关的旧内容。
  */
 import { ChangedScene, sameSceneText, sceneRevision, type Book, type Change, type Character, type Hook, type Origin, type State } from './book.js';
 import { authoredLines, formsOf, relationItems, relationPins, type RelationItem } from './relations.js';
+import { englishTerms, hasName } from './english-evidence.js';
 import { aliasGroups, withAliases } from './entities.js';
 import { currentWorld, factLabel, replacedFacts } from './world.js';
 import { continuationNotes, questionOnlyExcerpt, unansweredExcerpt } from './narration.js';
@@ -45,9 +46,31 @@ export function bigrams(s: string, keep?: ReadonlySet<string>): string[] {
  * 人物名字和称呼里的两字片段：含虚字也照样算（“陈有才”“林一”“何不为”）。
  * 不然这些名字切不出任何片段，写到这个人的旧事实、旧悬念、旧原文就没法按名字找回来
  */
+// Only the index is normalized. Evidence always points into the untouched manuscript.
+// Splitting Latin runs before forming CJK pairs avoids matching 'key' inside 'monkey'.
+function searchTerms(text: string, keep?: ReadonlySet<string>): string[] {
+  if (!/[a-z]/i.test(text)) return /^\d+$/.test(text) ? [text] : bigrams(text, keep);
+  const terms: string[] = [];
+  for (const part of text.split(/([\p{Script=Latin}0-9]+(?:['’][\p{Script=Latin}]+)?)/u)) {
+    if (!part) continue;
+    if (!/^[\p{Script=Latin}0-9]/u.test(part)) {
+      for (const g of bigrams(part, keep)) terms.push(g);
+      continue;
+    }
+    const word = part.toLowerCase().replace(/['’]s$/, '');
+    if (keep?.has(word) || /^\d+$/.test(word)) terms.push(word);
+    else for (const key of englishTerms(part)) terms.push(key);
+  }
+  return terms;
+}
+
 export function nameBigrams(names: string[]): Set<string> {
   const keep = new Set<string>();
-  for (const n of names) for (let i = 0; i + 2 <= n.length; i++) keep.add(n.slice(i, i + 2));
+  for (const n of names) for (const token of n.toLowerCase().match(/[\p{Script=Latin}]+/gu) ?? []) keep.add(token);
+  for (const n of names) for (let i = 0; i + 2 <= n.length; i++) {
+    const pair = n.slice(i, i + 2);
+    if (!/[a-z]/i.test(pair)) keep.add(pair);
+  }
   return keep;
 }
 
@@ -62,7 +85,7 @@ export function buildQuery(parts: { text: string; weight: number }[], keep?: Rea
   const q: Query = new Map();
   for (const { text, weight } of parts) {
     if (!text || weight <= 0) continue;
-    for (const g of new Set(bigrams(text, keep))) q.set(g, (q.get(g) ?? 0) + weight);
+    for (const g of new Set(searchTerms(text, keep))) q.set(g, (q.get(g) ?? 0) + weight);
   }
   return q;
 }
@@ -96,10 +119,10 @@ export class Index {
     this.lens = [];
     this.tfs = items.map((c) => {
       const tf = new Map<string, number>();
-      for (const g of bigrams(c.text, keep)) tf.set(g, (tf.get(g) ?? 0) + 1);
+      for (const g of searchTerms(c.text, keep)) tf.set(g, (tf.get(g) ?? 0) + 1);
       this.lens.push([...tf.values()].reduce((a, b) => a + b, 0));
       // 旧用语按别名打分，反复搬家不增加当前条目的长度或同一个词的频次。
-      for (const text of c.history ?? []) for (const g of bigrams(text, keep)) if (!tf.has(g)) tf.set(g, 1);
+      for (const text of c.history ?? []) for (const g of searchTerms(text, keep)) if (!tf.has(g)) tf.set(g, 1);
       for (const g of tf.keys()) this.df.set(g, (this.df.get(g) ?? 0) + 1);
       return tf;
     });
@@ -293,10 +316,12 @@ export const hookLine = (h: Hook): string => `- ${h.id}（第 ${h.opened} 场埋
 /** 文字里提到了哪些已知人物（名字或者称呼原样出现算），返回记下的名字。 */
 export function namesIn(state: State, ...texts: string[]): string[] {
   const all = texts.join('\n');
-  return state.characters.filter((c) => formsOf(c).some((f) => all.includes(f))).map((c) => c.name);
+  return state.characters.filter((c) => formsOf(c).some((f) => hasName(all, f))).map((c) => c.name);
 }
 
 export interface MemoryOptions {
+  /** Omit present-day author notes in historical answers. */
+  omitAuthored?: boolean;
   /** 是否切分旧场次的原文（提取那一步用不到，可以省掉读文件） */
   passages?: boolean;
   /** 这一场及之后的原文不切 */
@@ -423,6 +448,7 @@ export class Memory {
     readonly retrieval = true,
     /** 人物名字里的两字片段，含虚字也算（见 nameBigrams） */
     private readonly keep: ReadonlySet<string> = new Set(),
+    readonly language: 'zh' | 'en' = 'zh',
   ) {}
 
   /** 这些人物之间、以及和他们有关的人物关系，按重要程度排好（见 relationPins）。 */
@@ -547,13 +573,18 @@ export class Memory {
   }
 
   static async load(book: Book, state: State, o: MemoryOptions = {}): Promise<Memory> {
+    const cfg = await book.config();
+    const lang = cfg.language ?? 'zh';
+    const en = lang === 'en';
+    const sceneLabel = (n: number) => en ? 'Scene ' + n + ': ' : '第' + n + '场：';
     const characters = state.characters.map((c) => ({
-      key: c.name, line: characterLine(c), text: [c.name, ...(c.aliases ?? []), c.traits, c.status].join(' '), order: c.lastScene * 10_000 + c.firstScene,
+      key: c.name, line: en ? '- ' + [c.name, c.aliases?.length ? 'aka ' + c.aliases.join(', ') : '', c.traits, c.status].filter(Boolean).join(' | ') : characterLine(c), text: [c.name, ...(c.aliases ?? []), c.traits, c.status].join(' '), order: c.lastScene * 10_000 + c.firstScene,
     }));
     const threads = state.hooks.map((h) => {
-      const note = progressText(h);
-      const status = note ? '｜' + note : (h.status === 'resolved' ? '｜旧记录，答案待核实' : '');
-      return { key: h.id, line: hookLine(h) + status, text: [h.text, h.evidence ?? '', note].join(' '), order: h.opened * 10_000 + Number(h.id.slice(1)) };
+      const note = progressText(h, lang);
+      const status = note ? (en ? ' | ' : '｜') + note : (h.status === 'resolved' ? (en ? ' | legacy answer, unverified' : '｜旧记录，答案待核实') : '');
+      const line = en ? '- ' + h.id + ' (scene ' + h.opened + ') ' + h.text : hookLine(h);
+      return { key: h.id, line: line + status, text: [h.text, h.evidence ?? '', note].join(' '), order: h.opened * 10_000 + Number(h.id.slice(1)) };
     });
     const hooks = threads.filter((_, i) => state.hooks[i]!.status === 'open');
     const verifiedIds = new Set(state.hooks.filter((h) => h.events?.length).map((h) => h.id));
@@ -568,13 +599,13 @@ export class Memory {
       if (f.origin && (f.origin.scene !== f.scene || (revisions.has(f.scene) && revisions.get(f.scene) !== f.origin.revision))) continue;
       const key = 'F' + i;
       const text = [f.holder, f.text, f.evidence].filter(Boolean).join(' ');
-      const label = '（第 ' + f.scene + ' 场）';
+      const label = en ? ' (scene ' + f.scene + ')' : '（第 ' + f.scene + ' 场）';
       const old = replacements.get(i);
       const item = { key, text, order: i, ...(old ? { history: old.map((v) => v.text) } : {}) };
-      const note = old ? '（替代第' + old.slice(0, 3).map((v) => v.scene).reverse().join('、') + '场旧记录）' : '';
+      const note = en && old ? ' (replaces scene ' + old.slice(0, 3).map((v) => v.scene).reverse().join(', ') + ')' : old ? '（替代第' + old.slice(0, 3).map((v) => v.scene).reverse().join('、') + '场旧记录）' : '';
       if (currentWorld(f)) facts.push({ ...item, line: '- ' + f.text + (o.factScenes ? label : '') + note });
-      else if (!f.until || o.factScenes) perspectives.push({ ...item, line: '- ' + factLabel(f) + '：' + f.text + label + note });
-      if (!f.until) previous.push({ ...item, line: key + ' 第' + f.scene + '场 ' + factLabel(f) + '：' + f.text });
+      else if (!f.until || o.factScenes) perspectives.push({ ...item, line: '- ' + factLabel(f, lang) + (en ? ': ' : '：') + f.text + label + note });
+      if (!f.until) previous.push({ ...item, line: key + (en ? ' Scene ' + f.scene + ' ' : ' 第' + f.scene + '场 ') + factLabel(f, lang) + (en ? ': ' : '：') + f.text });
     }
     // 被推翻的答案和过期状态可能还出现在旧摘要、旧因果里，不能再次当成无条件有效的资料。
     const { expired, withdrawn, corrections } = storyCorrections(state);
@@ -587,10 +618,10 @@ export class Memory {
         withdrawn.has('C' + s.index + '-' + i) || c.causeAt.scene > s.index || c.effectAt.scene !== s.index
         || !present(c.causeAt, c.cause) || !present(c.effectAt, c.effect) ? [] : [{
           key: 'C' + s.index + '-' + i, order: s.index, text: c.cause + ' ' + c.effect, change: c,
-          line: '第' + c.causeAt.scene + '场：' + clip(c.cause, 65) + ' → '
-            + (c.causeAt.scene === s.index ? '' : '第' + s.index + '场：') + clip(c.effect, 80),
+          line: sceneLabel(c.causeAt.scene) + clip(c.cause, en ? 110 : 65) + ' → '
+            + (c.causeAt.scene === s.index ? '' : sceneLabel(s.index)) + clip(c.effect, en ? 120 : 80),
         }])),
-      ...closedHooks.filter((h) => verifiedIds.has(h.key)).map((h) => ({ ...h, line: '第' + h.order + '场已解：' + h.line })),
+      ...closedHooks.filter((h) => verifiedIds.has(h.key)).map((h) => ({ ...h, line: (en ? 'Answered in scene ' + h.order + ': ' : '第' + h.order + '场已解：') + h.line })),
     ];
     const excerpts = new Map<number, NonNullable<ReturnType<typeof unansweredExcerpt>>>();
     const questions = new Map<number, string>();
@@ -628,14 +659,14 @@ export class Memory {
           // 每一块都不超过 PASSAGE_MAX（见 chunkParagraphs），整块放进提示词：按整块打分，就不能只给模型看前半截
           const key = 'P' + s.index + '-' + (k + 1);
           const update = warnings?.get(key);
-          const note = update ? '（本段有记录在第' + update.at + '场' + (update.retracted ? '被推翻' : '已变更') + '）' : '';
-          passages.push({ key, line: '第 ' + s.index + ' 场：' + note + (continued[k] ?? '') + chunk, text: chunk, order: s.index * 10_000 + k });
+          const note = en && update ? '(record ' + (update.retracted ? 'retracted' : 'changed') + ' in scene ' + update.at + ') ' : update ? '（本段有记录在第' + update.at + '场' + (update.retracted ? '被推翻' : '已变更') + '）' : '';
+          passages.push({ key, line: (en ? sceneLabel(s.index) : '第 ' + s.index + ' 场：') + note + (continued[k] ?? '') + chunk, text: chunk, order: s.index * 10_000 + k });
         });
       }
     }
     const aliases = aliasGroups(state);
     const entities = (state.entityLinks ?? []).map((e, i) => ({
-      key: e.id + '/' + i, line: (e.type === 'place' ? '地点 ' : '物件 ') + e.name + '，也称 ' + e.alias,
+      key: e.id + '/' + i, line: en ? e.type + ' ' + e.name + ', also called ' + e.alias : (e.type === 'place' ? '地点 ' : '物件 ') + e.name + '，也称 ' + e.alias,
       text: e.name + ' ' + e.alias, order: e.origin.scene,
     }));
     const keep = nameBigrams([...state.characters.flatMap((c) => [c.name, ...(c.aliases ?? [])]), ...aliases.flat()]);
@@ -643,19 +674,18 @@ export class Memory {
       const later = expired.get(s.index);
       const pending = excerpts.get(s.index);
       const summary = pending?.excerpt ?? questions.get(s.index) ?? s.summary;
-      const warning = later ? '（部分结论已在第' + later + '场改变，以新证据为准）' : '';
-      return { key: 'S' + s.index, line: '第 ' + s.index + ' 场' + warning + '：' + summary, text: summary, order: s.index,
+      const warning = en && later ? ' (revised in scene ' + later + ')' : later ? '（部分结论已在第' + later + '场改变，以新证据为准）' : '';
+      return { key: 'S' + s.index, line: (en ? 'Scene ' + s.index + warning + ': ' : '第 ' + s.index + ' 场' + warning + '：') + summary, text: summary, order: s.index,
         ...(pending && { unanswered: pending }) };
     });
-    const plotTerms = new Set([...characters, ...hooks, ...facts, ...entities, ...summaries].flatMap((c) => bigrams(c.text, keep)));
-    const cfg = await book.config();
-    const relations = cfg.relations ? relationItems(state, authoredLines(await book.controlDoc('relations'))) : [];
+    const plotTerms = new Set([...characters, ...hooks, ...facts, ...entities, ...summaries].flatMap((c) => searchTerms(c.text, keep)));
+    const relations = cfg.relations ? relationItems(state, o.omitAuthored ? [] : authoredLines(await book.controlDoc('relations')), en) : [];
     const index = (items: Candidate[]) => new Index(items, keep);
     const changes = outcomes.filter((c) => c.key.startsWith('C')).map((c) => ({ ...c, line: c.key + ' ' + c.line }));
     return new Memory(
       state, index(characters), index(hooks), index(facts), index(perspectives), index(outcomes), index(changes),
       index(closedHooks), index(previous), index(entities), aliases, index(summaries), index(passages), quoteLinks,
-      index(relations), relations, plotTerms, cfg.retrieval, keep,
+      index(relations), relations, plotTerms, cfg.retrieval, keep, lang,
     );
   }
 }

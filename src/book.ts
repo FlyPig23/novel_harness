@@ -101,6 +101,7 @@ export const SceneMetaSchema = z.object({
   index: z.number().int().min(1),
   source: z.enum(['imported', 'generated']),
   chars: z.number().int(),
+  words: z.number().int().nonnegative().optional(),
   summary: z.string(),
   createdAt: z.string(),
   /** 每次保存一场都换一个标识，供网页识别重写后的同一场。旧书沿用 createdAt。 */
@@ -172,7 +173,11 @@ export type SceneTarget = z.infer<typeof SceneTargetSchema>;
 export const sceneRevision = (scene: SceneMeta): string => scene.revision ?? scene.createdAt;
 export type State = z.infer<typeof StateSchema>;
 
+export const LanguageSchema = z.enum(['zh', 'en']);
+export type Language = z.infer<typeof LanguageSchema>;
 export const ConfigSchema = z.object({
+  /** Language of new prose and story records. Missing in books created before bilingual support. */
+  language: LanguageSchema.optional(),
   title: z.string(),
   model: z.string(),
   baseUrl: z.string(),
@@ -216,6 +221,7 @@ export const ConfigSchema = z.object({
 export type Config = z.infer<typeof ConfigSchema>;
 
 export const DEFAULT_CONFIG: Omit<Config, 'title'> = {
+  language: 'zh',
   model: 'qwen3.8-novel',
   baseUrl: 'http://127.0.0.1:11434/v1',
   disableThinking: true,
@@ -267,6 +273,15 @@ const CONTROL_DOCS: Record<ControlDoc, { file: string; title: string; template: 
   relations: { file: 'relations.md', title: '# 人物关系', template: RELATIONS_TEMPLATE },
   lore: { file: 'lore.md', title: '# 词条', template: LORE_TEMPLATE },
 };
+
+const EN_DOCS: Record<ControlDoc, string> = {
+  intent: 'Describe the story, point of view, voice and long-term direction.',
+  genre: 'Set the genre and its limits. Leave empty to infer them from the opening.',
+  focus: 'What matters next? Use Advance H1 or Hold H1 to guide an open thread.',
+  relations: 'Write one relationship per line. Example: Mara is Ben’s sister.',
+  lore: 'Use ## Name followed by Triggers:, Description: and optionally Avoid: on separate lines.',
+};
+const englishDoc = (which: ControlDoc) => '<!-- novel-harness: ' + EN_DOCS[which] + ' -->\n\n';
 
 const templateLines = (t: string): string[] => t.split('\n').map((l) => l.trim()).filter(Boolean);
 
@@ -423,7 +438,7 @@ export class Book {
       // 已经有 state.json 就原样留着（空的也好，写了很多场的也好），下面只补 book.json 和缺的控制文档
       if (old === undefined) await writeAtomic(book.statePath, JSON.stringify(emptyState(), null, 2) + '\n');
       for (const which of Object.keys(CONTROL_DOCS) as ControlDoc[]) {
-        if (!(await exists(book.docPath(which)))) await writeAtomic(book.docPath(which), CONTROL_DOCS[which].template);
+        if (!(await exists(book.docPath(which)))) await writeAtomic(book.docPath(which), config.language === 'en' ? englishDoc(which) : CONTROL_DOCS[which].template);
       }
       await writeAtomic(book.configPath, JSON.stringify(config, null, 2) + '\n');
     });
@@ -432,6 +447,7 @@ export class Book {
 
   async config(): Promise<Config> {
     if (!(await exists(this.configPath))) throw new Error(`不是一本书的文件夹（找不到 book.json）：${this.dir}`);
+    await ensureInsideBook(this.dir, this.configPath);
     const text = await readFile(this.configPath, 'utf8');
     try {
       return ConfigSchema.parse({ ...DEFAULT_CONFIG, ...JSON.parse(text) });
@@ -440,6 +456,19 @@ export class Book {
         + '可能是手改时写错了，或者写到一半时断电。书稿（state.json、scenes/）没有动。'
         + '改好它；实在改不好就删掉它再重新 init：已有的 state.json 和正文不会动，配置要重新填。', { cause: e });
     }
+  }
+
+  /** Keep custom book.json properties and all existing prose intact. */
+  async setLanguage(language: Language, base?: Language): Promise<void> {
+    if (!this.holdsWriteLock) return this.withWriteLock((locked) => locked.setLanguage(language, base));
+    await ensureInsideBook(this.dir, this.configPath);
+    const current = (await this.config()).language ?? 'zh';
+    if (base !== undefined && current !== base) {
+      throw Object.assign(new Error('Book language changed. Refresh before saving.'), { status: 409 });
+    }
+    if (current === LanguageSchema.parse(language)) return;
+    const raw = JSON.parse(await readFile(this.configPath, 'utf8'));
+    await writeAtomic(this.configPath, JSON.stringify({ ...raw, language }, null, 2) + '\n');
   }
 
   async state(): Promise<State> {
@@ -482,6 +511,7 @@ export class Book {
     await ensureInsideBook(this.dir, p);
     // 只去掉模板自带的标题和说明行；作者自己写的行，哪怕是 # 开头或者整行括号，都要保留
     const skip = new Set(templateLines(CONTROL_DOCS[which].template));
+    skip.add(englishDoc(which).trim());
     return (await readFile(p, 'utf8'))
       .split('\n')
       .filter((l) => !skip.has(l.trim()))
@@ -800,6 +830,7 @@ export class Book {
   /** 改写控制文档，保留标题行。 */
   async setControlDoc(which: ControlDoc, text: string): Promise<void> {
     if (!this.holdsWriteLock) return this.withWriteLock((book) => book.setControlDoc(which, text));
+    if ((await this.config()).language === 'en') return writeAtomic(this.docPath(which), englishDoc(which) + text.trim() + '\n');
     await writeAtomic(this.docPath(which), `${CONTROL_DOCS[which].title}\n\n${text.trim()}\n`);
   }
 

@@ -432,7 +432,8 @@ describe('本地网页的服务', () => {
     const gate = Promise.withResolvers<void>();
     const received: string[] = [];
     const rendered: string[] = [];
-    const save = runInNewContext(`(${source})`, {
+    const language = html.match(/<script id="language">([\s\S]*?)<\/script>/)![1]!;
+    const save = runInNewContext(language + `\n(${source})`, {
       docDrafts, docNotes, savingDocs: new Set(), book: {}, $: () => button,
       post: async (_url: string, body: { text: string }) => {
         received.push(body.text);

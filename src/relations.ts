@@ -13,6 +13,7 @@
  * 所以人物多记一份称呼，按名字找人物时称呼也算；模型说某个称呼就是另一个已知人物时，把两条合成一条。
  */
 import type { Character, Origin, Relation, State } from './book.js';
+import { english, hasName } from './english-evidence.js';
 import { parseTerm } from './kin.js';
 import { clip, quoteFound } from './text.js';
 
@@ -56,7 +57,7 @@ export function findCharacter(characters: Character[], name: string): Character 
 }
 
 /** 正文里有没有出现这个人物（名字或者称呼）。 */
-export const appearsIn = (c: Character, text: string): boolean => formsOf(c).some((f) => text.includes(f)) || text.includes(c.name);
+export const appearsIn = (c: Character, text: string): boolean => formsOf(c).some((f) => hasName(text, f)) || hasName(text, c.name);
 
 export interface CharacterClaim { name: string; aliases?: string[]; status: string; traits: string }
 export interface MergeNote { from: string; into: string }
@@ -129,7 +130,7 @@ export function mergeCharacters(
   };
   for (const c of claims) {
     const name = c.name.trim();
-    if (!name) continue;
+    if (!name || /^(?:he|she|him|her|they|them|we|you|us|my|it|his|their|someone|somebody|unknown|nobody)$/i.test(name)) continue;
     // 一个字的名字（正文写漏了字的“周端上最后一道菜”）分不清是谁，按名字找人时也用不上
     if (name.length < 2) { rejected.push({ kind: '人物', text: name, reason: '名字只有一个字，分不清是谁' }); continue; }
     let target = findCharacter(next.characters, name);
@@ -140,10 +141,12 @@ export function mergeCharacters(
     // 全名的前半截（“陈平”之于“陈平安”）、带姓的称呼里的称呼（“奶奶”之于邻居“林奶奶”、“姥姥”之于“王姥姥”）、称呼的一部分（“小姑”之于“小姑父”）
     let partOf = false;
     if (!target && !GENERIC.has(name) && !pureTerm(name)) {
-      const longer = next.characters.filter((x) => x.name.endsWith(name) && [1, 2].includes(x.name.length - name.length));
+      const longer = next.characters.filter((x) => english(name)
+        ? x.name.startsWith(name + ' ') && !/^(?:Mr|Mrs|Dr|Miss|Ms)\.?$/i.test(name)
+        : x.name.endsWith(name) && [1, 2].includes(x.name.length - name.length));
       if (longer.length === 1) { target = longer[0]; partOf = true; }
     }
-    if (!sceneText.includes(name) && !(target && appearsIn(target, sceneText))) {
+    if (!hasName(sceneText, name) && !(target && appearsIn(target, sceneText))) {
       rejected.push({ kind: '人物', text: name, reason: '正文里没有这个名字' });
       continue;
     }
@@ -153,7 +156,7 @@ export function mergeCharacters(
     const same: Character[] = [];
     for (const raw of new Set((c.aliases ?? []).map((a) => a.trim()))) {
       if (!raw || raw === name || target?.name === raw) continue;
-      if (raw.length < 2 || raw.length > ALIAS_MAX || GENERIC.has(raw) || !sceneText.includes(raw)) continue;
+      if (raw.length < 2 || raw.length > (english(raw) ? 48 : ALIAS_MAX) || GENERIC.has(raw) || !hasName(sceneText, raw)) continue;
       const other = findCharacter(next.characters, raw);
       if (other && other !== target) {
         // 撞的是对方的名字（已知人物就叫“二叔”，这次给了真名），才是在说两个是同一个人。只是和另一个人的称呼撞了，多半不是：
@@ -256,7 +259,7 @@ const plain = (line: string) => line.replace(/\*/g, '');
 export function mentionedIn(line: string, forms: string[]): boolean {
   const text = plain(line);
   return forms.some((f) => {
-    if (!pureTerm(f)) return text.includes(f);
+    if (!pureTerm(f)) return hasName(text, f);
     const t = text.replace(/[“”‘’「」『』"']/g, '');
     for (let i = t.indexOf(f); i >= 0; i = t.indexOf(f, i + 1)) {
       const after = t[i + f.length];
@@ -356,6 +359,11 @@ export const currentRelation = (relations: Relation[], a: string, b: string): Re
 /** 模型有时把关系写成整句：“周叙是林晚的前男友”“是林晚的前男友”“林晚的前男友”，只留“前男友”。 */
 export function cleanRelation(relation: string, a: string, b: string): string {
   let r = relation.trim().replace(/[。.，,；;！!]+$/, '');
+  if (english(r)) {
+    for (const prefix of [a + ' is ', a + ' was ', 'is ', 'was ']) if (r.startsWith(prefix)) { r = r.slice(prefix.length); break; }
+    for (const possessive of [b + "'s ", b + '’s ']) if (r.startsWith(possessive)) r = r.slice(possessive.length);
+    if (r.endsWith(' of ' + b)) r = r.slice(0, -4 - b.length).replace(/^the /i, '');
+  }
   for (const p of [`${a}是${b}的`, `是${b}的`, `${b}的`, '是']) {
     if (r.startsWith(p)) { r = r.slice(p.length); break; }
   }
@@ -371,6 +379,7 @@ const CHANGED = /前|原|旧|曾|昔|过去|以前|已故|亡|准|假|名义/;
  */
 export function sameRelation(x: string, y: string): boolean {
   if (x === y) return true;
+  if (english(x) || english(y)) return x.toLowerCase() === y.toLowerCase();
   const [longer, shorter] = x.length >= y.length ? [x, y] : [y, x];
   if (!shorter || !longer.includes(shorter)) return false;
   const extra = longer.replace(shorter, '');
@@ -472,7 +481,7 @@ export interface RelationItem {
 }
 
 /** 可以放进提示词的人物关系：作者写定的每一行，加上提取记下的、作者没写到的那几对现在的关系。 */
-export function relationItems(state: State, authored: string[]): RelationItem[] {
+export function relationItems(state: State, authored: string[], en = false): RelationItem[] {
   const forms = (n: string) => {
     const c = findCharacter(state.characters, n);
     return c ? formsOf(c) : [n];
@@ -485,7 +494,7 @@ export function relationItems(state: State, authored: string[]): RelationItem[] 
     if (r.until !== undefined || authoredFor(authored, r.a, r.b, state)) return;
     const prev = state.relations.filter((x) => x.until === r.since && sameDirection(x, r.a, r.b)).at(-1);
     items.push({
-      key: `R${i + 1}`, line: relationLine(r, prev), text: `${r.a} ${r.b} ${r.relation} ${r.evidence ?? ''}`, order: r.since * 1000 + i,
+      key: `R${i + 1}`, line: en ? '- ' + r.a + ' is ' + r.b + '’s ' + r.relation + (prev ? ' (formerly ' + prev.relation + ')' : '') : relationLine(r, prev), text: `${r.a} ${r.b} ${r.relation} ${r.evidence ?? ''}`, order: r.since * 1000 + i,
       mentions: (n: string) => n === r.a || n === r.b, authored: false,
     });
   });

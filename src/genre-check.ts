@@ -14,11 +14,12 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { sceneRevision, writeAtomic, type Book, type State } from './book.js';
+import { LanguageSchema, sceneRevision, writeAtomic, type Book, type Language, type State } from './book.js';
 import { LIMITS, fill, loadPrompt } from './context.js';
+import { englishOmittedDenial } from './english-evidence.js';
 import { LlmError, type Llm } from './llm.js';
 import { ensureGenre, type PipelineEvent } from './pipeline.js';
-import { currentWorld } from './world.js';
+import { currentWorld, quoteSpan } from './world.js';
 import { clip, quoteFound, splitAtSentences } from './text.js';
 
 export interface GenreFinding {
@@ -54,6 +55,8 @@ export interface ThreadGenreCheck {
 
 export interface GenreCheck {
   version: 1;
+  /** Older reports predate English support and are always Chinese. */
+  language?: Language;
   /** 查的时候用的题材约定；之后约定改了，这份结果就过时了 */
   genre: string;
   checkedAt: string;
@@ -70,8 +73,10 @@ export interface GenreCheck {
   partial?: boolean;
 }
 
-const SceneSchema = z.object({
-  items: z.array(z.object({ evidence: z.string(), kind: z.enum(['违反', '存疑']), reason: z.string() })),
+const sceneSchema = (en: boolean) => z.object({
+  items: z.array(z.object({
+    evidence: z.string(), kind: en ? z.enum(['violation', 'uncertain']) : z.enum(['违反', '存疑']), reason: z.string(),
+  })),
 });
 const ThreadSchema = z.object({ items: z.array(z.object({ id: z.string(), reason: z.string() })) });
 
@@ -83,6 +88,7 @@ export const genreCheckPath = (book: Book) => join(book.dir, 'genre-check.json')
  */
 const CacheSchema = z.object({
   version: z.literal(1),
+  language: LanguageSchema.optional(),
   genre: z.string(),
   checkedAt: z.string(),
   scenes: z.array(z.object({
@@ -110,7 +116,9 @@ const CacheSchema = z.object({
 async function loadGenreCache(book: Book): Promise<GenreCheck | null> {
   try {
     const parsed = CacheSchema.safeParse(JSON.parse(await readFile(genreCheckPath(book), 'utf8')));
-    return parsed.success ? parsed.data : null;
+    // A shared custom template can have the same fingerprint in either language.
+    if (!parsed.success || (parsed.data.language ?? 'zh') !== ((await book.config()).language ?? 'zh')) return null;
+    return parsed.data;
   } catch {
     return null;
   }
@@ -214,14 +222,17 @@ export async function checkGenre(book: Book, llm: Llm, opts: GenreCheckOptions =
 async function checkGenreLocked(book: Book, llm: Llm, opts: GenreCheckOptions): Promise<GenreCheck> {
   const emit = opts.emit ?? (() => {});
   const state = await book.state();
-  if (!state.scenes.length) throw new Error('书里还没有任何一场，没有可以检查的');
+  const en = (await book.config()).language === 'en';
+  if (!state.scenes.length) throw new Error(en ? 'Add a scene before checking the genre.' : '书里还没有任何一场，没有可以检查的');
   const genre = genreUsed(await ensureGenre(book, llm, state, emit));
-  if (!genre) throw new Error('还没有题材约定：先写 genre.md，或者在网页右边的“意图与重点”里写');
+  if (!genre) throw new Error(en ? 'Set the genre rules in genre.md or the web editor first.' : '还没有题材约定：先写 genre.md，或者在网页右边的“意图与重点”里写');
 
   const from = opts.from ?? state.scenes[0]!.index;
   const to = opts.to ?? state.scenes.at(-1)!.index;
   const inRange = state.scenes.filter((s) => s.index >= from && s.index <= to);
-  if (!inRange.length) throw new Error(`第 ${from}–${to} 场不存在，这本书是第 ${state.scenes[0]!.index}–${state.scenes.at(-1)!.index} 场`);
+  if (!inRange.length) throw new Error(en
+    ? `No scenes in range ${from}–${to}. This book contains scenes ${state.scenes[0]!.index}–${state.scenes.at(-1)!.index}.`
+    : `第 ${from}–${to} 场不存在，这本书是第 ${state.scenes[0]!.index}–${state.scenes.at(-1)!.index} 场`);
 
   const sceneTpl = await loadPrompt(book, 'genre-check');
   const prev = await loadGenreCache(book);
@@ -244,6 +255,7 @@ async function checkGenreLocked(book: Book, llm: Llm, opts: GenreCheckOptions): 
   const kept = prev?.genre === genre ? prev : undefined;
   const result: GenreCheck = {
     version: 1, genre, checkedAt: new Date().toISOString(), scenes: [],
+    ...(en ? { language: 'en' } : {}),
     threads: kept?.threads ?? [], threadsChecked: kept?.threadsChecked ?? 0, threadErrors: kept?.threadErrors ?? 0,
     partial: true,
   };
@@ -253,7 +265,8 @@ async function checkGenreLocked(book: Book, llm: Llm, opts: GenreCheckOptions): 
   }
   result.scenes.sort((a, b) => a.index - b.index);
 
-  emit({ type: 'step', text: `按题材约定检查第 ${from}–${to} 场（${inRange.length} 场）：${genre}` });
+  emit({ type: 'step', text: en ? `Checking scenes ${from}–${to} against the genre rules. ${genre}`
+    : `按题材约定检查第 ${from}–${to} 场（${inRange.length} 场）：${genre}` });
   let reused = 0;
   for (const [n, s] of inRange.entries()) {
     const hash = await hashOf(s.index);
@@ -263,15 +276,17 @@ async function checkGenreLocked(book: Book, llm: Llm, opts: GenreCheckOptions): 
       r = old;                                     // 上面已经留在 result 里了
       reused++;
     } else {
-      r = await checkScene(llm, sceneTpl, genre, s.index, texts.get(s.index)!, hash);
+      r = await checkScene(llm, sceneTpl, genre, s.index, texts.get(s.index)!, hash, en);
       result.scenes.push(r);
       result.scenes.sort((a, b) => a.index - b.index);
     }
     await save(book, result);
-    emit({ type: 'step', text: `第 ${s.index} 场（${n + 1}/${inRange.length}）：${describeScene(r)}${r === old ? '（没变，沿用上次的结果）' : ''}` });
+    emit({ type: 'step', text: en
+      ? `Scene ${s.index} (${n + 1}/${inRange.length}) — ${describeScene(r, true)}${r === old ? ' (reused)' : ''}`
+      : `第 ${s.index} 场（${n + 1}/${inRange.length}）：${describeScene(r)}${r === old ? '（没变，沿用上次的结果）' : ''}` });
   }
 
-  emit({ type: 'step', text: '检查未解决的悬念和已经确立的事实' });
+  emit({ type: 'step', text: en ? 'Checking open questions and established facts' : '检查未解决的悬念和已经确立的事实' });
   const items = threadRecords(state).filter((r) => r.status === 'open').map((r) => r.item);
   const threadTpl = await loadPrompt(book, 'genre-threads');
   // 各批的结果先收在这里，全部查完再换掉 result 里上次的
@@ -279,12 +294,12 @@ async function checkGenreLocked(book: Book, llm: Llm, opts: GenreCheckOptions): 
   let threadsChecked = 0;
   let threadErrors = 0;
   const earlier = [...(kept?.threads ?? [])];
-  for (const batch of batches(items, LIMITS.threads)) {
+  for (const batch of batches(items, LIMITS.threads, en)) {
     const known = new Map(batch.map((it) => [it.id, it]));
     try {
       const out = await llm.json({
         step: 'genre-threads',
-        prompt: fill(threadTpl, { genre, threads: batch.map((it) => line(it, LIMITS.threads)).join('\n') }),
+        prompt: fill(threadTpl, { genre, threads: batch.map((it) => line(it, LIMITS.threads, en)).join('\n') }),
         temperature: 0.1,
         maxTokens: 1500,
       }, ThreadSchema);
@@ -292,7 +307,7 @@ async function checkGenreLocked(book: Book, llm: Llm, opts: GenreCheckOptions): 
         const it = known.get(x.id.trim());
         if (!it) continue;                         // 编号对不上的不算
         known.delete(it.id);                       // 同一条只记一次
-        threads.push({ ...it, reason: clip(x.reason, 60) });
+        threads.push({ ...it, reason: clip(x.reason, en ? 160 : 60) });
       }
     } catch (e) {
       if (!(e instanceof LlmError)) throw e;
@@ -308,7 +323,7 @@ async function checkGenreLocked(book: Book, llm: Llm, opts: GenreCheckOptions): 
           threads.push({ ...it, reason: earlier.splice(at, 1)[0]!.reason });
         }
       }
-      emit({ type: 'step', text: `有一批悬念和事实没查成（${e.message}）` });
+      emit({ type: 'step', text: en ? `One batch of questions and facts could not be checked (${e.message})` : `有一批悬念和事实没查成（${e.message}）` });
     }
     threadsChecked += batch.length;
   }
@@ -326,8 +341,9 @@ async function checkGenreLocked(book: Book, llm: Llm, opts: GenreCheckOptions): 
 const sameThread = (a: ThreadItem, b: ThreadItem): boolean =>
   a.kind === b.kind && a.scene === b.scene && a.text === b.text && a.hookSource === b.hookSource;
 
-async function checkScene(llm: Llm, tpl: string, genre: string, index: number, text: string, hash: string): Promise<SceneGenreCheck> {
+async function checkScene(llm: Llm, tpl: string, genre: string, index: number, text: string, hash: string, en: boolean): Promise<SceneGenreCheck> {
   const result: SceneGenreCheck = { index, hash, findings: [], dropped: 0 };
+  const schema = sceneSchema(en);
   const parts = splitAtSentences(text, LIMITS.scene);
   const errors: string[] = [];
   const seen = new Set<string>();
@@ -335,34 +351,40 @@ async function checkScene(llm: Llm, tpl: string, genre: string, index: number, t
     try {
       const out = await llm.json({
         step: 'genre-check', prompt: fill(tpl, { genre, scene }), temperature: 0.1, maxTokens: 1500,
-      }, SceneSchema);
+      }, schema);
       // 每一段只认自己看到的引文，合并时整场去重。
       for (const x of out.items) {
-        if (!quoteFound(x.evidence, scene) || seen.has(x.evidence)) { result.dropped++; continue; }
-        seen.add(x.evidence);
-        result.findings.push({ kind: x.kind, evidence: clip(x.evidence, 60), reason: clip(x.reason, 60) });
+        const span = en && quoteSpan(scene, x.evidence, 0);
+        const evidence = span ? scene.slice(span.start, span.end) : x.evidence;
+        const found = en ? span && !englishOmittedDenial.test(scene.slice(Math.max(0, span.start - 80), span.start)) : quoteFound(evidence, scene);
+        if (!found || seen.has(evidence)) { result.dropped++; continue; }
+        seen.add(evidence);
+        const kind = x.kind === 'violation' ? '违反' : x.kind === 'uncertain' ? '存疑' : x.kind;
+        result.findings.push({ kind, evidence: en ? evidence : clip(evidence, 60), reason: clip(x.reason, en ? 160 : 60) });
       }
     } catch (e) {
       if (!(e instanceof LlmError)) throw e;
-      errors.push(parts.length > 1 ? '第 ' + (i + 1) + '/' + parts.length + ' 段：' + e.message : e.message);
+      const label = en ? `Part ${i + 1}/${parts.length} — ` : `第 ${i + 1}/${parts.length} 段：`;
+      errors.push(parts.length > 1 ? label + e.message : e.message);
     }
   }
-  if (errors.length) result.error = errors.join('；');
+  if (errors.length) result.error = errors.join(en ? ' / ' : '；');
   return result;
 }
 
-function line(it: Omit<ThreadGenreCheck, 'reason'>, max = Infinity): string {
-  const label = `${it.id}（${it.kind === 'hook' ? '悬念' : '事实'}，第 ${it.scene} 场）：`;
-  return label + (label.length + it.text.length + 1 > max ? clip(it.text, max - 40) : it.text);
+function line(it: ThreadItem, max: number, en: boolean): string {
+  const label = en ? `${it.id} (${it.kind === 'hook' ? 'open question' : 'fact'}, scene ${it.scene}) — `
+    : `${it.id}（${it.kind === 'hook' ? '悬念' : '事实'}，第 ${it.scene} 场）：`;
+  return label + (label.length + it.text.length + 1 > max ? clip(it.text, max - Math.max(40, label.length + 2)) : it.text);
 }
 
 /** 按字数分批，每批不超过 max 字；单条太长的截断后自成一批。 */
-function batches<T extends Omit<ThreadGenreCheck, 'reason'>>(items: T[], max: number): T[][] {
+function batches<T extends ThreadItem>(items: T[], max: number, en: boolean): T[][] {
   const out: T[][] = [];
   let cur: T[] = [];
   let n = 0;
   for (const it of items) {
-    const len = line(it).length + 1;
+    const len = line(it, Infinity, en).length + 1;
     if (cur.length && n + len > max) { out.push(cur); cur = []; n = 0; }
     cur.push(it);
     n += len;
@@ -371,10 +393,15 @@ function batches<T extends Omit<ThreadGenreCheck, 'reason'>>(items: T[], max: nu
   return out;
 }
 
-export function describeScene(r: SceneGenreCheck): string {
-  if (r.error) return `没查成（${r.error}）`;
+const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
+
+export function describeScene(r: SceneGenreCheck, en = false): string {
+  if (r.error) return en ? `Check failed (${r.error})` : `没查成（${r.error}）`;
   const v = violations(r);
   const d = r.findings.length - v;
+  if (en) return ([v ? count(v, 'violation') : '', d ? `${d} uncertain` : ''].filter(Boolean).join(', ') || 'No violations found')
+    + (r.dropped ? ` (discarded ${count(r.dropped, 'duplicate or unsupported quote')})` : '')
+    + (r.truncated ? ' (only the opening was checked)' : '');
   const parts = [v ? `超出约定 ${v} 处` : '', d ? `存疑 ${d} 处` : ''].filter(Boolean);
   // 没计入的也要说：小模型常常转述而不是照抄原句，不说的话，被模型指出问题的一场和干净的一场看起来一模一样
   return (parts.join('，') || '没有超出约定')
@@ -390,6 +417,18 @@ export function summarize(r: GenreCheck, reused = 0): string {
   const incomplete = r.outdated || r.partial || failed.length || clipped.length;
   const hooks = r.threads.filter((t) => t.kind === 'hook').length;
   const facts = r.threads.filter((t) => t.kind === 'fact').length;
+  if (r.language === 'en') return [
+    `Genre check across ${count(r.scenes.length, 'scene')}`,
+    bad.length ? `Violations in ${bad.length === 1 ? 'scene' : 'scenes'} ${bad.map((s) => s.index).join(', ')}`
+      : incomplete ? 'No violations in the sections checked' : 'No scene violations',
+    clipped.length ? `Only the opening of ${count(clipped.length, 'scene')} was checked` : '',
+    failed.length ? `Could not check ${count(failed.length, 'scene')}` : '',
+    `Flagged ${count(hooks, 'open question')} and ${count(facts, 'fact')} out of ${r.threadsChecked} entries`,
+    r.threadErrors ? `${r.threadErrors} of the question and fact batches failed` : '',
+    reused ? `Reused results for ${count(reused, 'unchanged scene')}` : '',
+    r.outdated ? 'The manuscript changed. Run the check again to replace outdated results' : '',
+    r.partial ? 'The previous check stopped early. Run it again to resume' : '',
+  ].filter(Boolean).join('. ') + '.';
   return [
     `题材检查：查过 ${r.scenes.length} 场，${bad.length ? `${bad.length} 场超出约定（第 ${bad.map((s) => s.index).join('、')} 场）` : incomplete ? '已检查部分未见超出约定' : '没有场次超出约定'}`,
     clipped.length ? clipped.length + ' 场只查了开头，需重新检查' : '',
@@ -410,21 +449,22 @@ export const genreChanged = (r: GenreCheck, currentGenre: string): boolean => r.
 /** 详细的文字版：每一场的引用、每一条悬念和事实。 */
 export function genreCheckText(r: GenreCheck, currentGenre: string): string {
   const out = [summarize(r)];
-  if (genreChanged(r, currentGenre)) out.push('注意：查完以后题材约定改过，这份结果可能过时了，再查一次就好。');
+  const en = r.language === 'en';
+  if (genreChanged(r, currentGenre)) out.push(en ? 'The genre rules have changed. Run the check again.' : '注意：查完以后题材约定改过，这份结果可能过时了，再查一次就好。');
   for (const s of r.scenes) {
     if (!s.findings.length && !s.error && !s.truncated && !(s.dropped > 0)) continue;
-    out.push(`\n第 ${s.index} 场：${describeScene(s)}`);
-    for (const f of s.findings) out.push(`  ${f.kind === '违反' ? '✗' : '?'} “${f.evidence}”——${f.reason}`);
+    out.push(en ? `\nScene ${s.index} — ${describeScene(s, true)}` : `\n第 ${s.index} 场：${describeScene(s)}`);
+    for (const f of s.findings) out.push(`  ${f.kind === '违反' ? '✗' : '?'} “${f.evidence}”${en ? ' — ' : '——'}${f.reason}`);
   }
   const hooks = r.threads.filter((t) => t.kind === 'hook');
   const facts = r.threads.filter((t) => t.kind === 'fact');
   if (hooks.length) {
-    out.push('\n超出约定的未解决悬念（可以写进当前重点，让后面的场次给它一个符合题材约定的解释）：');
-    for (const t of hooks) out.push(`  ${t.id}（第 ${t.scene} 场）：${t.text}——${t.reason}`);
+    out.push(en ? '\nOpen questions that need an explanation within the genre rules' : '\n超出约定的未解决悬念（可以写进当前重点，让后面的场次给它一个符合题材约定的解释）：');
+    for (const t of hooks) out.push(en ? `  ${line(t, Infinity, en)} — ${t.reason}` : `  ${t.id}（第 ${t.scene} 场）：${t.text}——${t.reason}`);
   }
   if (facts.length) {
-    out.push('\n超出约定的事实（规划和一致性检查还会把它们当成前文）：');
-    for (const t of facts) out.push(`  第 ${t.scene} 场：${t.text}——${t.reason}`);
+    out.push(en ? '\nFacts outside the genre rules still used in planning and consistency checks' : '\n超出约定的事实（规划和一致性检查还会把它们当成前文）：');
+    for (const t of facts) out.push(en ? `  ${line(t, Infinity, en)} — ${t.reason}` : `  第 ${t.scene} 场：${t.text}——${t.reason}`);
   }
   return out.join('\n');
 }

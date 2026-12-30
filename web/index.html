@@ -26,7 +26,7 @@
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
 body { background: var(--bg); color: var(--text); font: 14px/1.6 var(--ui); display: flex; flex-direction: column; }
-button, textarea, input { font: inherit; color: inherit; }
+button, textarea, input, select { font: inherit; color: inherit; }
 button { cursor: pointer; border: 1px solid var(--line-strong); background: var(--surface); border-radius: 8px; padding: 6px 12px; }
 button:hover:not(:disabled) { border-color: var(--secondary); }
 button:disabled { opacity: .5; cursor: default; }
@@ -37,9 +37,15 @@ button.ghost:hover:not(:disabled) { background: var(--sunken); border-color: tra
 
 header { display: flex; align-items: center; gap: 16px; padding: 12px 20px; border-bottom: 1px solid var(--line); background: var(--surface); }
 /* 顶栏只占一行：书名和状态各有上限，放不下的用省略号；中间的概况最先让位 */
+header .identity { flex: 1; display: flex; align-items: center; gap: min(1.5vw, 12px); min-width: 0; }
 header h1 { font-size: 16px; margin: 0; font-weight: 600; flex: none; max-width: 40%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 header .meta { color: var(--muted); font-size: 13px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 header .status { margin-left: auto; flex: none; min-width: 0; max-width: 50%; display: flex; align-items: center; gap: 8px; color: var(--secondary); font-size: 13px; }
+.languages { flex: none; display: flex; align-items: center; gap: 8px; color: var(--secondary); font-size: 13px; }
+.languages label { display: flex; align-items: center; gap: 6px; }
+.languages select, #uiLanguage { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--line-strong); border-radius: 8px; padding: 4px 8px; }
+#uiLanguage { color: var(--accent); border-color: transparent; }
+#uiLanguage:hover { background: var(--accent-soft); }
 #statusText { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--good); }
 .dot.busy { background: var(--warn); animation: pulse 1.2s ease-in-out infinite; }
@@ -211,6 +217,22 @@ dialog .summary { color: var(--secondary); font-size: 13px; background: var(--su
 .reader-delete button { color: var(--bad); }
 #readerNote:not(:empty) { padding: 8px 20px; border-top: 1px solid var(--line); }
 
+html[lang="en"] .tabs button { font-size: 13px; padding: 6px 8px; }
+html[lang="en"] .item .row, .draft-head { flex-wrap: wrap; }
+html[lang="en"] .tag { white-space: normal; }
+.msg, .item, .tag, .hint { overflow-wrap: anywhere; }
+.composer #input, .chat, aside { min-width: 0; }
+@media (max-width: 575px) {
+  header { flex-wrap: wrap; gap: 3px 12px; }
+  header .languages { flex-basis: 100%; justify-content: space-between; }
+  header h1, header .status { max-width: 48%; }
+  .tabs button, html[lang="en"] .tabs button { padding: 4px 6px; }
+  .composer #input { font-size: 14px; }
+  .quick button { font-size: 12px; padding: 3px 8px; }
+  .quick select { max-width: 70%; }
+  .plot-controls .time-slice { flex-wrap: wrap; }
+  .mem-line { flex-wrap: wrap; }
+}
 @media (max-width: 900px) {
   main { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) 40vh; }
   main:has(.plot-controls) { grid-template-rows: minmax(0, 1fr) 60%; }
@@ -227,9 +249,20 @@ dialog .summary { color: var(--secondary); font-size: 13px; background: var(--su
 </head>
 <body>
 <header>
-  <h1 id="title">novel-harness</h1>
-  <span class="meta" id="meta"></span>
-  <span class="status"><span class="dot" id="dot"></span><span id="statusText">空闲</span></span>
+  <div class="identity">
+    <h1 id="title">novel-harness</h1>
+    <span class="meta" id="meta"></span>
+    <span class="status"><span class="dot" id="dot"></span><span id="statusText">空闲</span></span>
+  </div>
+  <div class="languages">
+    <label for="bookLanguage"><span data-en="Book language">书稿语言</span>
+      <select id="bookLanguage" disabled>
+        <option value="zh" lang="zh-CN">中文</option>
+        <option value="en" lang="en">English</option>
+      </select>
+    </label>
+    <button type="button" id="uiLanguage" lang="en">English</button>
+  </div>
 </header>
 <div id="otherBook" class="other-book" role="alert" hidden></div>
 <main>
@@ -237,29 +270,29 @@ dialog .summary { color: var(--secondary); font-size: 13px; background: var(--su
     <div id="log" aria-live="polite"></div>
     <div class="composer">
       <div id="assist" class="assist" hidden>
-        <div class="hint">把你自己写的这一场贴在这里，或者只写框架（要点，加上已经写好的句子和对话）。润色：只改文字，不改内容。扩写：照框架写开，不加新的情节。原样收下：一个字不改，只记下人物、悬念和事实。</div>
+        <div class="hint" data-en="Paste your scene or outline. Polish edits the prose, Expand develops your outline, and Keep as written preserves the text while updating memory.">把你自己写的这一场贴在这里，或者只写框架（要点，加上已经写好的句子和对话）。润色：只改文字，不改内容。扩写：照框架写开，不加新的情节。原样收下：一个字不改，只记下人物、悬念和事实。</div>
         <div id="draftSubmitted" class="submitted" role="status" hidden></div>
-        <textarea id="draft" rows="7" aria-label="你写的这一场，或者这一场的框架" placeholder="你写的这一场，或者这一场的框架"></textarea>
-        <input id="assistNote" type="text" aria-label="对这一次润色或扩写的要求" placeholder="对这一次润色或扩写的要求，可以不写。比如“对话再短一点”">
+        <textarea id="draft" rows="7" aria-label="你写的这一场，或者这一场的框架" data-en-label="Your scene or outline" data-en-placeholder="Paste a scene or outline" placeholder="你写的这一场，或者这一场的框架"></textarea>
+        <input id="assistNote" type="text" aria-label="对这一次润色或扩写的要求" data-en-label="Instructions for this edit" data-en-placeholder="Optional instructions, e.g. Shorten the dialogue" placeholder="对这一次润色或扩写的要求，可以不写。比如“对话再短一点”">
         <div class="foot">
           <span id="draftCount" class="count">0 字</span>
-          <button type="button" data-assist="polish" data-busy>润色</button>
-          <button type="button" data-assist="expand" data-busy>扩写</button>
-          <button type="button" data-assist="keep" data-busy>原样收下</button>
+          <button type="button" data-assist="polish" data-busy data-en="Polish">润色</button>
+          <button type="button" data-assist="expand" data-busy data-en="Expand">扩写</button>
+          <button type="button" data-assist="keep" data-busy data-en="Keep as written">原样收下</button>
         </div>
       </div>
       <form id="form">
-        <textarea id="input" rows="1" placeholder="这一场的方向，比如“让林晚去灯塔”；以问号结尾是提问"></textarea>
-        <button class="primary" id="send" type="submit">发送</button>
+        <textarea id="input" rows="1" data-en-placeholder="Next scene or question?" placeholder="这一场的方向，比如“让林晚去灯塔”；以问号结尾是提问"></textarea>
+        <button class="primary" id="send" type="submit" data-en="Send">发送</button>
       </form>
       <div id="inputNote" class="input-note" hidden></div>
       <div class="quick">
-        <button type="button" data-cmd="/next">写下一场</button>
-        <button type="button" id="assistToggle" aria-expanded="false" aria-controls="assist" disabled>我来写这一场</button>
-        <select id="recoverDraft" aria-label="恢复未提交的草稿" hidden></select>
-        <button type="button" data-cmd="/rewrite">重写最后一场</button>
-        <button type="button" data-cmd="/undo">撤回最后一场</button>
-        <button type="button" data-cmd="/help">帮助</button>
+        <button type="button" data-cmd="/next" data-en="Next scene">写下一场</button>
+        <button type="button" id="assistToggle" aria-expanded="false" aria-controls="assist" disabled data-en="Write my own">我来写这一场</button>
+        <select id="recoverDraft" aria-label="恢复未提交的草稿" data-en-label="Recover an unsent draft" hidden></select>
+        <button type="button" data-cmd="/rewrite" data-en="Rewrite last scene">重写最后一场</button>
+        <button type="button" data-cmd="/undo" data-en="Undo last scene">撤回最后一场</button>
+        <button type="button" data-cmd="/help" data-en="Help">帮助</button>
       </div>
     </div>
   </section>
@@ -269,17 +302,17 @@ dialog .summary { color: var(--secondary); font-size: 13px; background: var(--su
   </aside>
 </main>
 <dialog id="reader">
-  <div class="head"><h2 id="readerTitle"></h2><span class="spacer"></span><span id="readerActions"></span><button class="ghost" id="readerClose" aria-label="关闭">关闭</button></div>
+  <div class="head"><h2 id="readerTitle"></h2><span class="spacer"></span><span id="readerActions"></span><button class="ghost" id="readerClose" aria-label="关闭" data-en-label="Close" data-en="Close">关闭</button></div>
   <div class="reader-search">
-    <input id="readerQuery" type="search" aria-label="搜索本场正文" placeholder="在本场找字词">
-    <button type="button" id="readerPrev" class="small">上一处</button><button type="button" id="readerNext" class="small">下一处</button>
+    <input id="readerQuery" type="search" aria-label="搜索本场正文" data-en-label="Search this scene" data-en-placeholder="Find in scene" placeholder="在本场找字词">
+    <button type="button" id="readerPrev" class="small" data-en="Previous">上一处</button><button type="button" id="readerNext" class="small" data-en="Next">下一处</button>
     <output id="readerMatches" aria-live="polite"></output>
   </div>
   <div class="body">
     <div class="summary" id="readerSummary"></div><div id="readerStory"></div><div id="readerText"></div>
   </div>
   <div class="reader-delete">
-    <button type="button" id="readerRemove">只删本场</button><button type="button" id="readerTruncate">从本场删到书末</button>
+    <button type="button" id="readerRemove" data-en="Delete this scene">只删本场</button><button type="button" id="readerTruncate" data-en="Delete through end">从本场删到书末</button>
   </div>
   <div id="readerNote" role="status" aria-live="polite"></div>
 </dialog>
@@ -350,6 +383,273 @@ class DraftStore {
   }
 }
 </script>
+<script id="language">
+// Keep the UI preference separate from the book language. Only UI literals pass
+// through these functions. Prose, quotations, names and user inputs stay verbatim.
+let uiLang = 'zh';
+let uiPreference = null;
+function ui(zh, en) { return uiLang === 'en' ? en : zh; }
+function initialLanguage() {
+  try {
+    const lang = localStorage.getItem('nh-ui-language');
+    if (lang === 'zh' || lang === 'en') uiPreference = lang;
+  } catch { /* Storage is optional in private windows. */ }
+  uiLang = uiPreference ?? 'zh';
+}
+function factCaption(f, label) {
+  if (uiLang !== 'en') return label;
+  const kinds = { world: 'Fact', claim: 'Claim', belief: 'Belief', dream: 'Dream', knows: 'Knows', unaware: 'Unaware', uncertain: 'Unverified' };
+  const legacy = { '事实': 'Fact', '说法': 'Claim', '推测或信念': 'Belief', '梦境': 'Dream', '知情': 'Knows', '不知情': 'Unaware', '未证实': 'Unverified' };
+  const main = label?.replace(/ · 第 \d+ 场起失效$/, '').split(' · ').at(-1);
+  return (f.holder ? f.holder + ' · ' : '') + (kinds[f.kind] ?? legacy[main] ?? 'Legacy record')
+    + (f.until ? ' · Superseded in scene ' + f.until.scene : '');
+}
+function manuscriptSize(b) {
+  if (b.language === 'en' && Number.isSafeInteger(b.totalWords)) {
+    return num(b.totalWords) + ui(' 词', b.totalWords === 1 ? ' word' : ' words');
+  }
+  return num(b.totalChars) + ui(' 字', ' chars');
+}
+function sceneSize(scene) {
+  const words = scene.meta?.words ?? scene.words;
+  return Number.isSafeInteger(words) && book?.language === 'en'
+    ? num(words) + ui(' 词', words === 1 ? ' word' : ' words')
+    : num(scene.chars) + ui(' 字', ' chars');
+}
+function metadata(b) {
+  return ui(`${b.state.scenes.length} 场 · ${manuscriptSize(b)} · 模型 ${b.model} · 每场约 ${b.sceneChars} 字${b.consistencyCheck ? '' : ' · 一致性检查已关闭'}`,
+    `${b.state.scenes.length} scenes · ${manuscriptSize(b)} · ${b.model} · ~${b.sceneChars} chars per scene${b.consistencyCheck ? '' : ' · Checks off'}`);
+}
+function bookLanguageControl() {
+  const control = $('bookLanguage');
+  control.value = book?.language ?? 'zh';
+  control.disabled = busy || !book?.language || !book?.bookId || !!otherBook;
+}
+function rememberLanguage(language) {
+  if (language !== 'en' && language !== 'zh') return;
+  uiPreference = language;
+  try { localStorage.setItem('nh-ui-language', language); } catch {}
+  setInterface(language);
+}
+// Keep activity labels live across a language switch without touching their
+// siblings (streaming answers, manuscript drafts, and other author text).
+const liveLabels = new WeakMap();
+function liveText(node, render) {
+  liveLabels.set(node, render);
+  node.setAttribute('data-ui-text', '');
+  node.textContent = render();
+  return node;
+}
+function setInterface(language) {
+  uiLang = language;
+  document.documentElement.lang = ui('zh-CN', 'en');
+  for (const n of document.querySelectorAll('[data-ui-text]')) {
+    const label = liveLabels.get(n);
+    if (label) n.textContent = label();
+  }
+  // These elements are part of the HTML shell, never selected from book content.
+  for (const n of document.querySelectorAll('[data-en]')) {
+    n.dataset.zh ??= n.textContent;
+    n.textContent = ui(n.dataset.zh, n.dataset.en);
+  }
+  for (const n of document.querySelectorAll('[data-en-label]')) {
+    n.dataset.zhLabel ??= n.getAttribute('aria-label');
+    n.setAttribute('aria-label', ui(n.dataset.zhLabel, n.dataset.enLabel));
+  }
+  for (const n of document.querySelectorAll('[data-en-placeholder]')) {
+    n.dataset.zhPlaceholder ??= n.placeholder;
+    n.placeholder = ui(n.dataset.zhPlaceholder, n.dataset.enPlaceholder);
+  }
+  $('uiLanguage').textContent = ui('English', '简体中文');
+  $('uiLanguage').lang = ui('en', 'zh-CN');
+  $('uiLanguage').title = ui('切换界面语言，不改变书稿语言', 'Switch interface language only');
+  $('bookLanguage').title = ui('仅影响后续写作，已有正文保持原样', 'Applies to future writing. Existing text stays intact.');
+  fullQuery.placeholder = ui('输入书中原句或关键词', 'Exact text or keywords');
+  fullQuery.setAttribute('aria-label', ui('搜索全文', 'Search book'));
+  fullSearch.querySelector('button').textContent = ui('搜索全文', 'Search book');
+  if (searchedTerm) searchBook();
+  updateRecovery();
+  updateSubmitted();
+  countDraft();
+  if (book) {
+    $('meta').textContent = metadata(book);
+    if ($('welcome')) writeWelcome($('welcome'));
+    lengthNote();
+  }
+  if (otherBook) $('otherBook').textContent = otherBookText();
+  showBusy();
+  bookLanguageControl();
+  redrawSide();
+}
+async function changeLanguage(language) {
+  const base = book?.language;
+  if (!book?.bookId || !base || otherBook || busy || language === base || !['en', 'zh'].includes(language)) {
+    bookLanguageControl();
+    return;
+  }
+  setBusy(true, '切换书稿语言');
+  try {
+    const response = await post('/api/language', { language, base });
+    const data = await response.json();
+    if (!response.ok) throw new Error(wireText(data.error) ?? 'HTTP ' + response.status);
+    book.language = language;
+    addCard(ui('书稿语言', 'Book language')).append(el('div', { class: 'info' },
+      ui(`今后用${language === 'en' ? '英文' : '中文'}写作。已有正文和笔记保持原样。`,
+        `Future scenes will be written in ${language === 'en' ? 'English' : 'Chinese'}. Existing text and notes stay intact.`)));
+  } catch (e) {
+    addCard(ui('请核对书稿语言', 'Check book language')).append(el('div', { class: 'error' }, wireText(e.message)));
+  } finally {
+    setBusy(false);
+    await refresh();
+    if ($('welcome')) writeWelcome($('welcome'));
+    bookLanguageControl();
+  }
+}
+const ONLINE_HELP = `Describe the next scene to draft it. End a question with “?” to ask about the book.
+
+/next [direction]     Write the next scene
+/rewrite [direction]  Rewrite the last scene
+/undo                 Move the last scene to trash/
+/ask question         Ask about earlier scenes or a character
+/focus text           Set the current focus
+/genre-check [14-22]  Check the whole book or a range of scenes
+/status               Review characters, facts and recent scenes
+/find text            Search facts and threads, including removed ones
+/remove text          Remove one matching record or thread ID
+/putback [text]       Restore a matching record, or list removed items
+/help                 Show commands
+
+Use “Write my own” to polish a draft, expand an outline or keep your text as written.`;
+function englishStatus(b) {
+  const s = b.state;
+  const section = (title, entries) => [title + ' (' + entries.length + ')', ...entries].join('\n');
+  const facts = s.facts.filter((f) => !f.until);
+  return [b.title + ' · ' + metadata(b), b.genre || 'Genre rules will be inferred before writing.',
+    section('Characters', s.characters.map((c) => [c.name, c.aliases?.join(', '), c.traits, c.status].filter(Boolean).join(' · '))),
+    section('Relationships', [...b.relations.split('\n').filter(Boolean), ...s.relations.filter((r) => r.until == null).map((r) => r.a + ' → ' + r.b + ' · ' + r.relation)]),
+    section('Open threads', s.hooks.filter((h) => h.status === 'open').map((h) => h.id + ' · ' + h.text)),
+    section('Latest facts and knowledge', facts.slice(-16).map((f) => 'Scene ' + f.scene + ' · ' + factCaption(f) + ' · ' + f.text)),
+    section('Recent scenes', s.scenes.slice(-5).map((sc) => 'Scene ' + sc.index + ' · ' + sc.summary)),
+    b.orphans?.length ? 'Interrupted files · ' + b.orphans.join(', ') : ''].filter(Boolean).join('\n\n');
+}
+
+// Some protocol events carry server-generated Chinese messages rather than
+// structured fields. Match complete messages or fixed prefixes only. Never run
+// this on model responses, manuscript text, quotations or draft fields.
+const WIRE = new Map(Object.entries({
+  '根据作者意图和开头写题材约定': 'Inferring genre rules from the opening and author’s intent',
+  '没有删掉的事实和悬念。': 'No removed facts or threads.',
+  '写下一场': 'Next scene', '重写最后一场': 'Rewrite last scene', '撤回最后一场': 'Undo last scene',
+  '帮助': 'Help', '查看状态': 'Book status', '提问': 'Question', '切换书稿语言': 'Updating book language',
+  '改当前重点': 'Update focus', '题材检查': 'Genre check', '找事实和悬念': 'Find facts and threads',
+  '删掉事实或悬念': 'Remove record', '放回去': 'Restore', '查看删掉的事实和悬念': 'Removed records',
+  '润色我写的这一场': 'Polish my scene', '扩写我写的框架': 'Expand my outline', '原样收下我写的这一场': 'Keep my scene',
+  '检查和前文有没有矛盾': 'Checking continuity', '提取人物、悬念和事实': 'Updating characters, threads and facts',
+  '人物认知': 'Knowledge', '剧情变化': 'Plot changes', '人物': 'Character', '悬念': 'Thread', '事实': 'Fact',
+  '摘要': 'Summary', '原文': 'Passage', '人物关系': 'Relationship', '因果': 'Causality', '别名': 'Alias',
+  '检查未解决的悬念和已经确立的事实': 'Checking open threads and established facts',
+  '上一版只有一个段落需要改，保留其他段落。': 'Revising one paragraph and keeping the rest.',
+  '没有拿到可单独替换的一段，按原要求重新写。': 'Could not make a single-paragraph edit. Rewriting the scene.',
+  '已去掉指定末句前多出的引导语，保留作者原话。': 'Removed the extra lead-in to your closing line.',
+  '已在作者指定的末句停笔，省去模型在这句话后面续写的部分。': 'Trimmed text after your closing line.',
+  '当前重点已更新，之后每一场都会参考。': 'Current focus saved for future scenes.',
+  '这本书还没有任何一场，没有可以撤回的': 'No scenes to undo.',
+  '最后一场不是写出来的（或者还没有任何一场），没有可以重写的': 'Only a generated final scene can be rewritten.',
+  '书里还没有任何一场，没有可以检查的': 'Write or import a scene before running a check.',
+  '还没有题材约定：先写 genre.md，或者在网页右边的“意图与重点”里写': 'Add genre rules in Notes or genre.md first.',
+  '段落原文已变化，请重新打开这一场。': 'This paragraph changed. Reopen the scene.',
+  '书稿结尾已变化，请刷新后重新选择删除范围。': 'The last scene changed. Refresh and select the range again.',
+  '需要有效的场号和版本，请重新打开这一场。': 'Reopen the scene to load the current revision.',
+  '请重新打开要标记的版本。': 'Please reopen the version you want to accept.',
+  '润色、扩写和原样收下要用对话框下面的“我来写这一场”：把你写的文字贴在那里。': 'Use “Write my own” to polish, expand or keep your text.',
+  '没有收到原稿：要收下的文字是空的。': 'Please paste your draft first.',
+  '/focus 后面要写新的当前重点': 'Enter the new focus after /focus.',
+  '/ask 后面要写问题': 'Enter your question after /ask.',
+  '/find 后面要写要找的字：事实或悬念里的几个字、悬念编号（H3），或者“第12场”': 'Add text or a thread ID after /find.',
+  '第一条词条前面的文字没有用：每条词条要以“## 名称”开头': 'Text before the first “## Name” was ignored.',
+  '没有找到词条：每条词条要以“## 名称”开头，下面写“触发：”“写法：”': 'Start each entry with “## Name”, followed by “Triggers:” and “Description:”.',
+  '有一条词条没有名称，没有用': 'Skipped an entry with no name.',
+}));
+function wireText(text) {
+  if (uiLang !== 'en') {
+    if (text === 'Book language changed. Refresh before continuing.' || text === 'Book language changed. Refresh before saving.') return '书稿语言已在别处更改，请刷新后继续。';
+    if (text === 'Book is busy. Try again when the current task finishes.') return '书稿正在处理，请稍后再试。';
+    return text;
+  }
+  if (!text || !/\p{Script=Han}/u.test(text)) return text;
+  if (WIRE.has(text)) return WIRE.get(text);
+  const at = text.indexOf('：');
+  if (at > 0) {
+    const label = text.slice(0, at), rest = text.slice(at + 1);
+    if (label === '正在处理') return 'Working · ' + wireText(rest);
+    if (label === '目标') return 'Goal · ' + rest;
+    if (label === '用到的词条') return 'Glossary · ' + rest;
+    if (label === '从前文找回') return 'Retrieved · ' + rest.split('、').map((s) => s.replace(/^(.+) (\d+) 条$/, (_, kind, n) => (WIRE.get(kind) ?? kind) + ' ' + n)).join(', ');
+    if (WIRE.has(label)) {
+      if (label === '题材检查') return 'Genre check · ' + rest.replace(/^第 (.+) 场$/, 'Scenes $1').replace('最后', 'end');
+      if (/^(润色|扩写|原样收下)/.test(label)) return WIRE.get(label) + ' · ' + rest.replace(/^(\d+) 字(?:，要求：)?/, '$1 chars ');
+      return WIRE.get(label) + ' · ' + rest;
+    }
+  }
+  if (text.startsWith('这本书还没有正文，作者意图和当前重点都没写')) return 'Add a direction for your first scene or describe your book in Notes. To let the model choose, type “Start a new story”.';
+  if (text.startsWith('要重写的是全书的第一场，作者意图和当前重点都没写')) return 'Add a direction or describe the book in Notes before rewriting the first scene. No text was changed.';
+  return text
+    .replace(/^题材约定：([\s\S]+)（可以在 genre.md 或网页右边的“意图与重点”里改）$/, 'Genre rules · $1 (edit in Notes or genre.md)')
+    .replace(/^已撤回第 (\d+) 场，开始重写(?:，方向：(.+))?$/, 'Rewriting scene $1 $2')
+    .replace(/^已撤回第 (\d+) 场，照你的原稿重新(?:扩写|润色)(?:，要求：(.+))?$/, 'Revising scene $1 based on your original draft. $2')
+    .replace(/^问题有 (\d+) 字，超过 (\d+) 字：.+$/, 'Your question is $1 characters long. Only the first $2 fit.')
+    .replace(/^本次方向有 (\d+) 字，超过 (\d+) 字：.+$/, 'Your direction is $1 characters long. The planner uses the first $2.')
+    .replace(/^不认识的命令：(.+)。输入 \/help 查看可用的命令。$/, 'Unknown command $1. Type /help to see commands.')
+    .replace(/^没有第 (\d+) 场。?$/, 'Scene $1 not found.')
+    .replace(/^规划第 (\d+) 场$/, 'Planning scene $1')
+    .replace(/^润色第 (\d+) 场：原稿 (\d+) 字$/, 'Polishing scene $1 · $2 chars')
+    .replace(/^扩写第 (\d+) 场：框架 (\d+) 字，写到约 (\d+) 字$/, 'Expanding scene $1 · $2 to ~$3 chars')
+    .replace(/^按题材约定检查第 (.+?) 场（(\d+) 场）：(.+)$/, 'Checking scenes $1 ($2 total) · $3')
+    .replace(/^第 (\d+) 场（(\d+\/\d+)）：.+$/, 'Checked scene $1 ($2)')
+    .replace(/^正在整理第 (\d+) 场的资料（至第 (\d+) 场）$/, 'Rebuilding memory · Scene $1 of $2')
+    .replace(/^修改第 (\d+) 场的段落$/, 'Editing scene $1')
+    .replace(/^删除第 (\d+) 场到书末$/, 'Deleting from scene $1 to the end')
+    .replace(/^删除第 (\d+) 场$/, 'Deleting scene $1')
+    .replace(/^第 (\d+) 场的这个版本已撤回、已重写，或后面已有新场次.+$/, 'Scene $1 changed or is no longer last. Check Scenes and try again.')
+    .replace(/^已撤回第 (\d+) 场，正文移到了 (.+)$/, 'Undid scene $1. Moved text to $2')
+    .replace(/^当前重点已更新，有 (\d+) 字，超过 (\d+) 字：.+$/, 'Focus saved. Planning will trim $1 characters to $2.')
+    .replace(/^已原样收下：第 ([\d–]+) 场.*?，共 (\d+) 字，正文一个字没改。记下了人物、悬念和事实(?:，有 (\d+) 条没通过核对、没有记)?。$/, (_, n, len, missed) => 'Saved ' + n + ' as written (' + len + ' chars).' + (missed ? ' Unverified records · ' + missed : ''))
+    .replace(/^导入第 (\d+\/\d+) 块（(\d+) 字）$/, 'Importing part $1 ($2 chars)')
+    .replace(/^按作者要求补选了 (\d+) 条已有记录。$/, 'Added $1 relevant records.')
+    .replace(/^计划中有悬念没找到推进证据，仍待跟进：(.+)$/, 'Planned thread progress unverified · $1')
+    .replace(/^计划里的(.+)未找到成稿证据，可在本场阅读器中核对。$/, (_, fields) => 'No manuscript evidence found for ' + fields.replace('选择', 'choice').replace('结果', 'result').replace('代价', 'cost').replaceAll('、', ', ') + '. Review this scene.')
+    .replace(/^“(.+)”和“(.+)”是同一个人，合成一条：(.+)$/, 'Merged $1 and $2 into $3.')
+    .replace(/^“(.+)”没有写法，不会用$/, 'Missing description for “$1”. Entry skipped.')
+    .replace(/^有两条“(.+)”，后一条没有用$/, 'Duplicate entry “$1”. Using the first.')
+    .replace(/^连不上模型服务（(.+?)）。本机用 Ollama .+$/, 'Cannot reach $1. Check your model server or run ollama serve.')
+    .replace(/^只有 (\d+) 字$/, 'Too short · $1 chars')
+    .replace(/^内部重复 (.+)$/, 'Repetition $1')
+    .replace(/^和前文重合 (.+)$/, 'Previous text overlap $1')
+    .replace(/^照抄前文连续 (\d+) 字$/, 'Copied $1 consecutive characters')
+    .replace(/^照抄词条连续 (\d+) 字$/, 'Copied $1 characters from the glossary')
+    .replace(/^给的依据在正文里找不到唯一的原句：(.+)$/, 'No unique matching quote for $1');
+}
+function infoMessage(action, text) {
+  if (uiLang !== 'en') return text;
+  if (action?.type === 'help') return ONLINE_HELP;
+  if (action?.type === 'status' && book) return book.language === 'en' ? manuscriptSize(book) + '\n' + text : englishStatus(book);
+  if (action?.type === 'genreCheck') return 'Genre check finished. See Notes → Genre check for the results.';
+  if (!['remove', 'putBack', 'find'].includes(action?.type)) return wireText(text);
+  if (text === '没有删掉的事实和悬念。') return wireText(text);
+  return text.split('\n').map((line) => line
+    .replace(/^删掉的有 (\d+) 条（写作和检查不再用）。.+$/, 'Removed records · $1. Use /putback with a thread ID or text.')
+    .replace(/^没有找到带“(.+)”的事实或悬念，什么都没删。.+$/, 'Nothing removed. No match for “$1”. Try /find.')
+    .replace(/^删掉的里面没有带“(.+)”的事实或悬念，什么都没改。.+$/, 'Nothing restored. Try /putback to list removed records.')
+    .replace(/^没有找到(?:带“.+”的事实或悬念|第 \d+ 场记下的事实和悬念)。$/, 'No matching facts or threads.')
+    .replace(/^(?:带“.+”的事实或悬念|第 \d+ 场记下的事实和悬念)，(\d+) 条：$/, 'Matching records · $1')
+    .replace(/^.*删掉的里面有 (\d+) 条：$/, 'Removed matches · $1')
+    .replace(/^删掉用 \/remove，放回去用 .+$/, 'Use /remove or /putback with text or a thread ID.')
+    .replace(/^之后的规划、写作和检查不再用它.+$/, 'Removed from memory. Use /putback to restore it.')
+    .replace(/^已删掉/, 'Removed · ').replace(/^已放回去：/, 'Restored · ')
+    .replace(/^(\s*|Removed · |Restored · )事实，第 (\d+) 场：/, '$1Fact · Scene $2 · ')
+    .replace(/^(\s*|Removed · |Restored · )悬念 (H\d+)（第 (\d+) 场(?:，第 (\d+) 场已解决)?）：/, (_, prefix, id, n, resolved) => prefix + id + ' · Scene ' + n + (resolved ? ' (resolved in ' + resolved + ')' : '') + ' · ')).join('\n');
+}
+</script>
 <script>
 'use strict';
 const $ = (id) => document.getElementById(id);
@@ -366,7 +666,7 @@ function el(tag, attrs = {}, ...children) {
   return n;
 }
 const pct = (x) => `${(x * 100).toFixed(1)}%`;
-const num = (x) => Math.round(x).toLocaleString('zh-CN');
+const num = (x) => Math.round(x).toLocaleString(ui('zh-CN', 'en-US'));
 
 let book = null;
 /** 这一页是哪本书的：第一次读到书稿时记下，之后不变。请求都带着它，地址上换了别的书（先后 nh serve 两本书，端口相同）就写不进去 */
@@ -382,32 +682,32 @@ let tab = 'scenes';
 
 // ---------- 右侧面板 ----------
 const TABS = [
-  ['scenes', '各场', (b) => b.state.scenes.length],
-  ['characters', '人物', (b) => b.state.characters.length],
-  ['relations', '关系', (b) => authoredLines(b.relations).length + b.state.relations.filter((r) => r.until == null).length],
-  ['hooks', '悬念', (b) => b.state.hooks.filter((h) => h.status === 'open').length],
-  ['facts', '事实', (b) => b.state.facts.length],
-  ['plot', '剧情', () => null],
-  ['docs', '意图与重点', (b) => (b.intent ? null : '待写')],
+  ['scenes', '各场', 'Scenes', (b) => b.state.scenes.length],
+  ['characters', '人物', 'Characters', (b) => b.state.characters.length],
+  ['relations', '关系', 'Relationships', (b) => authoredLines(b.relations).length + b.state.relations.filter((r) => r.until == null).length],
+  ['hooks', '悬念', 'Threads', (b) => b.state.hooks.filter((h) => h.status === 'open').length],
+  ['facts', '事实', 'Facts', (b) => b.state.facts.length],
+  ['plot', '剧情', 'Plot', () => null],
+  ['docs', '意图与重点', 'Notes', (b) => (b.intent ? null : ui('待写', 'New'))],
 ];
 
 function renderTabs() {
-  $('tabs').replaceChildren(...TABS.map(([key, name, count]) => {
+  $('tabs').replaceChildren(...TABS.map(([key, zh, en, count]) => {
     const c = book ? count(book) : null;
     return el('button', { role: 'tab', 'aria-selected': String(tab === key), onclick: () => { if (key !== tab) readerRequest++; tab = key; renderTabs(); renderPane(); } },
-      name, c === null ? null : el('span', { class: 'count' }, c));
+      ui(zh, en), c === null ? null : el('span', { class: 'count' }, c));
   }));
 }
 
 function sceneTags(s) {
   // 照作者的原稿润色、扩写出来的场次单独标出来
-  const tags = [el('span', { class: 'tag' }, s.source === 'imported' ? '导入' : s.assist ? (s.assist.mode === 'expand' ? '扩写' : '润色') : '写作')];
-  if (s.acceptedAt) tags.push(el('span', { class: 'tag good' }, '已采纳'));
-  if (s.changes?.length) tags.push(el('span', { class: 'tag' }, '因果 ' + s.changes.length));
+  const tags = [el('span', { class: 'tag' }, s.source === 'imported' ? ui('导入', 'Imported') : s.assist ? (s.assist.mode === 'expand' ? ui('扩写', 'Expanded') : ui('润色', 'Polished')) : ui('写作', 'Generated'))];
+  if (s.acceptedAt) tags.push(el('span', { class: 'tag good' }, ui('已采纳', 'Accepted')));
+  if (s.changes?.length) tags.push(el('span', { class: 'tag' }, ui('因果 ', 'Causal links · ') + s.changes.length));
   if (s.metrics) {
-    if (s.metrics.attempts > 1) tags.push(el('span', { class: 'tag' }, `写了 ${s.metrics.attempts} 版`));
-    if (s.metrics.issues) tags.push(el('span', { class: 'tag warn' }, `可能矛盾 ${s.metrics.issues} 处`));
-    else if (s.metrics.issues === 0) tags.push(el('span', { class: 'tag good' }, '一致性通过'));
+    if (s.metrics.attempts > 1) tags.push(el('span', { class: 'tag' }, ui(`写了 ${s.metrics.attempts} 版`, `${s.metrics.attempts} drafts`)));
+    if (s.metrics.issues) tags.push(el('span', { class: 'tag warn' }, ui(`可能矛盾 ${s.metrics.issues} 处`, `Possible conflicts · ${s.metrics.issues}`)));
+    else if (s.metrics.issues === 0) tags.push(el('span', { class: 'tag good' }, ui('一致性通过', 'Checks passed')));
   }
   return tags;
 }
@@ -436,20 +736,20 @@ async function searchBook() {
   if (!term) return;
   const request = searchSequence;
   searchedTerm = term;
-  fullSearchNote.textContent = '正在搜索…';
+  fullSearchNote.textContent = ui('正在搜索…', 'Searching…');
   try {
     const r = await api(`/api/scenes/search?q=${encodeURIComponent(term)}`);
     const data = await r.json();
     if (request !== searchSequence) return;
-    if (r.status === 404) throw new Error('请重启正在运行的 nh serve，再刷新网页。');
-    if (!r.ok) throw new Error(data.error ?? `HTTP ${r.status}`);
-    fullSearchNote.textContent = data.truncated ? `显示前 ${data.matches.length} 个匹配段落，可输入更长的原句。`
-      : data.matches.length ? `找到 ${data.matches.length} 个段落` : '全书没有找到';
+    if (r.status === 404) throw new Error(ui('请重启正在运行的 nh serve，再刷新网页。', 'Restart nh serve and refresh this page.'));
+    if (!r.ok) throw new Error(wireText(data.error) ?? `HTTP ${r.status}`);
+    fullSearchNote.textContent = data.truncated ? ui(`显示前 ${data.matches.length} 个匹配段落，可输入更长的原句。`, `Showing the first ${data.matches.length} matches. Try a longer phrase.`)
+      : data.matches.length ? ui(`找到 ${data.matches.length} 个段落`, `Matching paragraphs · ${data.matches.length}`) : ui('全书没有找到', 'No matches in this book');
     fullMatches.replaceChildren(...data.matches.map((m) => el('button', {
       type: 'button', onclick: () => openScene(m.index, { ...m, term, request }),
-    }, `第 ${m.index} 场 · 第 ${m.paragraph} 段`, el('small', {}, m.snippet))));
+    }, ui(`第 ${m.index} 场 · 第 ${m.paragraph} 段`, `Scene ${m.index} · Paragraph ${m.paragraph}`), el('small', {}, m.snippet))));
   } catch (e) {
-    if (request === searchSequence) fullSearchNote.textContent = `未能搜索：${e.message}`;
+    if (request === searchSequence) fullSearchNote.textContent = ui(`未能搜索：${e.message}`, `Search failed · ${e.message}`);
   }
 }
 
@@ -474,21 +774,21 @@ function keepFocus(pane, draw) {
   pane.scrollTop = held.paneTop;
 }
 
-function evidenceLink(origin, quote, prefix = '原文') {
+function evidenceLink(origin, quote, prefix = ui('原文', 'Source')) {
   if (!quote) return null;
   if (!origin?.revision) return el('div', { class: 'sub' }, prefix + '“' + quote + '”');
-  return el('button', { type: 'button', class: 'mem-link', title: '打开出处并定位到原文',
+  return el('button', { type: 'button', class: 'mem-link', title: ui('打开出处并定位到原文', 'Open the scene and highlight this passage'),
     onclick: () => {
       if (readerView && !closeReader()) return;
       openScene(origin.scene, { request: searchSequence, revision: origin.revision, origin, quote });
     },
-  }, prefix + ' · 第 ' + origin.scene + ' 场 “' + quote + '”');
+  }, prefix + ui(' · 第 ', ' · Scene ') + origin.scene + ui(' 场 “', ' “') + quote + '”');
 }
 
 function eventLabel(e) {
-  if (e.tentative) return '待核线索';
-  if (e.spoken) return '人物答复';
-  return { progress: '推进', answer: '回答', retract: '推翻' }[e.kind];
+  if (e.tentative) return ui('待核线索', 'Unverified clue');
+  if (e.spoken) return ui('人物答复', 'Character’s account');
+  return { progress: ui('推进', 'Progress'), answer: ui('回答', 'Answer'), retract: ui('推翻', 'Retraction') }[e.kind];
 }
 
 function hookHistory(h) {
@@ -500,22 +800,23 @@ function hookHistory(h) {
   const items = [];
   if (h.questions?.length > 1) h.questions.forEach((q, i) => {
     const a = answers.get(i + 1);
-    items.push(el('div', { class: 'mem-line' }, el('span', { class: a ? 'tag good' : 'tag warn' }, a ? '已答' : '待答'), q, a ? ' · ' + a.text : ''));
+    items.push(el('div', { class: 'mem-line' }, el('span', { class: a ? 'tag good' : 'tag warn' }, a ? ui('已答', 'Answered') : ui('待答', 'Open')), q, a ? ' · ' + a.text : ''));
   });
   for (const e of h.events ?? []) {
-    const part = h.questions?.length > 1 ? '第 ' + e.part + ' 问 · ' : '';
+    const part = h.questions?.length > 1 ? ui('第 ', 'Q') + e.part + ui(' 问 · ', ' · ') : '';
     items.push(evidenceLink(e.origin, e.evidence, part + eventLabel(e)));
   }
-  if (h.status === 'resolved' && !h.events?.length) items.push('旧记录未保存结案证据');
+  if (h.status === 'resolved' && !h.events?.length) items.push(ui('旧记录未保存结案证据', 'The original record has no closing evidence.'));
   return items.length ? el('div', { class: 'trail' }, items) : null;
 }
 
 function focusHook(h, hold) {
   const lines = (docDrafts.focus ?? book.focus ?? '').trim().split(/\r?\n/).filter(Boolean);
   const target = h.id + ' ' + h.text;
-  const next = (hold ? '暂不揭晓 ' : '推进主线 ') + target;
-  const old = lines.findIndex((l) => /^(?:推进主线|暂不揭晓) H\d+ /.test(l) &&
-    l.replace(/^(?:推进主线|暂不揭晓) H\d+ /, '') === h.text);
+  const command = book.language === 'en' ? (hold ? 'Hold ' : 'Advance ') : (hold ? '暂不揭晓 ' : '推进主线 ');
+  const next = command + target;
+  const old = lines.findIndex((l) => /^(?:推进主线|暂不揭晓|Advance|Hold) H\d+ /.test(l) &&
+    l.replace(/^(?:推进主线|暂不揭晓|Advance|Hold) H\d+ /, '') === h.text);
   if (old < 0) lines.push(next);
   else lines[old] = next;
   setDocDraft('focus', lines.join('\n'));
@@ -531,60 +832,60 @@ function plotRows(info, through = Infinity) {
     for (const [i, c] of (s.changes ?? []).entries()) {
       const id = 'C' + s.index + '-' + i;
       const links = [
-        { origin: c.causeAt, evidence: c.cause, label: '起因' },
-        { origin: c.effectAt, evidence: c.effect, label: '结果' },
+        { origin: c.causeAt, evidence: c.cause, label: ui('起因', 'Cause') },
+        { origin: c.effectAt, evidence: c.effect, label: ui('结果', 'Effect') },
       ];
       const note = info.withdrawn?.[id];
       const correction = note?.origin.scene <= through ? note : undefined;
-      if (correction) links.push({ ...correction, label: '推翻' });
-      rows.push({ kind: '因果', scene: s.index, id, links, label: correction ? '原依据已推翻' : '因果', past: !!correction });
+      if (correction) links.push({ ...correction, label: ui('推翻', 'Retraction') });
+      rows.push({ kind: '因果', scene: s.index, id, links, label: correction ? ui('原依据已推翻', 'Evidence overturned') : ui('因果', 'Cause and effect'), past: !!correction });
     }
   }
   for (const h of st.hooks) {
     if (h.opened > through) continue;
-    const opening = { kind: '悬念', scene: h.opened, id: h.id, title: h.text, label: '提出 · 仍待答',
-      links: [{ origin: h.origin, evidence: h.evidence, label: '原文' }] };
+    const opening = { kind: '悬念', scene: h.opened, id: h.id, title: h.text, label: ui('提出 · 仍待答', 'Raised · Open'),
+      links: [{ origin: h.origin, evidence: h.evidence, label: ui('原文', 'Source') }] };
     rows.push(opening);
     const answers = new Map();
     for (const e of h.events ?? []) {
       if (e.origin.scene > through) continue;
       const row = { kind: '悬念', scene: e.origin.scene, id: h.id, title: h.text,
         label: eventLabel(e),
-        links: [{ ...e, label: h.questions?.length > 1 ? '第 ' + e.part + ' 问' : '原文' }] };
+        links: [{ ...e, label: h.questions?.length > 1 ? ui('第 ', 'Q') + e.part + ui(' 问', '') : ui('原文', 'Source') }] };
       if (e.kind === 'answer') answers.set(e.part, row);
       const old = answers.get(e.part);
       if (e.kind === 'retract' && old) {
         old.past = true;
-        old.label = '回答已推翻';
-        old.links.push({ ...e, label: '推翻' });
+        old.label = ui('回答已推翻', 'Answer withdrawn');
+        old.links.push({ ...e, label: ui('推翻', 'Retraction') });
         answers.delete(e.part);
       }
       rows.push(row);
     }
-    if (answers.size >= (h.questions?.length || 1)) opening.label = '提出 · 已解';
-    else if (!h.events?.length && h.status === 'resolved' && (!historical || h.resolved <= through)) opening.label = '提出 · 旧记录未留答案';
+    if (answers.size >= (h.questions?.length || 1)) opening.label = ui('提出 · 已解', 'Raised · Resolved');
+    else if (!h.events?.length && h.status === 'resolved' && (!historical || h.resolved <= through)) opening.label = ui('提出 · 旧记录未留答案', 'Raised · Answer missing in legacy record');
   }
   for (const link of st.entityLinks ?? []) {
     if (link.origin.scene > through) continue;
-    rows.push({ kind: '事实', scene: link.origin.scene, label: link.type === 'place' ? '地点别名' : '物件别名',
-      title: link.name + ' · ' + link.alias, links: [{ ...link, label: '原文' }] });
+    rows.push({ kind: '事实', scene: link.origin.scene, label: link.type === 'place' ? ui('地点别名', 'Place alias') : ui('物件别名', 'Object alias'),
+      title: link.name + ' · ' + link.alias, links: [{ ...link, label: ui('原文', 'Source') }] });
   }
   for (const r of st.relations ?? []) {
     if (r.since > through || !r.evidence) continue;
     const past = r.until <= through;
     // 人物可能后来才用全名。回看时以当时的原文为准。
     const names = !historical || (r.evidence.includes(r.a) && r.evidence.includes(r.b));
-    rows.push({ kind: '事实', scene: r.since, label: past ? '关系已变 · 第 ' + r.until + ' 场' : '人物关系', past,
-      title: names ? r.a + '是' + r.b + '的' + r.relation : r.relation,
-      links: [{ origin: r.origin, evidence: r.evidence, label: '原文' }, ...(r.otherProofs ?? []).map((p) => ({ ...p, label: '另见' }))] });
+    rows.push({ kind: '事实', scene: r.since, label: past ? ui('关系已变 · 第 ', 'Relationship changed · Scene ') + r.until + ui(' 场', '') : ui('人物关系', 'Relationship'), past,
+      title: names ? r.a + ui('是', ' is ') + r.b + ui('的', '’s ') + r.relation : r.relation,
+      links: [{ origin: r.origin, evidence: r.evidence, label: ui('原文', 'Source') }, ...(r.otherProofs ?? []).map((p) => ({ ...p, label: ui('另见', 'Also in') }))] });
   }
   const description = (name, field, value, proof, until) => {
     if (!proof || !value || proof.origin.scene > through) return;
     const past = until?.origin.scene <= through;
-    const label = field === 'traits' ? '人物特征' : historical ? '当时状态' : '当前状态';
-    const links = [{ origin: proof.origin, evidence: proof.evidence, label: '原文' }];
-    if (past) links.push({ ...until, label: '变更' });
-    rows.push({ kind: '事实', scene: proof.origin.scene, label: past ? '旧' + (field === 'traits' ? '特征' : '状态') : label,
+    const label = field === 'traits' ? ui('人物特征', 'Traits') : historical ? ui('当时状态', 'Status then') : ui('当前状态', 'Current status');
+    const links = [{ origin: proof.origin, evidence: proof.evidence, label: ui('原文', 'Source') }];
+    if (past) links.push({ ...until, label: ui('变更', 'Change') });
+    rows.push({ kind: '事实', scene: proof.origin.scene, label: past ? ui('旧', 'Previous ') + (field === 'traits' ? ui('特征', 'traits') : ui('状态', 'status')) : label,
       title: historical && !proof.evidence.includes(name) ? value : name + ' · ' + value, past, links });
   };
   for (const old of st.priorDescriptions ?? []) description(old.name, old.field, old.value, old, old.until);
@@ -594,13 +895,13 @@ function plotRows(info, through = Infinity) {
   }
   for (const [i, f] of st.facts.entries()) {
     if (f.scene > through) continue;
-    const links = [{ origin: f.origin, evidence: f.evidence, label: '原文' }];
+    const links = [{ origin: f.origin, evidence: f.evidence, label: ui('原文', 'Source') }];
     const past = f.until?.scene <= through;
-    if (past) links.push({ origin: f.until, evidence: f.until.evidence, label: f.until.reason === 'retracted' ? '推翻' : '变更' });
-    let label = info.factLabels?.[i] ?? '旧记录';
-    if (!past) label = label.replace(/ · 第 \d+ 场起失效$/, '');
+    if (past) links.push({ origin: f.until, evidence: f.until.evidence, label: f.until.reason === 'retracted' ? ui('推翻', 'Retraction') : ui('变更', 'Change') });
+    let label = factCaption(f, info.factLabels?.[i] ?? ui('旧记录', 'Legacy record'));
+    if (!past) label = label.replace(/ · (?:第 \d+ 场起失效|Superseded in scene \d+)$/, '');
     if (historical && f.holder && !f.evidence?.includes(f.holder)) label = label.replace(f.holder + ' · ', '');
-    rows.push({ kind: (f.kind ? f.kind !== 'world' : !label.startsWith('旧记录')) ? '视角' : '事实', scene: f.scene,
+    rows.push({ kind: (f.kind ? f.kind !== 'world' : !label.startsWith(ui('旧记录', 'Legacy record'))) ? '视角' : '事实', scene: f.scene,
       title: f.text, label, past, links });
   }
   return rows.sort((a, b) => b.scene - a.scene);
@@ -658,21 +959,21 @@ function plotPane() {
   if (Number(plotThrough) > last) plotThrough = '';
   let rows = plotRows(book, Number(plotThrough) || Infinity);
   let trace = plotPaths(rows, plotActiveOnly);
-  const search = el('input', { id: 'plotSearch', type: 'search', placeholder: '搜人名、物件、场次或悬念编号', 'aria-label': '搜索剧情记录' });
+  const search = el('input', { id: 'plotSearch', type: 'search', placeholder: ui('搜人名、物件、场次或悬念编号', 'Name, object, scene or thread ID'), 'aria-label': ui('搜索剧情记录', 'Search plot records') });
   search.value = plotTerm;
   const through = el('input', { id: 'plotThrough', type: 'number', min: 1, max: last || 1, step: 1, placeholder: String(last),
-    value: plotThrough, disabled: !last, 'aria-label': '剧情截止场次' });
+    value: plotThrough, disabled: !last, 'aria-label': ui('剧情截止场次', 'Show plot through scene') });
   const active = el('input', { id: 'plotActive', type: 'checkbox', checked: plotActiveOnly });
-  const timeSlice = el('div', { class: 'mem-line time-slice' }, el('label', {}, '截至第', through, '场'),
-    el('button', { class: 'ghost small', onclick: () => { through.value = ''; through.oninput(); } }, '最新'),
-    el('label', {}, active, '隐藏已失效'));
+  const timeSlice = el('div', { class: 'mem-line time-slice' }, el('label', {}, ui('截至第', 'Through scene'), through, ui('场', '')),
+    el('button', { class: 'ghost small', onclick: () => { through.value = ''; through.oninput(); } }, ui('最新', 'Latest')),
+    el('label', {}, active, ui('隐藏已失效', 'Active only')));
   const kinds = el('div', { class: 'mem-line' });
   const list = el('div', { id: 'plotList' });
   const note = el('div', { class: 'sub', role: 'status' });
   const evidence = (row) => row.links.map((p) => evidenceLink(p.origin, p.evidence, p.label)).filter(Boolean);
   const trail = (row, forward) => {
     if (!trace(row, forward, 1).length) return null;
-    const title = forward ? '查看后果' : '追溯前因';
+    const title = forward ? ui('查看后果', 'Trace effects') : ui('追溯前因', 'Trace causes');
     const label = el('summary', {}, title);
     const more = el('details', { class: 'trail' }, label);
     more.ontoggle = () => {
@@ -688,7 +989,7 @@ function plotPane() {
         if (offset < path.length) more.append(el('button', { class: 'small', onclick: (event) => {
           event.currentTarget.remove();
           batch();
-        } }, '继续查看' + (forward ? '后果' : '前因')));
+        } }, ui('继续查看', 'Show more ') + (forward ? ui('后果', 'effects') : ui('前因', 'causes'))));
       };
       batch();
     };
@@ -696,28 +997,28 @@ function plotPane() {
   };
   const item = (row) => {
     return el('div', { class: 'item plot-item' },
-      el('div', { class: 'row' }, el('button', { class: 'ghost small', onclick: () => openScene(row.scene) }, '第 ' + row.scene + ' 场'),
+      el('div', { class: 'row' }, el('button', { class: 'ghost small', onclick: () => openScene(row.scene) }, ui('第 ', 'Scene ') + row.scene + ui(' 场', '')),
         row.id?.startsWith('H') ? el('span', { class: 'name' }, row.id) : null,
-        el('span', { class: row.past || row.label === '推翻' ? 'tag warn' : 'tag' }, row.label)),
+        el('span', { class: row.past || row.label === ui('推翻', 'Retraction') ? 'tag warn' : 'tag' }, row.label)),
       row.title ? el('div', { class: 'text' }, row.title) : null, ...evidence(row), trail(row, false), trail(row, true));
   };
   let limit = 40;
   function draw() {
     if (!through.validity.valid) {
-      note.textContent = '请填写 1 到 ' + last + ' 之间的场次。';
+      note.textContent = ui('请填写 1 到 ', 'Enter a scene number between 1 and ') + last + ui(' 之间的场次。', '.');
       list.replaceChildren();
       return;
     }
-    const terms = plotTerm.toLowerCase().replace(/第\s*(\d+)\s*场/g, '第$1场').trim().split(/\s+/).filter(Boolean);
+    const terms = plotTerm.toLowerCase().replace(/\bscene\s*(\d+)\b/g, '第$1场').replace(/第\s*(\d+)\s*场/g, '第$1场').trim().split(/\s+/).filter(Boolean);
     const found = rows.filter((r) => (!plotActiveOnly || !r.past)
       && (plotKind === '全部' || r.kind === plotKind) && (!terms.length || matchesPlot(r, terms)));
-    note.textContent = found.length ? '共 ' + found.length + ' 条，按场次倒序。点引文查看原稿。' : rows.length ? '没有匹配的剧情记录。' : '写完或导入后，已核实的记录会出现在这里。';
+    note.textContent = found.length ? ui('共 ', 'Matches · ') + found.length + ui(' 条，按场次倒序。点引文查看原稿。', '. Newest first. Select a quote to open the manuscript.') : rows.length ? ui('没有匹配的剧情记录。', 'No matching plot records.') : ui('写完或导入后，已核实的记录会出现在这里。', 'Verified records will appear after you write or import a scene.');
     list.replaceChildren(...found.slice(0, limit).map(item));
-    if (found.length > limit) list.append(el('button', { class: 'small', onclick: () => { limit += 40; draw(); } }, '继续往前看'));
-    for (const button of kinds.children) button.setAttribute('aria-pressed', String(button.textContent === plotKind));
+    if (found.length > limit) list.append(el('button', { class: 'small', onclick: () => { limit += 40; draw(); } }, ui('继续往前看', 'Show earlier records')));
+    for (const button of kinds.children) button.setAttribute('aria-pressed', String(button.value === plotKind));
   }
-  for (const k of ['全部', '因果', '悬念', '视角', '事实']) {
-    kinds.append(el('button', { class: 'small', onclick: () => { plotKind = k; limit = 40; draw(); } }, k));
+  for (const [k, en] of [['全部', 'All'], ['因果', 'Causes'], ['悬念', 'Threads'], ['视角', 'Perspectives'], ['事实', 'Facts']]) {
+    kinds.append(el('button', { class: 'small', value: k, onclick: () => { plotKind = k; limit = 40; draw(); } }, ui(k, en)));
   }
   search.oninput = () => { plotTerm = search.value; limit = 40; draw(); };
   through.oninput = () => {
@@ -736,62 +1037,62 @@ function renderPane() { keepFocus($('pane'), drawPane); }
 
 function drawPane() {
   const pane = $('pane');
-  if (!book) return pane.replaceChildren(el('div', { class: 'empty' }, '读取中…'));
+  if (!book) return pane.replaceChildren(el('div', { class: 'empty' }, ui('读取中…', 'Loading…')));
   const st = book.state;
   if (tab === 'scenes') {
     if (fullSearch.parentNode !== pane) pane.replaceChildren(fullSearch, sceneList);
-    if (!st.scenes.length) return sceneList.replaceChildren(el('div', { class: 'empty' }, '还没有任何一场。输入方向就能写第一场。'));
+    if (!st.scenes.length) return sceneList.replaceChildren(el('div', { class: 'empty' }, ui('还没有任何一场。输入方向就能写第一场。', 'No scenes yet. Enter a direction to draft your first scene.')));
     const stats = book.acceptance;
     const adoption = stats?.generated ? [el('details', { class: 'pane-hint' },
-      el('summary', {}, '作者采纳 ' + stats.accepted + ' 场 · 五场后仍保留 ' + stats.retained + ' 场'),
-      el('div', { class: 'sub' }, '当前书稿有 ' + stats.generated + ' 场由模型生成。' +
-        (stats.measured ? '其中 ' + stats.measured + ' 场有计时，生成共用 ' + (stats.measuredMs / 60000).toFixed(1) + ' 分钟。' : '') +
-        (stats.revisions ? '手改 ' + stats.revisions + ' 次，改动范围累计约 ' + stats.touched + ' 字。' : '') +
-        (stats.timedEdits ? '其中 ' + stats.timedEdits + ' 次保存了用时，编辑框内共 ' + Math.round(stats.editMs / 1000) + ' 秒。' : '')))] : [];
+      el('summary', {}, ui('作者采纳 ', 'Accepted · ') + stats.accepted + ui(' 场 · 五场后仍保留 ', ' · Kept after five scenes · ') + stats.retained + ui(' 场', '')),
+      el('div', { class: 'sub' }, ui('当前书稿有 ', 'Model-generated scenes · ') + stats.generated + ui(' 场由模型生成。', '. ') +
+        (stats.measured ? ui('其中 ', 'Timed scenes · ') + stats.measured + ui(' 场有计时，生成共用 ', '. Total generation time · ') + (stats.measuredMs / 60000).toFixed(1) + ui(' 分钟。', ' min. ') : '') +
+        (stats.revisions ? ui('手改 ', 'Manual edits · ') + stats.revisions + ui(' 次，改动范围累计约 ', '. Approximate characters changed · ') + stats.touched + ui(' 字。', '. ') : '') +
+        (stats.timedEdits ? ui('其中 ', 'Timed edits · ') + stats.timedEdits + ui(' 次保存了用时，编辑框内共 ', '. Active editing time · ') + Math.round(stats.editMs / 1000) + ui(' 秒。', ' s.') : '')))] : [];
     sceneList.replaceChildren(...adoption, ...[...st.scenes].reverse().map((s) => el('div', { class: 'item clickable', tabindex: '0', onclick: () => openScene(s.index), onkeydown: (e) => { if (e.key === 'Enter') openScene(s.index); } },
-      el('div', { class: 'row' }, el('span', { class: 'name' }, `第 ${s.index} 场`), el('span', { class: 'sub' }, `${num(s.chars)} 字`), ...sceneTags(s)),
-      s.direction ? el('div', { class: 'sub clamp', title: s.direction }, `${s.assist ? '要求' : '方向'}：${s.direction}`) : null,
+      el('div', { class: 'row' }, el('span', { class: 'name' }, ui(`第 ${s.index} 场`, `Scene ${s.index}`)), el('span', { class: 'sub' }, sceneSize(s)), ...sceneTags(s)),
+      s.direction ? el('div', { class: 'sub clamp', title: s.direction }, ui(`${s.assist ? '要求' : '方向'}：${s.direction}`, `${s.assist ? ui('要求', 'Request') : ui('方向', 'Direction')} · ${s.direction}`)) : null,
       el('div', { class: 'text clamp' }, s.summary))));
   } else if (tab === 'characters') {
-    if (!st.characters.length) return pane.replaceChildren(el('div', { class: 'empty' }, '还没有人物。'));
+    if (!st.characters.length) return pane.replaceChildren(el('div', { class: 'empty' }, ui('还没有人物。', 'No characters yet.')));
     pane.replaceChildren(...[...st.characters].sort((a, b) => b.lastScene - a.lastScene).map((c) => el('div', { class: 'item' },
-      el('div', { class: 'row' }, el('span', { class: 'name' }, c.name), c.aliases?.length ? el('span', { class: 'sub' }, `也叫${c.aliases.join('、')}`) : null, el('span', { class: 'sub' }, `第 ${c.firstScene}–${c.lastScene} 场`)),
+      el('div', { class: 'row' }, el('span', { class: 'name' }, c.name), c.aliases?.length ? el('span', { class: 'sub' }, ui(`也叫${c.aliases.join('、')}`, `Also known as ${c.aliases.join(ui('、', ', '))}`)) : null, el('span', { class: 'sub' }, ui(`第 ${c.firstScene}–${c.lastScene} 场`, `Scenes ${c.firstScene}–${c.lastScene}`))),
       c.traits ? el('div', { class: 'text' }, c.traits) : null,
-      c.traitsProof ? evidenceLink(c.traitsProof.origin, c.traitsProof.evidence, '人物依据') : null,
-      c.status ? el('div', { class: 'text' }, `现状：${c.status}`) : null,
-      c.statusProof ? evidenceLink(c.statusProof.origin, c.statusProof.evidence, '现状依据') : null)));
+      c.traitsProof ? evidenceLink(c.traitsProof.origin, c.traitsProof.evidence, ui('人物依据', 'Traits')) : null,
+      c.status ? el('div', { class: 'text' }, ui(`现状：${c.status}`, `Status · ${c.status}`)) : null,
+      c.statusProof ? evidenceLink(c.statusProof.origin, c.statusProof.evidence, ui('现状依据', 'Status')) : null)));
   } else if (tab === 'plot') {
     pane.replaceChildren(...plotPane());
   } else if (tab === 'hooks') {
     const open = st.hooks.filter((h) => h.status === 'open').sort((a, b) => b.opened - a.opened);
     const done = st.hooks.filter((h) => h.status === 'resolved');
     const item = (h) => el('div', { class: `item ${h.status}` },
-      el('div', { class: 'row' }, el('span', { class: 'name' }, h.id), el('span', { class: 'sub' }, h.status === 'open' ? `第 ${h.opened} 场埋下` : `第 ${h.opened} 场埋下，第 ${h.resolved} 场解决`),
+      el('div', { class: 'row' }, el('span', { class: 'name' }, h.id), el('span', { class: 'sub' }, h.status === 'open' ? ui(`第 ${h.opened} 场埋下`, `Opened in scene ${h.opened}`) : ui(`第 ${h.opened} 场埋下，第 ${h.resolved} 场解决`, `Opened in scene ${h.opened}, resolved in ${h.resolved}`)),
         el('span', { class: 'grow' }), removeButton('hook', h)),
       el('div', { class: 'text' }, h.text),
-      evidenceLink(h.origin, h.evidence, '埋下'), hookHistory(h),
+      evidenceLink(h.origin, h.evidence, ui('埋下', 'First clue')), hookHistory(h),
       h.status !== 'open' ? null : el('div', { class: 'mem-line' },
-        el('button', { class: 'small ghost', onclick: () => focusHook(h, false) }, '加入主线'),
-        el('button', { class: 'small ghost', onclick: () => focusHook(h, true) }, '暂不揭晓')));
+        el('button', { class: 'small ghost', onclick: () => focusHook(h, false) }, ui('加入主线', 'Advance')),
+        el('button', { class: 'small ghost', onclick: () => focusHook(h, true) }, ui('暂不揭晓', 'Hold'))));
     pane.replaceChildren(...[
       recordNoteEl('hook'),
-      st.hooks.length ? el('div', { class: 'pane-hint' }, '记错的、不想要的可以删掉：规划和写作不再用它。') : null,
-      ...(open.length ? open.map(item) : [el('div', { class: 'empty' }, '没有未解决的悬念。')]),
-      ...(done.length ? [el('div', { class: 'section-title' }, `已解决（${done.length}）`), ...done.map(item)] : []),
+      st.hooks.length ? el('div', { class: 'pane-hint' }, ui('记错的、不想要的可以删掉：规划和写作不再用它。', 'Remove a thread to leave it out of planning and drafting.')) : null,
+      ...(open.length ? open.map(item) : [el('div', { class: 'empty' }, ui('没有未解决的悬念。', 'No open threads.'))]),
+      ...(done.length ? [el('div', { class: 'section-title' }, ui(`已解决（${done.length}）`, `Resolved (${done.length})`)), ...done.map(item)] : []),
       removedList('hook'),
     ].filter(Boolean));
   } else if (tab === 'facts') {
     pane.replaceChildren(...[
       recordNoteEl('fact'),
       st.entityLinks?.length ? el('details', { class: 'item' },
-        el('summary', {}, '地点与物件别名 · ' + st.entityLinks.length),
+        el('summary', {}, ui('地点与物件别名 · ', 'Place and object aliases · ') + st.entityLinks.length),
         ...st.entityLinks.map((e) => evidenceLink(e.origin, e.evidence, e.name + ' / ' + e.alias))) : null,
-      st.facts.length ? el('div', { class: 'pane-hint' }, '记错的可以删掉：规划、写作和一致性检查不再把它当前文。正文里写错的地方不会跟着改。') : null,
+      st.facts.length ? el('div', { class: 'pane-hint' }, ui('记错的可以删掉：规划、写作和一致性检查不再把它当前文。正文里写错的地方不会跟着改。', 'Removing a fact excludes it from planning, drafting and consistency checks. The manuscript stays intact.')) : null,
       ...(st.facts.length ? [...st.facts].reverse().map((f, i) => el('div', { class: 'item' },
-        el('div', { class: 'row' }, el('span', { class: 'sub grow' }, '第 ' + f.scene + ' 场 · ' + (book.factLabels?.[st.facts.length - 1 - i] ?? '旧记录')), removeButton('fact', f)),
+        el('div', { class: 'row' }, el('span', { class: 'sub grow' }, ui('第 ', 'Scene ') + f.scene + ui(' 场 · ', ' · ') + factCaption(f, book.factLabels?.[st.facts.length - 1 - i] ?? ui('旧记录', 'Legacy record'))), removeButton('fact', f)),
         el('div', { class: 'text' }, f.text), evidenceLink(f.origin, f.evidence),
-        f.until ? evidenceLink(f.until, f.until.evidence, '变更') : null))
-        : [el('div', { class: 'empty' }, '还没有事实或人物认知记录。')]),
+        f.until ? evidenceLink(f.until, f.until.evidence, ui('变更', 'Change')) : null))
+        : [el('div', { class: 'empty' }, ui('还没有事实或人物认知记录。', 'No facts or character knowledge yet.'))]),
       removedList('fact'),
     ].filter(Boolean));
   } else if (tab === 'relations') {
@@ -799,10 +1100,10 @@ function drawPane() {
   } else {
     const doc = docEditor;
     pane.replaceChildren(...[
-      doc('intent', '作者意图', '这本书长期要写成什么：题材、基调、主线、结局方向。每一场的规划、写作和一致性检查都会参考它。'),
-      doc('genre', '题材约定', '这本书是什么题材、不能出现什么。规划、写作和一致性检查都以它为准，不随前文变。留空的话，写下一场之前会根据作者意图和开头自动写一句。'),
+      doc('intent', ui('作者意图', 'Author’s intent'), ui('这本书长期要写成什么：题材、基调、主线、结局方向。每一场的规划、写作和一致性检查都会参考它。', 'Describe the genre, tone, main story and ending. The model uses these notes to plan, draft and check each scene.')),
+      doc('genre', ui('题材约定', 'Genre rules'), ui('这本书是什么题材、不能出现什么。规划、写作和一致性检查都以它为准，不随前文变。留空的话，写下一场之前会根据作者意图和开头自动写一句。', 'Define what belongs in this world and what cannot happen. Leave this blank to infer rules from your opening and intent before drafting.')),
       genreCheckPanel(),
-      doc('focus', '当前重点', '最近几场的注意力放在哪里，随时可以改。也可以在对话里用 /focus 修改。'),
+      doc('focus', ui('当前重点', 'Current focus'), ui('最近几场的注意力放在哪里，随时可以改。也可以在对话里用 /focus 修改。', 'Where should the next few scenes go? You can also use /focus in the chat.')),
       focusDoneNote(),
       ...lorePane(),
     ].filter(Boolean));
@@ -826,22 +1127,22 @@ function recordRef(kind, it) {
   return kind === 'fact' ? { scene: index, text: it.text, revision, ...(it.kind ? { perspective: it.kind, holder: it.holder ?? null } : {}) }
     : { id: it.id, opened: index, text: it.text, evidence: it.evidence ?? null, revision };
 }
-const recordName = (kind, it) => (kind === 'fact' ? `事实：${it.text}` : `悬念 ${it.id}：${it.text}`);
+const recordName = (kind, it) => (kind === 'fact' ? ui(`事实：${it.text}`, `fact “${it.text}”`) : ui(`悬念 ${it.id}：${it.text}`, `thread ${it.id} “${it.text}”`));
 
 async function changeRecord(op, kind, it, where, ref) {
   if (performance.now() < recordQuietUntil) return;
   recordQuietUntil = Infinity;
-  const did = op === 'remove' ? '删掉' : '放回去';
+  const did = op === 'remove' ? ui('删掉', 'remove') : ui('放回去', 'restore');
   let note;
   try {
     const r = await post('/api/removed', { op, kind, ...ref });
     const data = await r.json().catch(() => ({}));
-    if (r.status === 404) note = { error: `没${did}：请重启正在运行的 nh serve，再刷新网页。` };
-    else if (!r.ok) note = { error: `没${did}：${data.error ?? `HTTP ${r.status}`}` };
+    if (r.status === 404) note = { error: ui(`没${did}：请重启正在运行的 nh serve，再刷新网页。`, `Could not ${did}. Restart nh serve and refresh the page.`) };
+    else if (!r.ok) note = { error: ui(`没${did}：${data.error ?? `HTTP ${r.status}`}`, `Could not ${did} · ${wireText(data.error) ?? `HTTP ${r.status}`}`) };
     else if (op === 'remove') note = { item: it, ref };
-    else note = { text: `已放回${recordName(kind, it)}${data.id && data.id !== it.id ? `（原来的编号已经给了别的悬念，现在是 ${data.id}）` : ''}` };
+    else note = { text: ui(`已放回${recordName(kind, it)}${data.id && data.id !== it.id ? `（原来的编号已经给了别的悬念，现在是 ${data.id}）` : ''}`, `Restored ${recordName(kind, it)}${data.id && data.id !== it.id ? ui(`（原来的编号已经给了别的悬念，现在是 ${data.id}）`, ` (ID changed to ${data.id} because the previous ID is in use)`) : ''}`) };
   } catch {
-    note = { error: `没${did}：连不上服务` };
+    note = { error: ui(`没${did}：连不上服务`, `Could not ${did}. Cannot reach the server.`) };
   }
   recordNote = { kind, where, ...note };
   if (!await refresh()) renderPane();
@@ -853,13 +1154,13 @@ function removeButton(kind, it, where) {
     it = book.state.hooks.find((h) => h.id === it.id && h.opened === it.opened && h.text === it.text) ?? it;
   }
   const ref = recordRef(kind, it);
-  return el('button', { type: 'button', class: 'small', 'data-busy': true, disabled: busy, title: '写作和检查不再用这一条；删错了可以放回去',
-    onclick: () => changeRecord('remove', kind, it, where, ref) }, '删掉');
+  return el('button', { type: 'button', class: 'small', 'data-busy': true, disabled: busy, title: ui('写作和检查不再用这一条；删错了可以放回去', 'Exclude from drafting and checks. You can restore this later.'),
+    onclick: () => changeRecord('remove', kind, it, where, ref) }, ui('删掉', 'Remove'));
 }
 
 function putBackButton(kind, it, where, ref = recordRef(kind, it)) {
   return el('button', { type: 'button', class: 'small', 'data-busy': true, disabled: busy,
-    onclick: () => changeRecord('putBack', kind, it, where, ref) }, '放回去');
+    onclick: () => changeRecord('putBack', kind, it, where, ref) }, ui('放回去', 'Restore'));
 }
 
 /** 面板顶上的一行：刚删掉了什么（可以马上放回去），或者没删成的原因。“事实”“悬念”两页按 kind 显示，题材检查那一栏按 where 显示 */
@@ -873,7 +1174,7 @@ function recordNoteEl(kind, where) {
     : book.state.removed?.hooks.some((h) => h.id === it.id && h.opened === it.opened && h.text === it.text && h.evidence === it.evidence));
   if (!still || recordRef(n.kind, it).revision !== n.ref.revision) return null;
   return el('div', { class: 'record-note', role: 'status' },
-    el('span', { class: 'said' }, `已删掉${recordName(n.kind, it)}`),
+    el('span', { class: 'said' }, ui(`已删掉${recordName(n.kind, it)}`, `Removed ${recordName(n.kind, it)}`)),
     putBackButton(n.kind, it, where, n.ref));
 }
 
@@ -882,14 +1183,14 @@ function removedList(kind) {
   const items = (kind === 'fact' ? book.state.removed?.facts : book.state.removed?.hooks) ?? [];
   if (!items.length) return null;
   return el('details', { class: 'removed-list', open: removedOpen[kind], ontoggle: (e) => { removedOpen[kind] = e.target.open; } },
-    el('summary', {}, `删掉的（${items.length}）：写作和检查不再用，可以放回去`),
+    el('summary', {}, ui(`删掉的（${items.length}）：写作和检查不再用，可以放回去`, `Removed (${items.length}) · Restore to include in writing and checks`)),
     ...[...items].reverse().map((it) => el('div', { class: 'item' },
       el('div', { class: 'row' },
-        el('span', { class: 'sub' }, kind === 'fact' ? `第 ${it.scene} 场` : `${it.id}｜第 ${it.opened} 场埋下${it.status === 'resolved' ? `，第 ${it.resolved} 场解决` : ''}`),
+        el('span', { class: 'sub' }, kind === 'fact' ? ui(`第 ${it.scene} 场`, `Scene ${it.scene}`) : ui(`${it.id}｜第 ${it.opened} 场埋下${it.status === 'resolved' ? `，第 ${it.resolved} 场解决` : ''}`, `${it.id} · Opened in scene ${it.opened}${it.status === 'resolved' ? ui(`，第 ${it.resolved} 场解决`, `, resolved in scene ${it.resolved}`) : ''}`)),
         el('span', { class: 'grow' }),
         putBackButton(kind, it)),
       el('div', { class: 'text' }, it.text),
-      kind === 'hook' && it.evidence ? el('div', { class: 'sub' }, `原文：“${it.evidence}”`) : null)));
+      kind === 'hook' && it.evidence ? el('div', { class: 'sub' }, ui(`原文：“${it.evidence}”`, `Source · “${it.evidence}”`)) : null)));
 }
 
 /** 一份控制文档的编辑框：没保存的修改存在 docDrafts 里，面板重画也不会丢。 */
@@ -901,17 +1202,17 @@ function docEditor(which, label, hint) {
   const note = el('span');
   const count = el('span', { class: 'chars' });
   const save = el('button', { id: `save-${which}`, type: 'button', disabled: savingDocs.has(which),
-    onclick: () => saveDoc(which, ta, note, save, docDrafts[which] === null ? saved : docBases[which] ?? undefined) }, '保存');
+    onclick: () => saveDoc(which, ta, note, save, docDrafts[which] === null ? saved : docBases[which] ?? undefined) }, ui('保存', 'Save'));
   // 别处改过时照旧保存只会再被拒一次：“保存”收起来（Cmd/Ctrl+Enter 也不存），换成两个明确的选择
   const conflict = docConflict(which) ? docConflictBox(which, ta, note) : null;
   const update = () => {
     const n = ta.value.trim().length;
     // 词条整份文件没有字数上限：提到的才放进提示词，上限是按每次调用算的
-    count.textContent = limit === undefined ? `${num(n)} 字` : `${num(n)} / ${num(limit)} 字`;
+    count.textContent = limit === undefined ? ui(`${num(n)} 字`, `${num(n)} chars`) : ui(`${num(n)} / ${num(limit)} 字`, `${num(n)} / ${num(limit)} chars`);
     count.classList.toggle('over', n > limit);
-    count.title = n > limit ? (which === 'focus' ? `规划只放得下 ${limit} 字左右：先去掉已经做到的行，还放不下就截掉末尾` : `写作时只用前 ${limit} 字左右，后面的用不上`) : '';
+    count.title = n > limit ? (which === 'focus' ? ui(`规划只放得下 ${limit} 字左右：先去掉已经做到的行，还放不下就截掉末尾`, `Planning uses about ${limit} characters. Completed items go first, then the list is trimmed from the end.`) : ui(`写作时只用前 ${limit} 字左右，后面的用不上`, `Only the first ${limit} characters are used for drafting.`)) : '';
     const dirty = docDrafts[which] !== null && docDrafts[which] !== saved;
-    note.textContent = dirty ? '未保存' : docNotes[which];
+    note.textContent = dirty ? ui('未保存', 'Unsaved') : docNotes[which];
     note.className = dirty ? 'dirty' : '';
     if (conflict) {
       conflict.hidden = !docConflict(which);
@@ -928,18 +1229,18 @@ function docEditor(which, label, hint) {
 function docConflictBox(which, ta, note) {
   // 下面给作者看的、和覆盖时当基准的是同一份：之后又在别处改过的话，还是会被拦下来，不会盖掉他没见过的内容
   const current = book[which] ?? '';
-  const overwrite = el('button', { id: `overwrite-${which}`, type: 'button', class: 'small', disabled: savingDocs.has(which), onclick: () => saveDoc(which, ta, note, overwrite, current) }, '用我的覆盖');
+  const overwrite = el('button', { id: `overwrite-${which}`, type: 'button', class: 'small', disabled: savingDocs.has(which), onclick: () => saveDoc(which, ta, note, overwrite, current) }, ui('用我的覆盖', 'Overwrite with mine'));
   const discard = el('button', { type: 'button', class: 'small', onclick: async () => {
-    if (savingDocs.has(which) || !confirm('放弃这份文档里还没保存的修改？')) return;
+    if (savingDocs.has(which) || !confirm(ui('放弃这份文档里还没保存的修改？', 'Discard unsaved changes to this document?'))) return;
     docDrafts[which] = null;
     docBases[which] = null;
     docNotes[which] = '';
     if (!await refresh()) renderPane();
-  } }, '放弃我的修改，看现在保存的');
+  } }, ui('放弃我的修改，看现在保存的', 'Discard mine and load saved text'));
   return el('div', { class: 'doc-conflict', role: 'status' },
-    el('div', {}, '这份文档在别处改过，没有保存。你的修改还在上面的框里。“别处”可能是另一个标签页、直接改的文件，也可能是 /focus 或者自动写的题材约定。'),
+    el('div', {}, ui('这份文档在别处改过，没有保存。你的修改还在上面的框里。“别处”可能是另一个标签页、直接改的文件，也可能是 /focus 或者自动写的题材约定。', 'Another tab or an edit to the file changed these notes. The /focus command and automatic genre rules can also change them. Your unsaved edits are still above.')),
     el('div', { class: 'choices' }, overwrite, discard),
-    el('details', {}, el('summary', {}, '现在保存的内容'), el('div', { class: 'saved-now' }, current || '（现在是空的）')));
+    el('details', {}, el('summary', {}, ui('现在保存的内容', 'Saved text')), el('div', { class: 'saved-now' }, current || ui('（现在是空的）', '(Empty)'))));
 }
 
 // ---------- 词条 ----------
@@ -948,19 +1249,19 @@ let loreListOpen = false;
 /** 作者写定的专业词、自造词和情境的写法。下面列的是保存下来的那一份解析出来的结果（解析在服务端，见 src/lore.ts）。 */
 function lorePane() {
   const info = book.loreInfo ?? { entries: [], problems: [] };
-  const out = [docEditor('lore', '词条',
-    `专业词、自造词和情境该怎么写，由你写定：小模型遇到不懂的词会自己编，写在这里它才有依据。每条以“## 名称”开头；“触发：”写方向和正文里提到哪些词时要用这一条，用顿号隔开，名称本身不用再写；“写法：”不超过 ${book.limits.loreText ?? 150} 字；“不能同段出现：”可以不写，写了以后，它和触发词出现在同一段，这一版就会重写。模型只有在提到触发词时才看得到这一条：容易写错的场合里会先出现的词也要写上，比如“金花”这一条写上“黄斑、受潮”。`)];
-  if (info.problems.length) out.push(el('div', { class: 'lore-problems' }, ...info.problems.map((p) => el('div', {}, p))));
+  const out = [docEditor('lore', ui('词条', 'Glossary'),
+    ui(`专业词、自造词和情境该怎么写，由你写定：小模型遇到不懂的词会自己编，写在这里它才有依据。每条以“## 名称”开头；“触发：”写方向和正文里提到哪些词时要用这一条，用顿号隔开，名称本身不用再写；“写法：”不超过 ${book.limits.loreText ?? 150} 字；“不能同段出现：”可以不写，写了以后，它和触发词出现在同一段，这一版就会重写。模型只有在提到触发词时才看得到这一条：容易写错的场合里会先出现的词也要写上，比如“金花”这一条写上“黄斑、受潮”。`, `Start each entry with “## Name”. Use “Triggers:” for comma-separated terms that bring this entry into context. The name itself is included. Describe how to use it under “Description:” in up to ${book.limits.loreText ?? 150} characters. Optionally list terms under “Avoid:” to trigger a rewrite when they share a paragraph with a trigger.`))];
+  if (info.problems.length) out.push(el('div', { class: 'lore-problems' }, ...info.problems.map((p) => el('div', {}, wireText(p)))));
   if (!info.entries.length) return out;
   // 保存下来的那一份解析成了什么：作者可以对一下是不是自己的意思
   out.push(el('details', { class: 'lore-list', open: loreListOpen, ontoggle: (e) => { loreListOpen = e.target.open; } },
-    el('summary', {}, `已经生效 ${info.entries.length} 条：方向、计划或正文里提到触发词时才放进提示词，一次最多放 ${book.limits.lore ?? 600} 字`),
+    el('summary', {}, ui(`已经生效 ${info.entries.length} 条：方向、计划或正文里提到触发词时才放进提示词，一次最多放 ${book.limits.lore ?? 600} 字`, `Active entries (${info.entries.length}) · A trigger in your direction, plan or text includes the entry, up to ${book.limits.lore ?? 600} characters per prompt.`)),
     ...info.entries.map((e) => {
       const others = e.triggers.filter((t) => t !== e.name);
       return el('div', { class: 'item' },
-        el('div', { class: 'row' }, el('span', { class: 'name' }, e.name), others.length ? el('span', { class: 'sub' }, `也写作：${others.join('、')}`) : null),
+        el('div', { class: 'row' }, el('span', { class: 'name' }, e.name), others.length ? el('span', { class: 'sub' }, ui(`也写作：${others.join('、')}`, `Other triggers · ${others.join(ui('、', ', '))}`)) : null),
         el('div', { class: 'text' }, e.text),
-        e.avoid.length ? el('div', { class: 'sub' }, `不能同段出现：${e.avoid.join('、')}`) : null);
+        e.avoid.length ? el('div', { class: 'sub' }, ui(`不能同段出现：${e.avoid.join('、')}`, `Avoid in the same paragraph · ${e.avoid.join(ui('、', ', '))}`)) : null);
     })));
   return out;
 }
@@ -977,27 +1278,27 @@ function relationsPane() {
   const drafted = authoredLines(draft);
   const all = book.state.relations;
   const current = all.filter((r) => r.until == null).sort((x, y) => y.since - x.since);
-  const out = [docEditor('relations', '作者写定的人物关系', '一行一条，比如“周叙是林晚的表哥，林晚还不知道”。规划、写作和一致性检查都以这里为准；这里写到的两个人，写作时不再从正文里记他们的关系。不用写全：没写到的，写作时会从正文里记下来，列在下面。')];
-  if (!book.relationsOn) out.push(el('div', { class: 'gcheck' }, el('div', { class: 'gc-stale' }, '这本书的 book.json 里 relations 是 false：写作时不记也不用人物关系。')));
+  const out = [docEditor('relations', ui('作者写定的人物关系', 'Relationships you define'), ui('一行一条，比如“周叙是林晚的表哥，林晚还不知道”。规划、写作和一致性检查都以这里为准；这里写到的两个人，写作时不再从正文里记他们的关系。不用写全：没写到的，写作时会从正文里记下来，列在下面。', 'Enter one per line, e.g. “Lin doesn’t know that Ben is her cousin.” These notes take precedence during planning, writing and checks. The model tracks other relationships below.'))];
+  if (!book.relationsOn) out.push(el('div', { class: 'gcheck' }, el('div', { class: 'gc-stale' }, ui('这本书的 book.json 里 relations 是 false：写作时不记也不用人物关系。', 'Relationship tracking is off. Set relations to true in book.json to use it.'))));
   if (!current.length) {
-    out.push(el('div', { class: 'empty' }, '还没有从正文里记下人物关系。'));
+    out.push(el('div', { class: 'empty' }, ui('还没有从正文里记下人物关系。', 'No relationships found in the manuscript yet.')));
     return out;
   }
-  out.push(el('div', { class: 'section-title' }, `从正文里记下的（${current.length}）：觉得对就点“写定”，写错了就在上面写下正确的，写作时会用你写的`));
+  out.push(el('div', { class: 'section-title' }, ui(`从正文里记下的（${current.length}）：觉得对就点“写定”，写错了就在上面写下正确的，写作时会用你写的`, `From the manuscript (${current.length}) · Keep a relationship or write your correction above.`)));
   for (const r of current) {
     const history = all.filter((x) => x !== r && sameDirection(x, r.a, r.b) && x.until != null).sort((x, y) => x.since - y.since);
-    const line = `${r.a}是${r.b}的${r.relation}`;
+    const line = (book.language === 'en' ? `${r.a} is ${r.b}’s ${r.relation}` : `${r.a}是${r.b}的${r.relation}`);
     const covered = authored.find((l) => l.includes(r.a) && l.includes(r.b));
     const inDraft = drafted.find((l) => l.includes(r.a) && l.includes(r.b));
     out.push(el('div', { class: 'item' },
-      el('div', { class: 'row' }, el('span', { class: 'name' }, `${r.a} → ${r.b}`), el('span', { class: 'sub' }, `第 ${r.since} 场起`), el('span', { class: 'grow' }),
-        covered ? el('span', { class: 'tag' }, '作者写过，用作者的')
-          : inDraft ? el('span', { class: 'sub' }, '已在草稿里')
-            : el('button', { type: 'button', class: 'small', onclick: () => addToRelations(line) }, '写定')),
+      el('div', { class: 'row' }, el('span', { class: 'name' }, `${r.a} → ${r.b}`), el('span', { class: 'sub' }, ui(`第 ${r.since} 场起`, `Since scene ${r.since}`)), el('span', { class: 'grow' }),
+        covered ? el('span', { class: 'tag' }, ui('作者写过，用作者的', 'Using your note'))
+          : inDraft ? el('span', { class: 'sub' }, ui('已在草稿里', 'In draft'))
+            : el('button', { type: 'button', class: 'small', onclick: () => addToRelations(line) }, ui('写定', 'Keep'))),
       el('div', { class: 'text' }, r.relation),
-      ...history.map((x) => el('div', { class: 'sub' }, `之前：${x.relation}（第 ${x.since}–${x.until - 1} 场）`)),
-      r.origin ? evidenceLink(r.origin, r.evidence) : r.evidence ? el('div', { class: 'sub' }, `原文：“${r.evidence}”`) : null,
-      ...(r.otherProofs ?? []).map((p) => evidenceLink(p.origin, p.evidence, '另见'))));
+      ...history.map((x) => el('div', { class: 'sub' }, ui(`之前：${x.relation}（第 ${x.since}–${x.until - 1} 场）`, `Previously ${x.relation} (scenes ${x.since}–${x.until - 1})`))),
+      r.origin ? evidenceLink(r.origin, r.evidence) : r.evidence ? el('div', { class: 'sub' }, ui(`原文：“${r.evidence}”`, `Source · “${r.evidence}”`)) : null,
+      ...(r.otherProofs ?? []).map((p) => evidenceLink(p.origin, p.evidence, ui('另见', 'Also in')))));
   }
   return out;
 }
@@ -1018,10 +1319,10 @@ let gcFactsOpen = false;
 function genreCheckPanel() {
   const r = book.genreCheck;
   const run = el('button', { type: 'button', class: 'small', 'data-busy': true, disabled: busy || !book.state.scenes.length, onclick: () => act('/genre-check') },
-    r ? '重新检查' : '检查全书');
+    r ? ui('重新检查', 'Check again') : ui('检查全书', 'Check book'));
   const box = el('div', { class: 'doc gcheck' },
-    el('div', { class: 'gc-head' }, el('label', {}, '题材检查'), run),
-    el('div', { class: 'hint' }, '按题材约定回头查已经写好的场次、未解决的悬念和事实。正文和约定都没变的场次沿用上次的结果，写了新的几场再查，只会查新的。也可以在对话里用 /genre-check 14-22 只查几场。'));
+    el('div', { class: 'gc-head' }, el('label', {}, ui('题材检查', 'Genre check')), run),
+    el('div', { class: 'hint' }, ui('按题材约定回头查已经写好的场次、未解决的悬念和事实。正文和约定都没变的场次沿用上次的结果，写了新的几场再查，只会查新的。也可以在对话里用 /genre-check 14-22 只查几场。', 'Check scenes, open threads and facts against the genre rules. Unchanged scenes reuse previous results. Type /genre-check 14-22 to check a range.')));
   if (!r) return box;
 
   const v = (s) => s.findings.filter((f) => f.kind === '违反').length;
@@ -1033,56 +1334,56 @@ function genreCheckPanel() {
   const uncounted = r.scenes.filter((s) => !s.error && !s.findings.length && s.dropped > 0);
   const hooks = r.threads.filter((t) => t.kind === 'hook');
   const facts = r.threads.filter((t) => t.kind === 'fact');
-  const when = new Date(r.checkedAt).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const when = new Date(r.checkedAt).toLocaleString(ui('zh-CN', 'en-US'), { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   // 这一次还在查（别的标签页发起的，或者查到一半刷新了页面）：读到的结果也带着 partial，但不是“上次没查完”
   const checking = busy && String(busyLabel).startsWith('题材检查');
-  box.append(el('div', { class: 'gc-summary' }, `${when} 查过 ${r.scenes.length} 场`,
-    r.partial ? el('span', { class: 'tag warn' }, checking ? '检查中' : '没查完') : null,
+  box.append(el('div', { class: 'gc-summary' }, ui(`${when} 查过 ${r.scenes.length} 场`, `${when} · Checked ${r.scenes.length} scenes`),
+    r.partial ? el('span', { class: 'tag warn' }, checking ? ui('检查中', 'Checking') : ui('没查完', 'Unfinished')) : null,
     // 没查完的时候不说“没有场次超出约定”：那只是查到的这一部分
-    incomplete.length ? el('span', { class: 'tag warn' }, incomplete.length + ' 场没查全') : null,
-    r.scenes.length && (violations.length || (!r.partial && !incomplete.length && !r.outdated)) ? el('span', { class: `tag ${violations.length ? 'bad' : 'good'}` }, violations.length ? `${violations.length} 场超出约定` : '没有场次超出约定') : null,
-    doubtful.length ? el('span', { class: 'tag warn' }, `${doubtful.length} 场存疑`) : null,
-    uncounted.length ? el('span', { class: 'tag warn' }, `${uncounted.length} 场有没计入的`) : null,
-    hooks.length ? el('span', { class: 'tag bad' }, `悬念 ${hooks.length} 条`) : null,
-    facts.length ? el('span', { class: 'tag bad' }, `事实 ${facts.length} 条`) : null));
-  if (r.partial) box.append(el('div', { class: 'gc-stale' }, checking ? '正在检查，下面是已经查到的部分。' : '上次检查没有查完，下面是已经查到的部分；再查一次会接着查。'));
-  if (r.genre !== (book.genreUsed ?? book.genre)) box.append(el('div', { class: 'gc-stale' }, '查完以后题材约定改过，结果可能过时了，再查一次就好。'));
-  if (r.outdated) box.append(el('div', { class: 'gc-stale' }, '书稿改过，已略去失效的结果。重新检查可以查到改写后的内容。'));
+    incomplete.length ? el('span', { class: 'tag warn' }, incomplete.length + ui(' 场没查全', ' incomplete')) : null,
+    r.scenes.length && (violations.length || (!r.partial && !incomplete.length && !r.outdated)) ? el('span', { class: `tag ${violations.length ? 'bad' : 'good'}` }, violations.length ? ui(`${violations.length} 场超出约定`, `Outside genre · ${violations.length}`) : ui('没有场次超出约定', 'No genre conflicts')) : null,
+    doubtful.length ? el('span', { class: 'tag warn' }, ui(`${doubtful.length} 场存疑`, `Uncertain · ${doubtful.length}`)) : null,
+    uncounted.length ? el('span', { class: 'tag warn' }, ui(`${uncounted.length} 场有没计入的`, `Excluded findings · ${uncounted.length} scenes`)) : null,
+    hooks.length ? el('span', { class: 'tag bad' }, ui(`悬念 ${hooks.length} 条`, `Threads · ${hooks.length}`)) : null,
+    facts.length ? el('span', { class: 'tag bad' }, ui(`事实 ${facts.length} 条`, `Facts · ${facts.length}`)) : null));
+  if (r.partial) box.append(el('div', { class: 'gc-stale' }, checking ? ui('正在检查，下面是已经查到的部分。', 'Check in progress. Partial results below.') : ui('上次检查没有查完，下面是已经查到的部分；再查一次会接着查。', 'Partial results. Run again to resume the check.')));
+  if (r.genre !== (book.genreUsed ?? book.genre)) box.append(el('div', { class: 'gc-stale' }, ui('查完以后题材约定改过，结果可能过时了，再查一次就好。', 'Genre rules have changed. Run the check again.')));
+  if (r.outdated) box.append(el('div', { class: 'gc-stale' }, ui('书稿改过，已略去失效的结果。重新检查可以查到改写后的内容。', 'The manuscript changed. Outdated results are hidden. Run a new check to include revised scenes.')));
   const note = recordNoteEl(null, 'gc');
   if (note) box.append(note);
 
-  const sceneItem = (s) => el('div', { class: 'item clickable', tabindex: '0', title: '打开这一场', onclick: () => openScene(s.index), onkeydown: (e) => { if (e.key === 'Enter') openScene(s.index); } },
-    el('div', { class: 'row' }, el('span', { class: 'name' }, `第 ${s.index} 场`),
-      v(s) ? el('span', { class: 'tag bad' }, `超出 ${v(s)} 处`) : null,
-      s.findings.length - v(s) ? el('span', { class: 'tag warn' }, `存疑 ${s.findings.length - v(s)} 处`) : null,
-      s.error ? el('span', { class: 'tag warn' }, '没查成') : null,
-      s.truncated ? el('span', { class: 'tag warn' }, '只查了开头，需重查') : null),
+  const sceneItem = (s) => el('div', { class: 'item clickable', tabindex: '0', title: ui('打开这一场', 'Open this scene'), onclick: () => openScene(s.index), onkeydown: (e) => { if (e.key === 'Enter') openScene(s.index); } },
+    el('div', { class: 'row' }, el('span', { class: 'name' }, ui(`第 ${s.index} 场`, `Scene ${s.index}`)),
+      v(s) ? el('span', { class: 'tag bad' }, ui(`超出 ${v(s)} 处`, `Conflicts · ${v(s)}`)) : null,
+      s.findings.length - v(s) ? el('span', { class: 'tag warn' }, ui(`存疑 ${s.findings.length - v(s)} 处`, `Uncertain · ${s.findings.length - v(s)}`)) : null,
+      s.error ? el('span', { class: 'tag warn' }, ui('没查成', 'Check failed')) : null,
+      s.truncated ? el('span', { class: 'tag warn' }, ui('只查了开头，需重查', 'Only the opening was checked. Retry.')) : null),
     ...s.findings.map((f) => el('div', { class: 'text' }, `${f.kind === '违反' ? '✗' : '?'} “${f.evidence}”——${f.reason}`)),
-    s.dropped > 0 ? el('div', { class: 'sub' }, `（模型另提了 ${s.dropped} 条，引用在正文里找不到或者重复，没有计入）`) : null);
-  if (bad.length) box.append(el('div', { class: 'section-title' }, incomplete.length ? '超出约定或没查全的场次' : `超出约定的场次（${bad.length}）`), ...bad.map(sceneItem));
-  if (doubtful.length) box.append(el('details', {}, el('summary', {}, `只有存疑的场次（${doubtful.length}）`), ...doubtful.map(sceneItem)));
-  if (uncounted.length) box.append(el('details', {}, el('summary', {}, `模型提过、但没有计入的场次（${uncounted.length}）：可以打开自己看一眼`), ...uncounted.map(sceneItem)));
+    s.dropped > 0 ? el('div', { class: 'sub' }, ui(`（模型另提了 ${s.dropped} 条，引用在正文里找不到或者重复，没有计入）`, `${s.dropped} other findings had duplicate or missing quotes.`)) : null);
+  if (bad.length) box.append(el('div', { class: 'section-title' }, incomplete.length ? ui('超出约定或没查全的场次', 'Scenes with conflicts or incomplete checks') : ui(`超出约定的场次（${bad.length}）`, `Scenes outside genre (${bad.length})`)), ...bad.map(sceneItem));
+  if (doubtful.length) box.append(el('details', {}, el('summary', {}, ui(`只有存疑的场次（${doubtful.length}）`, `Scenes with uncertainties only (${doubtful.length})`)), ...doubtful.map(sceneItem)));
+  if (uncounted.length) box.append(el('details', {}, el('summary', {}, ui(`模型提过、但没有计入的场次（${uncounted.length}）：可以打开自己看一眼`, `Check excluded findings in these scenes (${uncounted.length})`)), ...uncounted.map(sceneItem)));
 
   if (hooks.length) {
     const focus = docDrafts.focus ?? book.focus;
-    box.append(el('div', { class: 'section-title' }, `超出约定的未解决悬念（${hooks.length}）：加到当前重点，后面的场次会试着给它一个符合约定的解释`),
+    box.append(el('div', { class: 'section-title' }, ui(`超出约定的未解决悬念（${hooks.length}）：加到当前重点，后面的场次会试着给它一个符合约定的解释`, `Open threads outside genre (${hooks.length}) · Add one to the focus to explain it within the rules.`)),
       ...hooks.map((t) => el('div', { class: 'item' },
-        el('div', { class: 'row' }, el('span', { class: 'name' }, t.id), el('span', { class: 'sub' }, `第 ${t.scene} 场埋下`), el('span', { class: 'grow' }),
+        el('div', { class: 'row' }, el('span', { class: 'name' }, t.id), el('span', { class: 'sub' }, ui(`第 ${t.scene} 场埋下`, `Opened in scene ${t.scene}`)), el('span', { class: 'grow' }),
           focus.includes(t.text)
-            ? el('span', { class: 'sub' }, '已在当前重点里')
-            : el('button', { type: 'button', class: 'small', onclick: () => addToFocus(t) }, '加到当前重点'),
+            ? el('span', { class: 'sub' }, ui('已在当前重点里', 'Already in focus'))
+            : el('button', { type: 'button', class: 'small', onclick: () => addToFocus(t) }, ui('加到当前重点', 'Add to focus')),
           removeButton('hook', { id: t.id, opened: t.scene, text: t.text }, 'gc')),
         el('div', { class: 'text' }, t.text),
         el('div', { class: 'sub' }, t.reason))));
   }
   if (facts.length) {
     box.append(el('details', { open: gcFactsOpen, ontoggle: (e) => { gcFactsOpen = e.target.open; } },
-      el('summary', {}, `超出约定的事实（${facts.length}）：规划和一致性检查还会把它们当成前文，不想要的可以删掉`),
+      el('summary', {}, ui(`超出约定的事实（${facts.length}）：规划和一致性检查还会把它们当成前文，不想要的可以删掉`, `Facts outside genre (${facts.length}) · Remove any you want to exclude from planning and checks.`)),
       ...facts.map((t) => el('div', { class: 'item' },
         el('div', { class: 'row' }, el('div', { class: 'text grow' }, t.text), removeButton('fact', { scene: t.scene, text: t.text }, 'gc')),
-        el('div', { class: 'sub' }, `第 ${t.scene} 场｜${t.reason}`)))));
+        el('div', { class: 'sub' }, ui(`第 ${t.scene} 场｜${t.reason}`, `Scene ${t.scene} · ${t.reason}`))))));
   }
-  if (r.threadErrors) box.append(el('div', { class: 'gc-stale' }, `有 ${r.threadErrors} 批悬念和事实没查成，再查一次试试。`));
+  if (r.threadErrors) box.append(el('div', { class: 'gc-stale' }, ui(`有 ${r.threadErrors} 批悬念和事实没查成，再查一次试试。`, `Unchecked batches of threads and facts · ${r.threadErrors}. Please retry.`)));
   return box;
 }
 
@@ -1117,9 +1418,9 @@ function focusDoneNote() {
     }
     setDocDraft('focus', keep.join('\n').replace(/\n{3,}/g, '\n\n').trim());
     openDocs('focus');
-  } }, '从草稿里删掉');
+  } }, ui('从草稿里删掉', 'Remove from draft'));
   return el('div', { class: 'gcheck' },
-    el('div', { class: 'gc-stale' }, `当前重点里有 ${done.length} 条已经做到了：${done.map((l) => `${l.h.id}（第 ${l.h.resolved} 场解决）`).join('、')}。写作时会标出来，不再重复；也可以删掉。`),
+    el('div', { class: 'gc-stale' }, ui(`当前重点里有 ${done.length} 条已经做到了：${done.map((l) => `${l.h.id}（第 ${l.h.resolved} 场解决）`).join('、')}。写作时会标出来，不再重复；也可以删掉。`, `Completed items in focus (${done.length}) · ${done.map((l) => ui(`${l.h.id}（第 ${l.h.resolved} 场解决）`, `${l.h.id} (resolved in scene ${l.h.resolved})`)).join(ui('、', ', '))}. These are flagged during drafting so they won’t repeat. You can remove them.`)),
     remove);
 }
 
@@ -1127,23 +1428,23 @@ function focusDoneNote() {
 async function addToFocus(t) {
   if (!await refresh()) return;
   if (!book.genreCheck?.threads.some((it) => it.kind === 'hook' && it.id === t.id && it.scene === t.scene && it.text === t.text)) {
-    addCard('当前重点').append(el('div', {}, '这条悬念的检查结果已失效，请重新检查。'));
+    addCard(ui('当前重点', 'Current focus')).append(el('div', {}, ui('这条悬念的检查结果已失效，请重新检查。', 'This thread changed. Run the check again.')));
     return;
   }
   const cur = (docDrafts.focus ?? book.focus).trim();
   if (cur.includes(t.text)) return;
-  const line = `给这件旧事一个符合题材约定的解释：${t.text}`;
+  const line = (book.language === 'en' ? `Explain this event within the genre rules. ${t.text}` : `给这件旧事一个符合题材约定的解释：${t.text}`);
   setDocDraft('focus', cur ? `${cur}\n${line}` : line);
   openDocs('focus');
 }
 
 // ---------- 意图与重点 ----------
 const DOC_EXAMPLES = {
-  intent: '比如：写实悬疑，基调冷静克制，不出现超自然的东西。主线是主角追查妹妹多年前的失踪；结局揭开真相，但留一点遗憾。',
-  genre: '比如：写实的悬疑故事，基调冷峻。不出现鬼魂、超能力和违背物理常识的现象，怪事最后都要有现实的解释。',
-  focus: '比如：接下来两三场让主角和当年的警察重新接触，先别揭开谜底。',
-  relations: '比如：\n周叙是林晚的表哥，林晚还不知道\n许医生是林晚母亲的老同学',
-  lore: '比如：\n## 老丛水仙\n触发：老枞水仙、水仙茶\n写法：武夷岩茶，焙火后干仓存放，隔一两年复焙一次，不靠受潮陈化。\n不能同段出现：湿仓、菌群\n\n## 情境：茶叶受潮长斑\n触发：黄斑、受潮、金花\n写法：绿茶和岩茶受潮起黄斑就是发霉，只能扔。“金花”是茯砖这类黑茶上才有的。',
+  get intent() { return ui('比如：写实悬疑，基调冷静克制，不出现超自然的东西。主线是主角追查妹妹多年前的失踪；结局揭开真相，但留一点遗憾。', 'A restrained mystery. A woman retraces her sister’s disappearance years later, and the truth costs her a friend.'); },
+  get genre() { return ui('比如：写实的悬疑故事，基调冷峻。不出现鬼魂、超能力和违背物理常识的现象，怪事最后都要有现实的解释。', 'A realistic mystery. Even the strangest events have a physical explanation.'); },
+  get focus() { return ui('比如：接下来两三场让主角和当年的警察重新接触，先别揭开谜底。', 'Over the next two scenes, bring her back into contact with the officer who handled the case. Keep the answer hidden.'); },
+  get relations() { return ui('比如：\n周叙是林晚的表哥，林晚还不知道\n许医生是林晚母亲的老同学', 'Lin doesn’t know Ben is her cousin.\nDr. Xu went to school with Lin’s mother.'); },
+  get lore() { return ui('比如：\n## 老丛水仙\n触发：老枞水仙、水仙茶\n写法：武夷岩茶，焙火后干仓存放，隔一两年复焙一次，不靠受潮陈化。\n不能同段出现：湿仓、菌群\n\n## 情境：茶叶受潮长斑\n触发：黄斑、受潮、金花\n写法：绿茶和岩茶受潮起黄斑就是发霉，只能扔。“金花”是茯砖这类黑茶上才有的。', '## Ferry pass\nTriggers: pass, ticket\nDescription: A brass disc stamped with the year. The captain collects it on boarding.\nAvoid: barcode, QR code'); },
 };
 /** 还没保存的修改。面板会重画（写完一场、保存另一项、切换标签），所以修改不能只存在输入框里 */
 const docDrafts = { intent: null, genre: null, focus: null, relations: null, lore: null };
@@ -1181,23 +1482,23 @@ async function saveDoc(which, ta, note, button, base) {
       if (r.status === 409 && data.conflict && typeof data.current === 'string') {
         // 别处改过，服务端没有写。草稿留着；记下现在保存的内容，编辑框旁边会给出两个选择
         book[which] = data.current;
-        if (!docConflict(which)) docNotes[which] = '这份文档在别处改过，上面是现在保存的内容';
+        if (!docConflict(which)) docNotes[which] = ui('这份文档在别处改过，上面是现在保存的内容', 'Changed elsewhere. Showing the saved text above.');
         if (!await refresh()) renderPane();
         return;
       }
-      note.textContent = `没保存：${data.error}`;
+      note.textContent = ui(`没保存：${data.error}`, `Not saved · ${wireText(data.error)}`);
       note.className = 'dirty';
       return;
     }
     if (docDrafts[which] === null || docDrafts[which] === submitted) {
       docDrafts[which] = null;
-      docNotes[which] = '已保存，下一场开始用';
+      docNotes[which] = ui('已保存，下一场开始用', 'Saved for the next scene');
     }
     // 存上了：这份文档原来的基准作废，读到书稿后再定（保存途中又改过的草稿，以刚存上的内容为基准）
     await refresh({ saved: which });
     if (book?.intent) for (const n of document.querySelectorAll('.nudge')) n.remove();
   } catch {
-    note.textContent = '没保存：连不上服务';
+    note.textContent = ui('没保存：连不上服务', 'Not saved. Cannot reach the server.');
     note.className = 'dirty';
   } finally {
     savingDocs.delete(which);
@@ -1239,7 +1540,7 @@ function sceneActions(scene, fromReader = false) {
     }, label);
   }
   return el('span', { class: 'actions' },
-    scene.source === 'imported' ? null : button('/rewrite', '重写这一场'), fromReader ? null : button('/undo', '撤回这一场'));
+    scene.source === 'imported' ? null : button('/rewrite', ui('重写这一场', 'Rewrite scene')), fromReader ? null : button('/undo', ui('撤回这一场', 'Undo scene')));
 }
 
 function updateSceneActions() {
@@ -1247,7 +1548,7 @@ function updateSceneActions() {
   for (const b of document.querySelectorAll('button[data-scene-index]')) {
     const current = last && last.index === Number(b.dataset.sceneIndex) && (last.revision ?? last.createdAt) === b.dataset.revision;
     b.disabled = busy || !current;
-    b.title = current ? '' : '只能修改当前最后一场的最新版本';
+    b.title = current ? '' : ui('只能修改当前最后一场的最新版本', 'Only the latest revision of the last scene can be changed here.');
   }
   updateReaderControls();
 }
@@ -1286,7 +1587,7 @@ function paragraphDirty() {
 }
 
 function closeReader() {
-  if (readerView?.pending || (paragraphDirty() && !confirm('放弃这段尚未保存的修改并关闭？'))) return false;
+  if (readerView?.pending || (paragraphDirty() && !confirm(ui('放弃这段尚未保存的修改并关闭？', 'Close and discard unsaved paragraph edits?')))) return false;
   $('reader').close();
   readerView = null;
   return true;
@@ -1321,9 +1622,9 @@ $('reader').addEventListener('close', readerClosed);
 async function readScene(index) {
   const r = await api(`/api/scenes/${index}`);
   const s = await r.json();
-  if (!r.ok) throw Object.assign(new Error(s.error ?? `HTTP ${r.status}`), { status: r.status });
+  if (!r.ok) throw Object.assign(new Error(wireText(s.error) ?? `HTTP ${r.status}`), { status: r.status });
   if (typeof s.rawText !== 'string' || !s.last || typeof s.last.revision !== 'string') {
-    throw new Error('请重启正在运行的 nh serve，再刷新网页。');
+    throw new Error(ui('请重启正在运行的 nh serve，再刷新网页。', 'Restart nh serve and refresh this page.'));
   }
   return s;
 }
@@ -1335,10 +1636,10 @@ async function openScene(index, hit) {
     const s = await readScene(index);
     if (request !== readerRequest || tab !== fromTab || (hit && hit.request !== searchSequence)) return;
     if (hit?.origin && !validEvidence(s, hit.origin, hit.quote)) {
-      addCard('原文已变化').append(el('div', { class: 'error' }, '请刷新资料后重新选择出处。'));
+      addCard(ui('原文已变化', 'The passage changed')).append(el('div', { class: 'error' }, ui('请刷新资料后重新选择出处。', 'Refresh the notes and select the source again.')));
       return;
     }
-    if (hit && sceneTarget(s.meta).revision !== hit.revision) return resetBookSearch('本场已更新，请重新搜索。');
+    if (hit && sceneTarget(s.meta).revision !== hit.revision) return resetBookSearch(ui('本场已更新，请重新搜索。', 'Scene updated. Search again.'));
     $('readerQuery').value = hit?.term ?? '';
     showReader(s);
     $('reader').showModal();
@@ -1346,12 +1647,12 @@ async function openScene(index, hit) {
     else if (hit) {
       const first = readerView.hits.findIndex((h) => h.number === hit.paragraph);
       if (first >= 0 && readerView.paragraphs[hit.paragraph - 1]?.start === hit.start) showHit(first);
-      else readerNote('该处原文已变化，请重新搜索。', true);
+      else readerNote(ui('该处原文已变化，请重新搜索。', 'The text has changed. Search again.'), true);
     } else $('reader').querySelector('.body').scrollTop = 0;
   } catch (e) {
     if (request !== readerRequest || tab !== fromTab || (hit && hit.request !== searchSequence)) return;
-    if (hit && !hit.origin && e.status === 404) resetBookSearch('该场已删除，请重新搜索。');
-    else addCard('未能打开本场').append(el('div', { class: 'error' }, e.message));
+    if (hit && !hit.origin && e.status === 404) resetBookSearch(ui('该场已删除，请重新搜索。', 'Scene deleted. Search again.'));
+    else addCard(ui('未能打开本场', 'Could not open this scene')).append(el('div', { class: 'error' }, e.message));
   }
 }
 
@@ -1378,26 +1679,26 @@ function showEvidence(origin) {
 function sceneStory(meta) {
   const lines = [];
   if (meta.turn) {
-    for (const [key, label] of [['choice', '选择'], ['cost', '代价'], ['result', '预期结果']]) {
+    for (const [key, label] of [['choice', ui('选择', 'Choice')], ['cost', ui('代价', 'Cost')], ['result', ui('预期结果', 'Expected result')]]) {
       if (!meta.turn[key]) continue;
       const proof = meta.performed?.find((p) => p.field === key);
       lines.push(el('div', { class: 'mem-line' }, el('span', { class: 'tag' }, label), meta.turn[key],
-        proof ? evidenceLink(proof.origin, proof.evidence, '成稿') : el('span', { class: 'tag warn' }, meta.performed ? '未找到证据' : '未核对')));
+        proof ? evidenceLink(proof.origin, proof.evidence, ui('成稿', 'Manuscript')) : el('span', { class: 'tag warn' }, meta.performed ? ui('未找到证据', 'No evidence found') : ui('未核对', 'Unchecked'))));
     }
   }
   const events = (book?.state.hooks ?? []).flatMap((h) => (h.events ?? [])
     .filter((e) => e.origin.scene === meta.index && e.origin.revision === sceneTarget(meta).revision)
     .map((e) => ({ id: h.id, ...e })));
   const missing = meta.plannedHooks?.filter((id) => !events.some((e) => e.id === id && !e.tentative));
-  if (missing?.length) lines.push(el('div', { class: 'mem-line' }, '计划推进，尚未核实 · ' + missing.join('、')));
+  if (missing?.length) lines.push(el('div', { class: 'mem-line' }, ui('计划推进，尚未核实 · ', 'Planned but unverified · ') + missing.join(ui('、', ', '))));
   for (const [i, change] of (meta.changes ?? []).entries()) {
     const correction = book?.withdrawn?.['C' + meta.index + '-' + i];
-    lines.push(el('div', { class: 'trail' }, correction ? el('span', { class: 'tag warn' }, '原依据已推翻') : null,
-      evidenceLink(change.causeAt, change.cause, '起因'), evidenceLink(change.effectAt, change.effect, '结果'),
-      correction ? evidenceLink(correction.origin, correction.evidence, '推翻') : null));
+    lines.push(el('div', { class: 'trail' }, correction ? el('span', { class: 'tag warn' }, ui('原依据已推翻', 'Evidence overturned')) : null,
+      evidenceLink(change.causeAt, change.cause, ui('起因', 'Cause')), evidenceLink(change.effectAt, change.effect, ui('结果', 'Effect')),
+      correction ? evidenceLink(correction.origin, correction.evidence, ui('推翻', 'Retraction')) : null));
   }
   for (const e of events) lines.push(evidenceLink(e.origin, e.evidence, e.id + ' · ' + eventLabel(e)));
-  return lines.length ? [el('details', {}, el('summary', {}, '本场计划与剧情变化'), lines)] : [];
+  return lines.length ? [el('details', {}, el('summary', {}, ui('本场计划与剧情变化', 'Scene plan and plot changes')), lines)] : [];
 }
 
 async function toggleAcceptance(view) {
@@ -1407,10 +1708,10 @@ async function toggleAcceptance(view) {
   try {
     const response = await post('/api/accept', { index: view.index, revision: view.revision, accept: !view.acceptedAt, previous: view.acceptedAt ?? null });
     const result = await response.json();
-    if (!response.ok) throw new Error(result.error ?? '未能确认采纳状态。');
+    if (!response.ok) throw new Error(wireText(result.error) ?? ui('未能确认采纳状态。', 'Could not confirm acceptance.'));
     view.acceptedAt = result.acceptedAt;
-    view.acceptButton.textContent = view.acceptedAt ? '取消采纳' : '采纳这场';
-    readerNote(view.acceptedAt ? '已采纳本场。' : '已取消采纳。');
+    view.acceptButton.textContent = view.acceptedAt ? ui('取消采纳', 'Undo acceptance') : ui('采纳这场', 'Accept scene');
+    readerNote(view.acceptedAt ? ui('已采纳本场。', 'Scene accepted.') : ui('已取消采纳。', 'Acceptance undone.'));
     await refresh();
   } catch (e) {
     readerNote(e.message, true);
@@ -1423,19 +1724,19 @@ async function toggleAcceptance(view) {
 function showReader(s) {
   const view = { index: s.index, revision: sceneTarget(s.meta).revision, last: s.last, paragraphs: [], hits: [], hit: 0, edit: null, pending: false };
   readerView = view;
-  $('readerTitle').textContent = `第 ${s.index} 场 · ${num(s.chars)} 字`;
+  $('readerTitle').textContent = ui(`第 ${s.index} 场`, `Scene ${s.index}`) + ' · ' + sceneSize(s);
   $('readerSummary').textContent = s.meta.summary;
   $('readerStory').replaceChildren(...sceneStory(s.meta));
   view.acceptedAt = s.meta.acceptedAt;
   if (s.meta.source === 'generated') view.acceptButton = el('button', {
     type: 'button', class: 'small', onclick: () => toggleAcceptance(view),
-  }, view.acceptedAt ? '取消采纳' : '采纳这场');
+  }, view.acceptedAt ? ui('取消采纳', 'Undo acceptance') : ui('采纳这场', 'Accept scene'));
   // 正则索引和 slice 使用相同的 UTF-16 偏移。空行、段首缩进和 CRLF 仍在原文件中。
   for (const match of s.rawText.matchAll(/[^\r\n]+/g)) {
     if (!match[0].trim()) continue;
     const number = view.paragraphs.length + 1;
     const prose = el('p', { class: 'prose' }, match[0]);
-    const button = el('button', { type: 'button', class: 'ghost small', onclick: () => editParagraph(paragraph) }, `改第 ${number} 段`);
+    const button = el('button', { type: 'button', class: 'ghost small', onclick: () => editParagraph(paragraph) }, ui(`改第 ${number} 段`, `Edit ¶${number}`));
     const paragraph = { number, start: match.index, end: match.index + match[0].length, original: match[0], prose, button, row: el('div', { class: 'reader-paragraph' }, prose, button) };
     view.paragraphs.push(paragraph);
   }
@@ -1445,15 +1746,15 @@ function showReader(s) {
     type: 'button', class: 'small',
     onclick: () => {
       if (!closeReader()) return;
-      const what = s.meta.assist?.mode === 'expand' ? '框架' : '原稿';
-      const card = addCard(`第 ${s.index} 场：对照我写的${what}`);
-      card.append(el('div', { class: 'info' }, `红色是${what}里有、现在没有的；绿色是现在多出来的。${what}存在 drafts/${s.meta.assist?.draft ?? ''}。`),
+      const what = s.meta.assist?.mode === 'expand' ? ui('框架', 'outline') : ui('原稿', 'draft');
+      const card = addCard(ui(`第 ${s.index} 场：对照我写的${what}`, `Scene ${s.index} · Compare my ${what}`));
+      card.append(el('div', { class: 'info' }, ui(`红色是${what}里有、现在没有的；绿色是现在多出来的。${what}存在 drafts/${s.meta.assist?.draft ?? ''}。`, `Red shows deletions and green shows additions. Your ${what} is saved in drafts/${s.meta.assist?.draft ?? ''}.`)),
         el('div', { class: 'draft' }, el('div', { class: 'prose diff' }, ...diffNodes(s.diff ?? []))));
     },
-  }, `对照我写的${s.meta.assist?.mode === 'expand' ? '框架' : '原稿'}`) : null;
+  }, ui(`对照我写的${s.meta.assist?.mode === 'expand' ? '框架' : '原稿'}`, `Compare my ${s.meta.assist?.mode === 'expand' ? ui('框架', 'outline') : ui('原稿', 'draft')}`)) : null;
   $('readerActions').replaceChildren(...[view.acceptButton, compare, view.last.index === s.index ? sceneActions(s.meta, true) : null].filter(Boolean));
   $('readerRemove').hidden = view.last.index === s.index;
-  $('readerTruncate').textContent = view.last.index === s.index ? '删除最后一场' : '从本场删到书末';
+  $('readerTruncate').textContent = view.last.index === s.index ? ui('删除最后一场', 'Delete last scene') : ui('从本场删到书末', 'Delete through end');
   readerNote('');
   findInScene(false);
   updateSceneActions();
@@ -1462,19 +1763,21 @@ function showReader(s) {
 function findInScene(scroll) {
   const view = readerView;
   if (!view) return;
-  const term = $('readerQuery').value;
+  const fold = (s) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
+  const term = fold($('readerQuery').value);
   view.hits = [];
   view.hit = 0;
   for (const p of view.paragraphs) {
     const pieces = document.createDocumentFragment();
     let offset = 0;
-    let at = term ? p.original.indexOf(term) : -1;
+    const text = /[a-z]/.test(term) ? fold(p.original) : p.original;
+    let at = term ? text.indexOf(term) : -1;
     while (at !== -1) {
-      const mark = el('mark', {}, term);
+      const mark = el('mark', {}, p.original.slice(at, at + term.length));
       pieces.append(p.original.slice(offset, at), mark);
       view.hits.push({ mark, number: p.number });
       offset = at + term.length;
-      at = p.original.indexOf(term, offset);
+      at = text.indexOf(term, offset);
     }
     p.prose.replaceChildren(pieces, p.original.slice(offset));
   }
@@ -1486,14 +1789,14 @@ function showHit(step, scroll = true) {
   const view = readerView;
   const count = view.hits.length;
   if (!count) {
-    $('readerMatches').textContent = $('readerQuery').value ? '本场没有找到' : '';
+    $('readerMatches').textContent = $('readerQuery').value ? ui('本场没有找到', 'No matches in this scene') : '';
     return;
   }
   view.hits[view.hit].mark.classList.remove('active');
   view.hit = (view.hit + step + count) % count;
   const { mark, number } = view.hits[view.hit];
   mark.classList.add('active');
-  $('readerMatches').textContent = `${view.hit + 1}/${count} · 第 ${number} 段`;
+  $('readerMatches').textContent = ui(`${view.hit + 1}/${count} · 第 ${number} 段`, `${view.hit + 1}/${count} · Paragraph ${number}`);
   if (scroll) mark.scrollIntoView({ block: 'center' });
 }
 $('readerQuery').oninput = () => findInScene(true);
@@ -1519,31 +1822,31 @@ function updateReaderControls() {
   edit.cancel.disabled = view.pending;
   const invalid = view.paragraphs.length === 1 && !edit.input.value.trim();
   edit.save.disabled = blocked || !paragraphDirty() || invalid;
-  edit.hint.textContent = invalid ? '这是本场唯一的段落。要移除整场，请使用下方的删除按钮。'
-    : '可换行拆段，也可清空以移除这段。保存时会调用模型，重新整理本场和后文的资料。后文正文保留。';
+  edit.hint.textContent = invalid ? ui('这是本场唯一的段落。要移除整场，请使用下方的删除按钮。', 'This scene has only one paragraph. Use the delete button below to remove the scene.')
+    : ui('可换行拆段，也可清空以移除这段。保存时会调用模型，重新整理本场和后文的资料。后文正文保留。', 'Add line breaks to split the paragraph or clear it to remove it. Saving rebuilds memory from this point. The text of later scenes stays intact.');
 }
 
 function editParagraph(p) {
   const view = readerView;
   if (busy || view.pending) return;
   if (view.edit?.paragraph === p) { view.edit.input.focus(); return; }
-  if (paragraphDirty() && !confirm('放弃尚未保存的修改，改另一段？')) return;
+  if (paragraphDirty() && !confirm(ui('放弃尚未保存的修改，改另一段？', 'Discard unsaved edits and edit a different paragraph?'))) return;
   view.edit?.form.remove();
   const input = el('textarea', { id: 'paragraphDraft', rows: 4, oninput: updateReaderControls });
   input.value = p.original;
-  const save = el('button', { type: 'submit', class: 'primary' }, '保存这段');
+  const save = el('button', { type: 'submit', class: 'primary' }, ui('保存这段', 'Save paragraph'));
   const cancel = el('button', { type: 'button', onclick: () => {
-    if (paragraphDirty() && !confirm('放弃这段尚未保存的修改？')) return;
+    if (paragraphDirty() && !confirm(ui('放弃这段尚未保存的修改？', 'Discard unsaved edits to this paragraph?'))) return;
     form.remove(); view.edit = null; readerNote(''); p.button.focus();
-  } }, '取消');
+  } }, ui('取消', 'Cancel'));
   const hint = el('div', { class: 'editor-hint', id: 'paragraphHint' });
   input.setAttribute('aria-describedby', 'paragraphHint');
   const enabled = view.acceptButton ? el('input', { type: 'checkbox', id: 'saveEditTime' }) : null;
   const timing = enabled ? editTiming(input, enabled) : null;
   const form = el('form', { class: 'paragraph-editor', onsubmit: (e) => { e.preventDefault(); saveParagraph(); } },
-    el('label', { for: 'paragraphDraft' }, `编辑第 ${p.number} 段`), input, hint, el('div', { class: 'editor-bar' }, save, cancel));
+    el('label', { for: 'paragraphDraft' }, ui(`编辑第 ${p.number} 段`, `Edit paragraph ${p.number}`)), input, hint, el('div', { class: 'editor-bar' }, save, cancel));
   if (enabled) form.querySelector('.editor-bar').append(el('label', { class: 'edit-timing',
-    title: '仅把本次在编辑框内的用时计入本书，离开输入框暂停' }, enabled, '保存本次编辑用时'));
+    title: ui('仅把本次在编辑框内的用时计入本书，离开输入框暂停', 'Count only the time spent in this editor. The timer pauses when focus leaves the text box.') }, enabled, ui('保存本次编辑用时', 'Record editing time')));
   view.edit = { paragraph: p, form, input, hint, save, cancel, enabled, timing };
   p.row.append(form);
   readerNote('');
@@ -1556,15 +1859,15 @@ async function postScene(view, op, body) {
   if (r.ok && r.headers.get('content-type')?.includes('application/x-ndjson')) {
     let complete = false;
     for await (const event of jsonLines(r)) {
-      if (event.error) throw new Error(event.error);
-      if (event.progress) readerNote(event.progress);
+      if (event.error) throw new Error(wireText(event.error));
+      if (event.progress) readerNote(wireText(event.progress));
       if (event.ok === true) complete = true;
     }
-    if (!complete) throw new Error('连接中断，请核对书中最新正文');
+    if (!complete) throw new Error(ui('连接中断，请核对书中最新正文', 'Connection lost. Check the latest manuscript.'));
     return;
   }
   const data = await r.json();
-  if (!r.ok || !data.ok) throw new Error(data.error ?? `HTTP ${r.status}`);
+  if (!r.ok || !data.ok) throw new Error(wireText(data.error) ?? `HTTP ${r.status}`);
 }
 
 async function saveParagraph() {
@@ -1572,8 +1875,8 @@ async function saveParagraph() {
   const { paragraph: p, input, save } = view.edit;
   if (save.disabled) return;
   view.pending = true;
-  setBusy(true, '保存段落');
-  readerNote('正在保存这段，并按场次重新整理资料。场次越多，等待时间越长。');
+  setBusy(true, ui('保存段落', 'Saving paragraph'));
+  readerNote(ui('正在保存这段，并按场次重新整理资料。场次越多，等待时间越长。', 'Saving and rebuilding memory for this and later scenes. Longer books take more time.'));
   let saved = false;
   try {
     const replacement = input.value;
@@ -1585,15 +1888,15 @@ async function saveParagraph() {
     const nearest = Math.min(p.number, readerView.paragraphs.length) - 1;
     readerView.paragraphs[nearest]?.row.scrollIntoView({ block: 'center' });
     const count = replacement.split(/\r\n|\r|\n/).filter((line) => line.trim()).length;
-    const result = count > 1 ? `原第 ${p.number} 段已拆为 ${count} 段` : count === 0 ? `已移除原第 ${p.number} 段` : `第 ${p.number} 段已保存`;
-    readerNote(`${result}，本场和后文的资料已更新。`);
+    const result = count > 1 ? ui(`原第 ${p.number} 段已拆为 ${count} 段`, `Split paragraph ${p.number} into ${count} paragraphs`) : count === 0 ? ui(`已移除原第 ${p.number} 段`, `Removed paragraph ${p.number}`) : ui(`第 ${p.number} 段已保存`, `Saved paragraph ${p.number}`);
+    readerNote(ui(`${result}，本场和后文的资料已更新。`, `${result}. Memory for this and later scenes is up to date.`));
   } catch (e) {
     // 原因自己带着句号的（比如换了书的那一句）先去掉，免得连着两个
     const why = String(e.message).replace(/。$/, '');
-    readerNote(saved ? `段落已保存，读回最新正文失败：${why}。请重新打开本场。` : `未能确认保存：${why}。修改仍在编辑框中。`, true);
+    readerNote(saved ? ui(`段落已保存，读回最新正文失败：${why}。请重新打开本场。`, `Saved, but could not reload the text. ${why}. Reopen this scene.`) : ui(`未能确认保存：${why}。修改仍在编辑框中。`, `Could not confirm the save. ${why}. Your edits are still in the editor.`), true);
     if (!saved) $('readerNote').append(' ', el('button', { class: 'small', type: 'button', onclick: () => {
       input.focus(); input.select();
-    } }, '选中修改稿以便复制'));
+    } }, ui('选中修改稿以便复制', 'Select changes to copy')));
   } finally {
     view.pending = false;
     if (saved && readerView === view) { view.edit.form.remove(); view.edit = null; }
@@ -1602,7 +1905,7 @@ async function saveParagraph() {
   }
 }
 
-const sceneRange = (from, to) => from === to ? `第 ${from} 场` : `第 ${from}–${to} 场`;
+const sceneRange = (from, to) => from === to ? ui(`第 ${from} 场`, `scene ${from}`) : ui(`第 ${from}–${to} 场`, `scenes ${from}–${to}`);
 async function deleteScenes(onlyOne) {
   const view = readerView;
   if (busy || view.pending) return;
@@ -1615,19 +1918,19 @@ async function deleteScenes(onlyOne) {
   const { index, last } = view;
   const range = sceneRange(index, onlyOne ? index : last.index);
   const effect = onlyOne && index < last.index
-    ? `${sceneRange(index + 1, last.index)}的正文保留，将前移一场并重新整理资料。`
-    : index === 1 ? '删除后这本书将没有正文。' : `删除后书末为第 ${index - 1} 场。`;
-  if (!confirm(`确认删除${range}？\n\n${effect}删除的原稿会归档。${paragraphDirty() ? '\n编辑框里尚未保存的修改也将丢弃。' : ''}`)) return;
+    ? ui(`${sceneRange(index + 1, last.index)}的正文保留，将前移一场并重新整理资料。`, `The text of ${sceneRange(index + 1, last.index)} will move up by one scene and memory will be rebuilt. `)
+    : index === 1 ? ui('删除后这本书将没有正文。', 'The manuscript will be empty. ') : ui(`删除后书末为第 ${index - 1} 场。`, `The book will end at scene ${index - 1}. `);
+  if (!confirm(ui(`确认删除${range}？\n\n${effect}删除的原稿会归档。${paragraphDirty() ? '\n编辑框里尚未保存的修改也将丢弃。' : ''}`, `Delete ${range}?\n\n${effect}Deleted text will be archived.${paragraphDirty() ? ui('\n编辑框里尚未保存的修改也将丢弃。', '\nUnsaved paragraph edits will also be discarded.') : ''}`))) return;
   view.pending = true;
-  setBusy(true, `删除${range}`);
-  readerNote(`正在删除${range}并更新资料，请稍候。`);
+  setBusy(true, ui(`删除${range}`, `Deleting ${range}`));
+  readerNote(ui(`正在删除${range}并更新资料，请稍候。`, `Deleting ${range} and updating memory…`));
   try {
     await postScene(view, onlyOne ? 'remove' : 'truncate', { revision: view.revision, expectedLast: last });
     readerView = null;
     $('reader').close();
-    addCard('已删除').append(el('div', { class: 'info' }, `${range}的原稿已归档。`));
+    addCard(ui('已删除', 'Deleted')).append(el('div', { class: 'info' }, ui(`${range}的原稿已归档。`, `Archived the original text of ${range}.`)));
   } catch (e) {
-    readerNote(`未能确认删除：${String(e.message).replace(/。$/, '')}。请核对最新场次后再操作。`, true);
+    readerNote(ui(`未能确认删除：${String(e.message).replace(/。$/, '')}。请核对最新场次后再操作。`, `Could not confirm deletion. ${String(e.message).replace(/。$/, '')}. Check the latest scene list before trying again.`), true);
   } finally {
     view.pending = false;
     setBusy(false);
@@ -1683,7 +1986,7 @@ async function refresh(why = {}) {
     if (r.status === 409) {
       clearTimeout(busyTimer);
       busyTimer = setTimeout(pollBook, 500);
-      if (!localBusy) setBusy(true, '正在更新书稿', true);
+      if (!localBusy) setBusy(true, ui('正在更新书稿', 'Updating manuscript'), true);
       return false;
     }
     if (!r.ok) {
@@ -1691,9 +1994,9 @@ async function refresh(why = {}) {
       const said = String((await r.json().catch(() => null))?.error ?? `HTTP ${r.status}`).replace(/\s+/g, ' ').trim();
       if (request !== bookRequest) return false;
       const reason = said.length > 200 ? `${said.slice(0, 200)}…` : said;
-      showStatus(`读取书稿失败：${reason}`, true);
+      showStatus(ui(`读取书稿失败：${reason}`, `Could not load the manuscript · ${reason}`), true);
       // 同一个原因只在对话里说一次；这里不自动重试，不然会一直刷同一个错误
-      if (reason !== bookError) addCard('读取书稿失败').append(el('div', { class: 'error' }, reason), el('div', { class: 'info' }, 'nh serve 还在运行，是这本书读不出来。改好以后刷新页面。'));
+      if (reason !== bookError) addCard(ui('读取书稿失败', 'Could not load the manuscript')).append(el('div', { class: 'error' }, reason), el('div', { class: 'info' }, ui('nh serve 还在运行，是这本书读不出来。改好以后刷新页面。', 'nh serve is running. Fix the book files, then refresh the page.')));
       bookError = reason;
       return false;
     }
@@ -1716,7 +2019,7 @@ async function refresh(why = {}) {
       const old = book.state.scenes;
       const changed = old.length !== next.state.scenes.length || old.some((s, i) =>
         s.index !== next.state.scenes[i].index || sceneTarget(s).revision !== sceneTarget(next.state.scenes[i]).revision);
-      if (changed) resetBookSearch('书中场次已更新，请重新搜索。');
+      if (changed) resetBookSearch(ui('书中场次已更新，请重新搜索。', 'The manuscript has changed. Search again.'));
     }
     // 草稿的基准跟着整理：没有草稿就没有基准；基准空着的（刚存上）和草稿已经与读到的内容相同的，以读到的为准
     for (const w of Object.keys(docBases)) {
@@ -1726,17 +2029,20 @@ async function refresh(why = {}) {
     }
     // 服务端忙的时候每 1.5 秒读一次：内容没变还重画的话，面板里的框不停被换掉，没法在里面打字
     same = !redrawOwed && book !== null && sameBook(book, next);
+    const initial = !book;
     book = next;
     activateDraftBook();
+    if (initial && !uiPreference && book.language === 'en') setInterface('en');
   } catch (e) {
     if (request !== bookRequest) return false;
-    showStatus('连不上服务，确认 nh serve 还在运行后刷新页面', true);
+    showStatus(ui('连不上服务，确认 nh serve 还在运行后刷新页面', 'Cannot connect. Check that nh serve is running and refresh.'), true);
     return false;
   }
   document.title = `${book.title} · novel-harness`;
   $('title').textContent = book.title;
   $('title').title = book.title;
-  $('meta').textContent = `${book.state.scenes.length} 场 · ${num(book.totalChars)} 字 · 模型 ${book.model} · 每场约 ${book.sceneChars} 字${book.consistencyCheck ? '' : ' · 一致性检查已关闭'}`;
+  $('meta').textContent = metadata(book);
+  bookLanguageControl();
   clearTimeout(busyTimer);
   if (!localBusy) {
     setBusy(Boolean(book.busy), book.busy, true);
@@ -1750,12 +2056,13 @@ async function refresh(why = {}) {
 
 /** 地址换了书以后，状态栏、页面顶上的提示和每一次被拦下的操作都说这一句 */
 function otherBookText() {
-  const theirs = otherBook.title === undefined ? '另一本书' : otherBook.title === book.title ? `另一本同名的《${otherBook.title}》` : `《${otherBook.title}》`;
-  return `这个地址现在打开的是${theirs}，这一页还是《${book.title}》的内容。没保存的修改还在这一页，可以先复制出来；刷新页面后看到的是${theirs}。`;
+  const theirs = otherBook.title === undefined ? ui('另一本书', 'another book') : otherBook.title === book.title ? ui(`另一本同名的《${otherBook.title}》`, `another book called “${otherBook.title}”`) : ui(`《${otherBook.title}》`, `“${otherBook.title}”`);
+  return ui(`这个地址现在打开的是${theirs}，这一页还是《${book.title}》的内容。没保存的修改还在这一页，可以先复制出来；刷新页面后看到的是${theirs}。`, `This address now serves ${theirs}. This tab still shows “${book.title}”. Copy any unsaved edits before you refresh to open ${theirs}.`);
 }
 
 function enterOtherBook(title) {
   otherBook = { title };
+  bookLanguageControl();
   clearTimeout(busyTimer);
   $('otherBook').textContent = otherBookText();
   $('otherBook').hidden = false;
@@ -1773,7 +2080,7 @@ function showStatus(text, attention) {
 
 function showBusy() {
   if (otherBook) showStatus(otherBookText(), true);
-  else showStatus(busy ? `正在处理：${busyLabel}` : '空闲', busy);
+  else showStatus(busy ? ui(`正在处理：${busyLabel}`, `Working · ${wireText(busyLabel)}`) : ui('空闲', 'Ready'), busy);
 }
 // 换了书以后回到这一页时再读一次：原来那本书重新打开了的话，这一页恢复正常
 document.addEventListener('visibilitychange', () => { if (otherBook && !document.hidden) refresh(); });
@@ -1782,11 +2089,12 @@ function setBusy(on, label, fromServer = false) {
   if (!fromServer) localBusy = on;
   busy = on;
   busyLabel = label;
+  bookLanguageControl();
   showBusy();
   $('send').disabled = on;
   for (const b of document.querySelectorAll('.quick button, button[data-busy]')) b.disabled = on;
   $('assistToggle').disabled = !book?.bookId;
-  $('assistToggle').title = book && !book.bookId ? '请重启正在运行的 nh serve，再刷新网页' : '';
+  $('assistToggle').title = book && !book.bookId ? ui('请重启正在运行的 nh serve，再刷新网页', 'Restart nh serve and refresh this page.') : '';
   updateSceneActions();
 }
 
@@ -1849,7 +2157,7 @@ async function* jsonLines(response) {
   } finally { reader.releaseLock(); }
 }
 
-const ASSIST_LABEL = { polish: '润色我写的这一场', expand: '扩写我写的框架', keep: '原样收下我写的这一场' };
+const ASSIST_LABEL = { get polish() { return ui('润色我写的这一场', 'Polish my scene'); }, get expand() { return ui('扩写我写的框架', 'Expand my outline'); }, get keep() { return ui('原样收下我写的这一场', 'Keep my scene as written'); } };
 const countChars = (t) => t.replace(/\s/g, '').length;
 
 /** 撤回和重写的命令（别名和 session.ts 的 ALIASES 一致）。只有这两个能带场次，别的带了服务端会回 400 */
@@ -1877,30 +2185,30 @@ async function act(input, expectedScene, assist) {
     const unseen = book.state.scenes.length;
     if (unseen) {
       addUser(input);
-      addCard('没有执行').append(el('div', { class: 'error' }, `这一页打开时书里还没有场次，现在读到别处已经写了 ${unseen} 场，右边“各场”已经更新。先看一眼，再发一次。`));
+      addCard(ui('没有执行', 'Action canceled')).append(el('div', { class: 'error' }, ui(`这一页打开时书里还没有场次，现在读到别处已经写了 ${unseen} 场，右边“各场”已经更新。先看一眼，再发一次。`, `${unseen} scenes were added elsewhere. Check the updated Scenes tab and try again.`)));
       return false;
     }
   }
   const note = assist ? input.replace(/^\S+\s*/, '') : '';
-  addUser(assist ? `${ASSIST_LABEL[assist.mode]}（${num(countChars(assist.draft))} 字）${note ? `\n要求：${note}` : ''}` : input);
+  addUser(assist ? ui(`${ASSIST_LABEL[assist.mode]}（${num(countChars(assist.draft))} 字）${note ? `\n要求：${note}` : ''}`, `${ASSIST_LABEL[assist.mode]} (${num(countChars(assist.draft))} chars)${note ? ui(`\n要求：${note}`, `\nRequest · ${note}`) : ''}`) : input);
   let r;
   // 一进来就置忙，不等服务端的 action 事件：撤回十几毫秒就做完，等的话按钮来不及变灰
   setBusy(true, assist ? ASSIST_LABEL[assist.mode] : input);
   // 交出去之前在这份草稿上记一笔。页面这时被刷新、连接断了，服务端照样会把它写完；回来以后原稿还在框里，靠这个记号提示“这份已经交过”
   if (assist) assist.store.mark(assist.snapshot, { mode: assist.mode, at: Date.now() });
   try {
-    r = await post('/api/act', { input, expectedScene, ...(assist ? { draft: assist.draft, bookId: assist.bookId } : {}) });
+    r = await post('/api/act', { input, expectedScene, ...(book?.language ? { language: book.language } : {}), ...(assist ? { draft: assist.draft, bookId: assist.bookId } : {}) });
   } catch (e) {
     setBusy(false);
     if (assist) notSubmitted(assist);
-    addCard('没有执行').append(el('div', { class: 'error' }, '连不上服务，确认 nh serve 还在运行。'));
+    addCard(ui('没有执行', 'Action canceled')).append(el('div', { class: 'error' }, ui('连不上服务，确认 nh serve 还在运行。', 'Cannot connect. Check that nh serve is running.')));
     return false;
   }
   if (!r.ok) {
     setBusy(false);
     if (assist) notSubmitted(assist);
     const j = await r.json().catch(() => ({ error: `HTTP ${r.status}` }));
-    addCard('没有执行').append(el('div', { class: 'error' }, j.error));
+    addCard(ui('没有执行', 'Action canceled')).append(el('div', { class: 'error' }, wireText(j.error)));
     // 409 多半是服务端正忙着别的标签页的动作：读一次书稿，页面显示它的“正在处理”并开始轮询，忙完自己恢复
     if (r.status === 409 && !j.otherBook) await refresh();
     return false;
@@ -1916,7 +2224,7 @@ async function act(input, expectedScene, assist) {
       await view.handle(event);
     }
   } catch (e) {
-    view.fail(`连接断开：${e.message}。服务端不会因此停下：正在写的一场写成了就会保存，没写成就没有。刷新页面，看“各场”里有没有多出来。`);
+    view.fail(ui(`连接断开：${e.message}。服务端不会因此停下：正在写的一场写成了就会保存，没写成就没有。刷新页面，看“各场”里有没有多出来。`, `Connection lost. ${e.message}. The server may still save this scene. Refresh and check Scenes before trying again.`));
   }
   view.finish();
   if (assist && view.done && !view.failed) {
@@ -1945,17 +2253,17 @@ const diffNodes = (ops) => ops.map((op) => (op.type === 'same' ? op.text : el(op
  * 对照原稿的开关：按一下把 prose 里的正文换成带增删标记的，再按一下换回来。
  * diff 是一个 Promise：这一场存下时的差别；这一场后来又被重写、撤回了就是 null。
  */
-function compareButton(prose, diff, what = '原稿') {
+function compareButton(prose, diff, what = ui('原稿', 'draft')) {
   const final = prose.textContent;
   let on = false;
-  const b = el('button', { type: 'button', class: 'small' }, `对照${what}`);
+  const b = el('button', { type: 'button', class: 'small' }, ui(`对照${what}`, `Compare ${what}`));
   b.onclick = async () => {
     const ops = await diff;
-    if (!Array.isArray(ops)) { b.textContent = '这一场后来改过了，到“各场”里打开再对照'; b.disabled = true; return; }
+    if (!Array.isArray(ops)) { b.textContent = ui('这一场后来改过了，到“各场”里打开再对照', 'Scene updated. Open it from Scenes to compare again.'); b.disabled = true; return; }
     on = !on;
     prose.classList.toggle('diff', on);
     prose.replaceChildren(...(on ? diffNodes(ops) : [final]));
-    b.textContent = on ? '只看现在的' : `对照${what}`;
+    b.textContent = on ? ui('只看现在的', 'Show latest') : ui(`对照${what}`, `Compare ${what}`);
   };
   return b;
 }
@@ -1975,28 +2283,28 @@ class Turn {
     this.answer = null;
     this.action = null;
   }
-  step(text, cls) { this.steps.append(el('li', { class: cls }, text)); scrollDown(); }
+  step(label, cls) { this.steps.append(liveText(el('li', { class: cls }), label)); scrollDown(); }
   async handle(e) {
     switch (e.type) {
       case 'action':
         this.action = e.action;
-        this.card.firstChild.textContent = e.label;
+        liveText(this.card.firstChild, () => wireText(e.label));
         setBusy(true, e.label);
         if (e.action.type === 'ask') { this.answer = el('div', { class: 'answer' }); this.card.append(this.answer); }
         if (this.assist) {
           // 作者自己的稿子收在卡片里，默认折起来
           const box = el('div', { class: 'draft discarded' },
-            el('div', { class: 'draft-head' }, `我写的${this.assist.mode === 'expand' ? '框架' : '原稿'} · ${num(countChars(this.assist.draft))} 字`,
-              el('button', { class: 'ghost', type: 'button', onclick: () => box.classList.toggle('open') }, '展开 / 收起')),
+            el('div', { class: 'draft-head' }, ui(`我写的${this.assist.mode === 'expand' ? '框架' : '原稿'} · ${num(countChars(this.assist.draft))} 字`, `My ${this.assist.mode === 'expand' ? ui('框架', 'outline') : ui('原稿', 'draft')} · ${num(countChars(this.assist.draft))} chars`),
+              el('button', { class: 'ghost', type: 'button', onclick: () => box.classList.toggle('open') }, ui('展开 / 收起', 'Expand / collapse'))),
             el('div', { class: 'prose' }, this.assist.draft));
           this.card.append(box);
         }
         break;
       case 'step':
-        if (!/^(写作|重写|润色$|扩写$|重新润色|重新扩写)/.test(e.text)) this.step(e.text);
+        if (!/^(写作|重写|润色$|扩写$|重新润色|重新扩写)/.test(e.text)) this.step(() => wireText(e.text));
         break;
       case 'draft': {
-        const head = el('div', { class: 'draft-head' }, `第 ${e.attempt} 版`);
+        const head = el('div', { class: 'draft-head' }, ui(`第 ${e.attempt} 版`, `Draft ${e.attempt}`));
         const prose = el('div', { class: 'prose' });
         const box = el('div', { class: 'draft' }, head, prose);
         this.card.append(box);
@@ -2012,23 +2320,27 @@ class Turn {
       case 'attempt': {
         const d = this.drafts.get(e.attempt);
         const ok = e.problems.length === 0;
-        d?.head.append(el('span', { class: `tag ${ok ? '' : 'bad'}` }, `${num(e.chars)} 字 · 内部重复 ${pct(e.rep.selfRepeat)} · 和前文重合 ${pct(e.rep.overlapPrev)}`
-          + (e.kept === undefined ? '' : e.mode === 'expand' ? ` · 框架里的字用上了 ${pct(e.kept)}` : ` · ${pct(e.kept)} 的字是原稿的`)));
-        if (!ok) d?.head.append(el('span', { class: 'tag bad' }, e.problems.join('；')));
-        if (e.problems.some((p) => p.startsWith('照抄前文'))) d?.box.append(el('ul', { class: 'issues' }, [el('li', {}, `照抄的一段：“${e.rep.longestCopy}”`)]));
+        d?.head.append(el('span', { class: `tag ${ok ? '' : 'bad'}` }, ui(`${num(e.chars)} 字 · 内部重复 ${pct(e.rep.selfRepeat)} · 和前文重合 ${pct(e.rep.overlapPrev)}`, `${num(e.chars)} chars · Repetition ${pct(e.rep.selfRepeat)} · Previous text overlap ${pct(e.rep.overlapPrev)}`)
+          + (e.kept === undefined ? '' : e.mode === 'expand' ? ui(` · 框架里的字用上了 ${pct(e.kept)}`, ` · Outline retained ${pct(e.kept)}`) : ui(` · ${pct(e.kept)} 的字是原稿的`, ` · Original text ${pct(e.kept)}`))));
+        if (!ok) d?.head.append(el('span', { class: 'tag bad' }, e.problems.map(wireText).join(ui('；', ' · '))));
+        if (e.problems.some((p) => p.startsWith('照抄前文'))) d?.box.append(el('ul', { class: 'issues' }, [el('li', {}, ui(`照抄的一段：“${e.rep.longestCopy}”`, `Repeated passage · “${e.rep.longestCopy}”`))]));
         break;
       }
       case 'check': {
         const d = this.drafts.get(e.attempt);
-        d?.head.append(el('span', { class: `tag ${e.issues.length ? 'warn' : 'good'}` }, e.issues.length ? `矛盾 ${e.issues.length} 处` : '一致性通过'));
-        if (e.issues.length) d?.box.append(el('ul', { class: 'issues' }, e.issues.map((i) => el('li', {}, `“${i.evidence}”——${i.claim}（资料：“${i.fact}”）`))));
+        d?.head.append(el('span', { class: `tag ${e.issues.length ? 'warn' : 'good'}` }, e.issues.length ? ui(`矛盾 ${e.issues.length} 处`, `Conflicts · ${e.issues.length}`) : ui('一致性通过', 'Checks passed')));
+        if (e.issues.length) d?.box.append(el('ul', { class: 'issues' }, e.issues.map((i) => el('li', {}, ui(`“${i.evidence}”——${i.claim}（资料：“${i.fact}”）`, `“${i.evidence}” · ${i.claim} (source “${i.fact}”)`)))));
         break;
       }
       case 'rejected':
-        this.step(`没有记下${e.item.kind}「${e.item.text}」：${e.item.reason}`, 'sub');
+        this.step(() => ui(`没有记下${e.item.kind}「${e.item.text}」：${e.item.reason}`, `Skipped ${wireText(e.item.kind)} “${e.item.text}” · ${wireText(e.item.reason)}`), 'sub');
         break;
       case 'info':
-        this.card.append(el('div', { class: 'info' }, e.text));
+        if (this.action?.type === 'status') {
+          this.card.append(el('div', { class: 'info' }, infoMessage(this.action, e.text)));
+        } else {
+          this.card.append(liveText(el('div', { class: 'info' }), () => infoMessage(this.action, e.text)));
+        }
         break;
       case 'answer':
         if (this.answer) this.answer.textContent = e.text;
@@ -2043,43 +2355,43 @@ class Turn {
         this.done = true;
         break;
       case 'error':
-        this.fail(e.message);
+        this.fail(wireText(e.message));
         break;
     }
   }
   showScene(s) {
     for (const [n, d] of this.drafts) {
-      if (n === s.chosenAttempt) d.head.prepend(el('span', { class: 'tag good' }, '已保存'));
+      if (n === s.chosenAttempt) d.head.prepend(el('span', { class: 'tag good' }, ui('已保存', 'Saved')));
       else if (this.drafts.size > 1) {
         d.box.classList.add('discarded');
-        d.head.append(el('button', { class: 'ghost', type: 'button', onclick: () => d.box.classList.toggle('open') }, '展开 / 收起'));
+        d.head.append(el('button', { class: 'ghost', type: 'button', onclick: () => d.box.classList.toggle('open') }, ui('展开 / 收起', 'Expand / collapse')));
       }
     }
     const remaining = s.issues?.length ?? 0;
     const tags = [
-      el('span', { class: 'tag good' }, `第 ${s.index} 场已保存`),
-      `${num(s.chars)} 字`,
-      `用了第 ${s.chosenAttempt} 版（共 ${s.attempts.length} 版）`,
-      `${(s.ms / 1000).toFixed(0)} 秒`,
-      s.issues ? el('span', { class: `tag ${remaining ? 'warn' : 'good'}` }, remaining ? `仍有 ${remaining} 处可能的矛盾` : '一致性通过') : null,
-      s.rejected ? `${s.rejected} 条提取结果没通过核对` : null,
+      el('span', { class: 'tag good' }, ui(`第 ${s.index} 场已保存`, `Scene ${s.index} saved`)),
+      sceneSize(s),
+      ui(`用了第 ${s.chosenAttempt} 版（共 ${s.attempts.length} 版）`, `Draft ${s.chosenAttempt} of ${s.attempts.length}`),
+      ui(`${(s.ms / 1000).toFixed(0)} 秒`, `${(s.ms / 1000).toFixed(0)} s`),
+      s.issues ? el('span', { class: `tag ${remaining ? 'warn' : 'good'}` }, remaining ? ui(`仍有 ${remaining} 处可能的矛盾`, `Possible conflicts remaining · ${remaining}`) : ui('一致性通过', 'Checks passed')) : null,
+      s.rejected ? ui(`${s.rejected} 条提取结果没通过核对`, `Unverified records · ${s.rejected}`) : null,
     ];
     const actions = sceneActions(s);
     this.card.append(el('div', { class: 'result' }, ...tags.map((t) => (typeof t === 'string' ? el('span', {}, t) : t)), actions));
     // 称呼检查查出的（type 是“称呼”）也在这里，标出来，免得当成和前文矛盾
-    if (remaining) this.card.append(el('ul', { class: 'issues' }, s.issues.map((i) => el('li', {}, `${i.type === '称呼' ? '称呼：' : ''}“${i.evidence}”——${i.claim}`))));
-    if (!s.assist) return void this.card.append(el('div', { class: 'sub info' }, `目标：${s.goal}`));
+    if (remaining) this.card.append(el('ul', { class: 'issues' }, s.issues.map((i) => el('li', {}, `${i.type === '称呼' ? ui('称呼：', 'Form of address · ') : ''}“${i.evidence}”——${i.claim}`))));
+    if (!s.assist) return void this.card.append(el('div', { class: 'sub info' }, ui(`目标：${s.goal}`, `Goal · ${s.goal}`)));
     // 照作者的原稿润色、扩写出来的：说清原稿在哪、改了多少，给一个对照的开关
-    const what = s.assist.mode === 'expand' ? '框架' : '原稿';
+    const what = s.assist.mode === 'expand' ? ui('框架', 'outline') : ui('原稿', 'draft');
     const saved = this.drafts.get(s.chosenAttempt);
     // 现在就取：以后这一场被重写了，这张卡片上对照的还是当时存下的那一版
     const diff = readScene(s.index).then((x) => (sceneTarget(x.meta).revision === s.revision ? x.diff : null)).catch(() => null);
     this.card.append(el('div', { class: 'compare' },
-      el('span', {}, `你写的${what}（${num(s.assist.draftChars)} 字）存在 drafts/${s.assist.draft}，没有动。`
-        + (s.assist.mode === 'expand' ? `框架里的字用上了 ${pct(s.assist.kept)}。` : `保存的这一版里 ${pct(s.assist.kept)} 的字是原稿的。`)),
+      el('span', {}, ui(`你写的${what}（${num(s.assist.draftChars)} 字）存在 drafts/${s.assist.draft}，没有动。`, `Your original ${what} (${num(s.assist.draftChars)} chars) is saved in drafts/${s.assist.draft}. `)
+        + (s.assist.mode === 'expand' ? ui(`框架里的字用上了 ${pct(s.assist.kept)}。`, `Outline retained · ${pct(s.assist.kept)}.`) : ui(`保存的这一版里 ${pct(s.assist.kept)} 的字是原稿的。`, `Original text in saved draft · ${pct(s.assist.kept)}.`))),
       saved ? compareButton(saved.prose, diff, what) : null));
   }
-  fail(message) { this.failed = true; this.card.append(el('div', { class: 'error' }, `出错：${message}`)); }
+  fail(message) { this.failed = true; this.card.append(el('div', { class: 'error' }, ui(`出错：${message}`, `Error · ${message}`))); }
   finish() { setBusy(false); scrollDown(); }
 }
 
@@ -2106,9 +2418,9 @@ function lengthNote() {
   note.hidden = !over;
   if (over) {
     note.textContent = isFocus
-      ? `当前重点有 ${num(body.length)} 字，超过 ${limit} 字：会原样保存，但规划放不下全部，先去掉已经做到的行，还不够就截掉末尾。`
-      : isQuestion ? `提问有 ${num(body.length)} 字：提问只会用到前 ${limit} 个字，要问的话放在最前面。`
-        : `方向有 ${num(body.length)} 字，超过 ${limit} 字：规划只看得到前面的部分。要紧的话放在前面；要一直记住的，写进作者意图或当前重点。`;
+      ? ui(`当前重点有 ${num(body.length)} 字，超过 ${limit} 字：会原样保存，但规划放不下全部，先去掉已经做到的行，还不够就截掉末尾。`, `Focus length is ${num(body.length)} characters. The full text will be saved. Planning uses ${limit} characters, omitting completed items first and trimming the end if necessary.`)
+      : isQuestion ? ui(`提问有 ${num(body.length)} 字：提问只会用到前 ${limit} 个字，要问的话放在最前面。`, `Question length is ${num(body.length)} characters. Put your question within the first ${limit}.`)
+        : ui(`方向有 ${num(body.length)} 字，超过 ${limit} 字：规划只看得到前面的部分。要紧的话放在前面；要一直记住的，写进作者意图或当前重点。`, `Direction length is ${num(body.length)} characters. Planning uses the first ${limit}. Save lasting instructions in Intent or Current focus.`);
   }
 }
 input.addEventListener('input', autosize);
@@ -2172,7 +2484,7 @@ function updateSubmitted() {
   const submitted = draftStore?.current?.submitted;
   const note = $('draftSubmitted');
   note.hidden = !submitted;
-  if (submitted) note.textContent = `这份草稿${submitted.at < performance.timeOrigin ? '在刷新前' : ''}已经提交过，这一页没有等到结果。先看右边“各场”里是不是多了一场：服务端没有停的话会把它写完，多出来的一场就是它，这时原稿可以自己清空，再提交一次会多出重复的一场。状态栏回到“空闲”以后“各场”里还是没有多，就是没有存成，可以再提交。原稿留在这里没有动。`;
+  if (submitted) note.textContent = ui(`这份草稿${submitted.at < performance.timeOrigin ? '在刷新前' : ''}已经提交过，这一页没有等到结果。先看右边“各场”里是不是多了一场：服务端没有停的话会把它写完，多出来的一场就是它，这时原稿可以自己清空，再提交一次会多出重复的一场。状态栏回到“空闲”以后“各场”里还是没有多，就是没有存成，可以再提交。原稿留在这里没有动。`, `This draft was submitted${submitted.at < performance.timeOrigin ? ui('在刷新前', ' before the page refreshed') : ''} but the result is unknown. Once the server is idle, check Scenes. If you see a new scene, clear this draft. Otherwise try again.`);
 }
 const legacyKey = () => 'nh-draft:' + book.title;
 function legacyDraft() {
@@ -2181,11 +2493,11 @@ function legacyDraft() {
 function updateRecovery() {
   recovery.hidden = true;
   if (!draftStore || draftStore.current) return;
-  recovery.replaceChildren(el('option', { value: '' }, '恢复未提交的草稿…'));
+  recovery.replaceChildren(el('option', { value: '' }, ui('恢复未提交的草稿…', 'Recover a draft…')));
   for (const copy of draftStore.backups()) {
-    recovery.append(el('option', { value: copy.slot }, (copy.draft.trim() || copy.note || '空白草稿').slice(0, 40)));
+    recovery.append(el('option', { value: copy.slot }, (copy.draft.trim() || copy.note || ui('空白草稿', 'Blank draft')).slice(0, 40)));
   }
-  if (legacyDraft()) recovery.append(el('option', { value: 'legacy' }, `将旧版《${book.title}》的草稿恢复到本书`));
+  if (legacyDraft()) recovery.append(el('option', { value: 'legacy' }, ui(`将旧版《${book.title}》的草稿恢复到本书`, `Restore the old draft for “${book.title}” into this book`)));
   recovery.hidden = recovery.options.length < 2;
 }
 recovery.addEventListener('change', () => {
@@ -2218,7 +2530,7 @@ function countDraft() {
   const n = countChars(draftBox.value);
   const limit = book?.limits?.draft ?? 6000;
   const over = n > limit;
-  $('draftCount').textContent = over ? `${num(n)} 字，超过 ${num(limit)} 字：润色和扩写一次改不了这么长，分成几场来（原样收下不受这个限制）` : `${num(n)} 字`;
+  $('draftCount').textContent = over ? ui(`${num(n)} 字，超过 ${num(limit)} 字：润色和扩写一次改不了这么长，分成几场来（原样收下不受这个限制）`, `${num(n)} characters exceeds the ${num(limit)} limit. Split into shorter scenes to polish or expand. Keep as written has no length limit.`) : ui(`${num(n)} 字`, `${num(n)} chars`);
   $('draftCount').classList.toggle('over', over);
 }
 function showAssist(on) {
@@ -2238,27 +2550,37 @@ function submitAssist(mode) {
   const note = mode === 'keep' ? '' : assistNote.value.trim().replace(/\s+/g, ' ');
   if (draftStore.current?.draft !== draft || draftStore.current?.note !== assistNote.value) rememberDraft();
   // 这份稿交过一次、结果不明：再交之前问一次，免得多出重复的一场
-  if (draftStore.current?.submitted && !confirm('这份草稿已经提交过，服务端很可能已经把它存成了一场：先看看右边“各场”里是不是多了一场。\n\n再提交一次会多出重复的一场，还要提交吗？')) return;
+  if (draftStore.current?.submitted && !confirm(ui('这份草稿已经提交过，服务端很可能已经把它存成了一场：先看看右边“各场”里是不是多了一场。\n\n再提交一次会多出重复的一场，还要提交吗？', 'You submitted this draft already. Check Scenes first to avoid a duplicate.\n\nSubmit again?'))) return;
   act(`/${mode}${note ? ` ${note}` : ''}`, undefined, { mode, draft, bookId: draftBookId, store: draftStore, snapshot: draftStore.current });
 }
 for (const b of document.querySelectorAll('button[data-assist]')) b.addEventListener('click', () => submitAssist(b.dataset.assist));
 
-(async () => {
-  renderTabs();
-  renderPane();
-  await refresh();
-  if (!book) return;
+function writeWelcome(card) {
   const last = book.state.scenes.at(-1);
-  const card = addCard('欢迎');
+  card.replaceChildren(el('div', { class: 'label' }, ui('欢迎', 'Welcome')));
   card.append(el('div', { class: 'info' },
-    `《${book.title}》目前 ${book.state.scenes.length} 场、${num(book.totalChars)} 字。\n`
-    + '直接输入这一场的方向就能写下一场；以问号结尾是提问，程序只根据人物、悬念、事实和摘要回答。输入 /help 查看全部命令。'
-    + (last ? `\n\n上一场（第 ${last.index} 场）：${last.summary}` : '')
-    + (book.orphans.length ? `\n\n注意：scenes/ 里有中断留下的文件：${book.orphans.join('、')}，确认没用后删掉才能继续写。` : '')));
+    ui(`《${book.title}》目前 ${book.state.scenes.length} 场、${manuscriptSize(book)}。\n`, `“${book.title}” · ${book.state.scenes.length} scenes · ${manuscriptSize(book)}\n`)
+    + ui('直接输入这一场的方向就能写下一场；以问号结尾是提问，程序只根据人物、悬念、事实和摘要回答。输入 /help 查看全部命令。', 'Describe the next scene to write it. End with a question mark to ask about your book. Type /help for all commands.')
+    + (last ? ui(`\n\n上一场（第 ${last.index} 场）：${last.summary}`, `\n\nLast scene (${last.index}) · ${last.summary}`) : '')
+    + (book.orphans.length ? ui(`\n\n注意：scenes/ 里有中断留下的文件：${book.orphans.join('、')}，确认没用后删掉才能继续写。`, `\n\nInterrupted files in scenes/ · ${book.orphans.join(ui('、', ', '))}. Review and remove unused files before continuing.`) : '')));
   if (!book.intent) {
     card.append(el('div', { class: 'nudge' },
-      el('span', {}, '还没写作者意图。建议先写几句：这本书的题材、基调、主线和结局方向，规划会更贴近你的想法。'),
-      el('button', { type: 'button', onclick: () => openDocs('intent') }, '写作者意图')));
+      el('span', {}, ui('还没写作者意图。建议先写几句：这本书的题材、基调、主线和结局方向，规划会更贴近你的想法。', 'Tell the model about the genre, tone, plot and ending before your first scene.')),
+      el('button', { type: 'button', onclick: () => openDocs('intent') }, ui('写作者意图', 'Set author’s intent'))));
+  }
+}
+$('uiLanguage').addEventListener('click', () => rememberLanguage(ui('en', 'zh')));
+$('bookLanguage').addEventListener('change', (event) => changeLanguage(event.target.value));
+
+(async () => {
+  initialLanguage();
+  setInterface(uiLang);
+  await refresh();
+  if (!book) return;
+  const card = addCard('');
+  card.id = 'welcome';
+  writeWelcome(card);
+  if (!book.intent) {
     // 新书还没写过一场时，直接把右边切到意图与重点；窄屏上面板在对话下面，只切标签，不把页面滚过去
     if (!draftStore?.current && !book.state.scenes.some((s) => s.source === 'generated')) return openDocs('intent', matchMedia('(min-width: 901px)').matches);
   }

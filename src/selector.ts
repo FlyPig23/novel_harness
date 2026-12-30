@@ -5,6 +5,7 @@ import { fill, LIMITS, loadPrompt } from './context.js';
 import { Llm, LlmError } from './llm.js';
 import { bigrams, type Candidate, type Memory } from './retrieve.js';
 import { clip } from './text.js';
+import { englishTerms } from './english-evidence.js';
 
 const Selection = z.object({ ids: z.array(z.string()).max(3) });
 
@@ -16,14 +17,16 @@ export function factCatalog(mem: Memory, question: string) {
   const items = mem.facts.items;
   const lexical = mem.facts.score(query);
   const df = new Map<string, number>();
-  const grams = items.map((item) => new Set(bigrams(item.text)));
+  const grams = items.map((item) => new Set(mem.language === 'en' ? englishTerms(item.text) : bigrams(item.text)));
   for (const features of grams) for (const g of features) df.set(g, 1 + (df.get(g) ?? 0));
   // 提问可能只保留一个有辨识力的字，或用了姓氏加称呼。这里只影响候选集，不据此合并身份。
   const chars = new Set(question.match(/[\p{Script=Han}\d]/gu));
   const objects = new Set(Array.from(question.matchAll(/[这那一][处条座扇辆艘把家间栋口封张枚顶支本只颗匹架棵所]([\p{Script=Han}])(?=$|[\s\p{P}的里面外下上边])/gu), (m) => m[1]!));
   const surnames = new Set(Array.from(question.matchAll(/([\p{Script=Han}])(?:女士|先生|老师|警官|教授|师傅|医生|大夫|主任|经理|总监|局长|队长|师父|将军|大人)/gu), (m) => m[1]!));
   const addressed = mem.state.characters.map((c) => c.name).filter((n) => surnames.has(n[0]!));
-  const shared = items.map((item) => new Set([...item.text].filter((c) => chars.has(c))));
+  const shared = items.map((item, i) => new Set(mem.language === 'en'
+    ? [...grams[i]!].filter((w) => query.has(w))
+    : [...item.text].filter((c) => chars.has(c))));
   const counts = new Map<string, number>();
   for (const overlap of shared) for (const c of overlap) counts.set(c, 1 + (counts.get(c) ?? 0));
   const scored = items.map((item, i) => {
@@ -101,7 +104,7 @@ export async function selectFacts(
     return [...new Set(answer.ids)].filter((id) => catalog.has(id)).slice(0, 3);
   } catch (e) {
     if (!(e instanceof LlmError)) throw e;
-    notify('辅助检索没有拿到可用结果，沿用原文检索。');
+    notify(mem.language === 'en' ? 'Using manuscript search because the optional selector was unavailable.' : '辅助检索没有拿到可用结果，沿用原文检索。');
     return [];
   }
 }

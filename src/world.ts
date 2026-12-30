@@ -2,10 +2,15 @@
 import { z } from 'zod';
 import { parseTerm } from './kin.js';
 import { DREAM, WAKING, enclosing, localDream, taggedSpeech, unspokenQuote, type Span } from './narration.js';
-import type { Character, Fact, Origin, State } from './book.js';
+import type { Character, Fact, Language, Origin, State } from './book.js';
 import { cleanRelation, findCharacter, formsOf, sameRelation, type RelationClaim } from './relations.js';
 import { clip, normalize, numbersGrounded, speechPause } from './text.js';
 import { changedBinding, quantityConflict } from './bindings.js';
+import {
+  english, englishBelief, englishClauses, englishNegation, englishNoKnow, englishOmittedDenial,
+  englishPending, englishPronoun, englishRelative, hasName, quoteMarks, shareTopic,
+} from './english-evidence.js';
+import { directKnowledgeTopic, englishBeliever, englishKnower, englishMismatch, englishReaction, englishRelation, englishScope, englishSubject, explicitKnowledge, plainPhysicalAction, topics } from './english-memory.js';
 
 export const FactKindSchema = z.enum(['world', 'claim', 'belief', 'dream', 'knows', 'unaware', 'uncertain']);
 export type FactKind = z.infer<typeof FactKindSchema>;
@@ -33,8 +38,14 @@ export const factLabels: Record<FactKind, string> = {
   world: '事实', claim: '说法', belief: '推测或信念', dream: '梦境', knows: '知情', unaware: '不知情', uncertain: '未证实',
 };
 
-export function factLabel(f: Fact) {
+export const englishFactLabels: Record<FactKind, string> = {
+  world: 'Fact', claim: 'Claim', belief: 'Belief', dream: 'Dream', knows: 'Knows', unaware: 'Unaware', uncertain: 'Unconfirmed',
+};
+
+export function factLabel(f: Fact, language: Language = 'zh') {
   const kind = legacyKind(f);
+  if (language === 'en') return (f.holder ? f.holder + ' · ' : '') + (kind ? englishFactLabels[kind] : 'Legacy record')
+    + (f.until ? ' · Inactive from scene ' + f.until.scene : '');
   return (f.holder ? f.holder + ' · ' : '') + (kind ? factLabels[kind] : '旧记录')
     + (f.until ? ' · 第 ' + f.until.scene + ' 场起失效' : '');
 }
@@ -56,7 +67,32 @@ export function locate(source: Source, quote: string, occurrence?: number): { or
 
 export function quoteSpan(text: string, quote: string, occurrence?: number) {
   const needle = quote.trim();
-  if (normalize(needle).length < 4 || needle.length > 280) return;
+  if ((normalize(needle).length < 4 && !/^[A-Z][a-z]{2}$/.test(needle)) || needle.length > 280) return;
+  if (english(needle)) {
+    // In English, removing a space can change a statement ("now here" / "nowhere").
+    // Retain word boundaries, allow only a change in the amount of whitespace.
+    const compact = needle.replace(/\s+/gu, ' ');
+    const line = text.replace(/\s+/gu, ' ');
+    let found = 0;
+    let hit: number | undefined;
+    for (let i = line.indexOf(compact); i >= 0; i = line.indexOf(compact, i + 1)) {
+      if (/[a-z0-9]/i.test(needle[0]!) && /[a-z0-9]/i.test(line[i - 1] ?? '')) continue;
+      if (/[a-z0-9]/i.test(needle.at(-1)!) && /[a-z0-9]/i.test(line[i + compact.length] ?? '')) continue;
+      if (occurrence !== undefined && found++ !== occurrence) continue;
+      if (hit !== undefined) return;
+      hit = i;
+      if (occurrence !== undefined) break;
+    }
+    if (hit === undefined) return;
+    if (line.length === text.length) return { start: hit, end: hit + compact.length };
+    let start = 0, n = 0;
+    for (let i = 0; i < text.length; i++) {
+      if (/\s/u.test(text[i]!) && i && /\s/u.test(text[i - 1]!)) continue;
+      if (n === hit) start = i;
+      if (++n === hit + compact.length) return i + 1 - start <= 400 ? { start, end: i + 1 } : undefined;
+    }
+    return;
+  }
   // 模型会把换行删掉。允许空白有别，但保留标点、数字、正负号和否定词。
   const compact = needle.replace(/\s+/gu, '');
   const body = text.replace(/\s+/gu, '');
@@ -99,7 +135,7 @@ export function unspokenEvidence(source: Source, origin: Origin, detail: string)
   if (enclosing(source, origin)?.unspoken) return true;
   const start = origin.start - source.offset, end = origin.end - source.offset;
   const from = Math.max(0, start - 282);
-  const scope = source.text.slice(from, end + 282);
+  const scope = quoteMarks(source.text.slice(from, end + 282));
   for (const q of scope.matchAll(/[“「『"]([^“”「」『』"\r\n]{1,280})[”」』"]/gu)) {
     const at = from + q.index, through = at + q[0].length;
     if (at >= end || through <= start) continue;
@@ -130,14 +166,16 @@ const cognition = new RegExp(NO_KNOW.source + '|' + KNOW.source, 'gu');
 const NEGATION = /避免|没有|并无|没能|从未|未曾|否认|根本没|从来没|否定|不曾|不可能|并非|不是|不在|不知|毫无|无(?!论|意|比|数|穷|非|疑|奈|声|形|锡|限|聊)|未能|没(?!有)|未(?!来|婚)|不(?!(?:得不|由|禁|久|约而同|但|仅|过|料))/;
 
 /** “将被封闭”和“将门封闭”里的“将”作用不同。只拦有明确意向、未遂或将来标记的动作。 */
-export const prospective = /打算|本想|原想|正准备|计划(?:要|将|于|明[天早晚年月日]|下个?[周月季年])|试图|企图|差一?点|险些|即将|将会|将被(?!子|单|褥|告|害人)|将于|恐将|有望|面临[^，。！？\n]{0,12}(?:风险|危险)/u;
+const future = /打算|本想|原想|正准备|计划(?:要|将|于|明[天早晚年月日]|下个?[周月季年])|试图|企图|差一?点|险些|即将|将会|将被(?!子|单|褥|告|害人)|将于|恐将|有望|面临[^，。！？\n]{0,12}(?:风险|危险)/u;
+export const prospective = new RegExp(future.source + '|(?<!never |not |n[’\x27]t )' + englishPending.source, 'iu');
 
 /** 这些词在行动前面表示意向。它们也可能是原句的重点，如“想要报警”，此时须原样保留。 */
 function pending(line: string) {
   return prospective.test(line) || /(?:想要|希望|准备)(?:能|可以|尽快|再)?(?:去|来|回|离|搬|找|拿|见|看|听|知|弄清|告|问|让|把|成为|得到|进入|带|交|送|结婚|报警)/u.test(line);
 }
 /** 摘录从动作中间开始时，否定词和修饰语可能全部落到了引文外。 */
-export const omittedDenial = /(?:没有|从未|不曾|不是|并非|没|未|(?<!不得|不能|无)不|未能|没能|未曾)(?:再|真的|真正|亲自|亲手|当场|立即|立刻|悄悄|独自|直接|顺利|如期|按时|成功|地){0,3}\s*$/u;
+const omittedZh = /(?:没有|从未|不曾|不是|并非|没|未|(?<!不得|不能|无)不|未能|没能|未曾)(?:再|真的|真正|亲自|亲手|当场|立即|立刻|悄悄|独自|直接|顺利|如期|按时|成功|地){0,3}\s*$/u;
+export const omittedDenial = new RegExp(omittedZh.source + '|' + englishOmittedDenial.source, 'iu');
 
 /** 引文之外的叙述可以把一句话降为说法或梦境，不能据此把它升级为事实。 */
 export function modality(source: Source, origin: Origin, evidence: string): FactKind {
@@ -147,6 +185,13 @@ export function modality(source: Source, origin: Origin, evidence: string): Fact
   const at = origin.start - source.offset;
   const before = source.text.slice(Math.max(0, at - 110), at);
   const after = source.text.slice(origin.end - source.offset, origin.end - source.offset + 120);
+  if (english(evidence)) {
+    if (localDream(before, evidence, after)) return 'dream';
+    if (span?.kind === 'claim') return 'claim';
+    const left = before.split(/[.。！？!?\r\n;](?:[”"’'](?=\s))?/).at(-1)!;
+    const right = /[.?!]$/.test(evidence) ? '' : after.match(/^[^.!?;\r\n]*[.!?]?[”"’']?/)![0];
+    return englishScope(left + evidence + right);
+  }
   const left = before.split(/[。！？!?\r\n]/).at(-1) ?? '';
   const line = left + evidence + (/[。！？!?]$/.test(evidence) ? '' : after.split(/[。！？!?\r\n]/)[0] ?? '');
   if (localDream(before, evidence, after)) return 'dream';
@@ -162,6 +207,7 @@ export function modality(source: Source, origin: Origin, evidence: string): Fact
 }
 
 function commonPhrase(a: string, b: string): boolean {
+  if (english(a) && english(b)) return a === b || shareTopic(a, b);
   const t = normalize(a);
   const other = normalize(b);
   if (!t || !other) return false;
@@ -208,6 +254,7 @@ function oppositeHandoff(claim: string, clauses: string[], cast: string[]) {
 
 /** “甲的妹妹”“甲身旁的人”里的主语不是甲。关系不清时，不据此合并任何人物。 */
 export function relatedActor(tail: string) {
+  if (/^['’]/.test(tail)) return englishRelative(tail);
   const prefix = /^(?:的(?!确)|(?:身边|身旁|身后|身前|旁边|面前|对面|附近|[^，。！？]{1,6}(?:来|走|回|去|着|过|见|救下))的)/u.exec(tail);
   if (!prefix) return;
   const noun = tail.slice(prefix[0].length);
@@ -230,6 +277,7 @@ function actionOfAnother(who: string, detail: string, evidence: string) {
 
 function entityMismatch(state: State, text: string, evidence: string, verified: boolean): boolean {
   const cast = state.characters.flatMap(formsOf);
+  if (english(evidence)) return !!changedBinding(text, evidence, cast) || englishMismatch(state.characters, text, evidence, verified);
   if (changedBinding(text, evidence, cast) && /[，,。！？\n]/.test(evidence.trim().slice(0, -1))) return true;
   const who = cast.find((name) => text.startsWith(name));
   if (who && !evidence.includes(text)) {
@@ -353,6 +401,7 @@ function priorSubjects(cast: Cast, prefix: string) {
 
 /** 只有代词有唯一指代时才扩展引文，最终保存原文的连续区间。 */
 export function quoteWithSubject(cast: Cast, scene: string, quote: string, subject: string) {
+  if (english(quote)) return englishSubject(cast, scene, quote, subject);
   if (!subjectPronoun.test(quote) && !/^[也才又还]/.test(quote)) return;
   const pos = scene.indexOf(quote);
   if (pos < 1 || pos !== scene.lastIndexOf(quote)) return;
@@ -372,7 +421,7 @@ const dialogueQuotes = /“[^”\n]{1,280}”|「[^」\n]{1,280}」|『[^』\n]{
 function speechProof(source: Source, proof: { evidence: string; origin: Origin }, names: string[]) {
   const start = proof.origin.start - source.offset;
   const end = proof.origin.end - source.offset;
-  for (const m of source.text.matchAll(dialogueQuotes)) {
+  for (const m of quoteMarks(source.text).matchAll(dialogueQuotes)) {
     const right = m.index + m[0].length;
     if (m.index > start || right < end) continue;
     const line = taggedSpeech(source.text, m.index, right, names)?.line;
@@ -396,6 +445,21 @@ function continuedSpeech(state: State, evidence: string, names: string[]) {
  * 明确转述另一人的发言时，引文里还要有那个人和相应的发言动作。 */
 function unsupportedSpeaker(state: State, source: Source, proof: Proof, text: string, owner: string[]) {
   const cast = [...new Set([...state.characters.flatMap(formsOf), ...owner])].sort((a, b) => b.length - a.length);
+  if (english(proof.evidence)) {
+    const quotes = quoteMarks(proof.evidence);
+    const tags = [...quotes.matchAll(dialogueQuotes)].flatMap((m) => {
+      const start = proof.origin.start - source.offset + m.index;
+      const tag = taggedSpeech(source.text, start, start + m[0].length, cast);
+      return tag ? [tag.name] : [];
+    });
+    const claimed = cast.find((n) => hasName(text, n) && text.startsWith(n) &&
+      /^\s+(?:said|told|claimed|admitted|confessed|replied|answered|declared|insisted)\b/i.test(text.slice(n.length)));
+    const names = owner.length ? owner : claimed ? [claimed] : [];
+    if (!names.length) return false;
+    if (tags.length) return !tags.some((speaker) => names.includes(speaker));
+    const outside = quotes.replace(dialogueQuotes, ' ');
+    return !names.some((n) => hasName(outside, n) && !englishRelative(outside.slice(outside.indexOf(n) + n.length)));
+  }
   const speaker = cast.find((name) => text.startsWith(name));
   const report = /^(?:曾经?|已经|亲口|明确|当场|亲自|公开|又|也|才|终于){0,3}(承认|坦承|供认|自称|声称|宣称|坚称|否认|回答|承诺|表示|答复|坦白|告诉|说(?!明书|服|法|辞))/u;
   const verb = speaker && report.exec(text.slice(speaker.length))?.[1];
@@ -433,6 +497,7 @@ function jointSubject(before: string, names: string[], owner: string[]) {
 /** 每个认知动作单独找主语。“甲发现乙听清了口令”能说明乙听清，不能让甲也知道口令。 */
 function heldKnowledge(state: State, text: string, evidence: string, owner: string[], verified: boolean, unaware: boolean) {
   const cast = [...new Set([...state.characters.flatMap(formsOf), ...owner])].filter(Boolean);
+  if (english(evidence)) return englishKnower(text, evidence, owner, cast, verified, unaware);
   const clauses = [...evidence.matchAll(/[^。！？!?，,；;\r\n]+/gu)];
   const topic = owner.reduce((s, name) => s.replaceAll(name, ' '), text);
   for (const [k, match] of clauses.entries()) {
@@ -479,6 +544,11 @@ function heldKnowledge(state: State, text: string, evidence: string, owner: stri
 /** “她却信以为真”“只有某某尚未得知”只交代反应。
  * 讲的是哪件事也要能在同一段找到，最多带回前三句，不拼接零散原文。 */
 function reactionProof(state: State, source: Source, proof: Proof, names: string[], text: string, verified: boolean) {
+  if (english(proof.evidence)) {
+    const at = proof.origin.start - source.offset;
+    const quote = englishReaction(text, proof.evidence, names, state.characters, source.text.slice(Math.max(0, at - 280), at), verified);
+    return quote === proof.evidence ? proof : quote ? locate(source, quote) : undefined;
+  }
   const subject = (s: string) => normalize(names.reduce((r, name) => r.replaceAll(name, ''), s)
     .replace(NO_KNOW, '').replace(KNOW, '').replace(/信以为真|信了/, '').replace(MAYBE, ''))
     .replace(/^(?:只有|唯独|已经|还|并|尚|却|仍然?|也|竟然?|都|才|了|就|对|是)+/u, '');
@@ -531,12 +601,15 @@ export function checkFact(state: State, source: Source, candidate: FactClaim, re
     }
   }
   const { evidence, origin } = proof;
-  if ((!candidate.kind || candidate.kind === 'world') && subjectPronoun.test(initial) && evidence === initial) {
+  const en = english(evidence);
+  const pronoun = en ? englishPronoun : subjectPronoun;
+  if ((!candidate.kind || candidate.kind === 'world') && pronoun.test(initial) && evidence === initial) {
     const actor = state.characters.flatMap(formsOf).find((n) => text.startsWith(n));
-    if (actor && !(verified && witnessedSubject(initial, actor))) {
+    const witnessed = actor && en && hasName(initial, actor) && /\b(?:saw|heard|watched|noticed|witnessed)\s+$/i.test(initial.slice(0, initial.indexOf(actor)));
+    if (actor && !(verified && (witnessed || witnessedSubject(initial, actor)))) {
       // 代词后的内容逐字一致，仍可按原句查回档案号等细节。舍弃模型补出的人名，不能用它替代任何旧事实。
-      const bare = (s: string) => s.replace(/[。！？!?]$/u, '');
-      const verbatim = bare(text.slice(actor.length)) === bare(initial.replace(subjectPronoun, ''));
+      const bare = (s: string) => s.trim().replace(/[。！？!?.]$/u, '');
+      const verbatim = bare(text.slice(actor.length)) === bare(initial.replace(pronoun, ''));
       if (!candidate.replaces && verbatim && initial.length <= 100 && modality(source, origin, evidence) === 'world') {
         reject('原句只用代词，保留未证实的原话，不认定主语');
         return { text: evidence, ...proof, scene: source.index, kind: 'uncertain' };
@@ -546,16 +619,18 @@ export function checkFact(state: State, source: Source, candidate: FactClaim, re
   }
   if (quantityConflict(text, evidence)) return reject('数量和所引原文对不上');
   if (!commonPhrase(text, evidence) || ((!candidate.kind || candidate.kind === 'world') && entityMismatch(state, text, evidence, verified))) return reject('人物或内容和所引原文对不上');
-  if (holderText && !names.some((n) => evidence.includes(n))) return reject('引文没有指出这是谁的认知或说法');
+  if (holderText && !names.some((n) => hasName(evidence, n))) return reject('引文没有指出这是谁的认知或说法');
   const repeated = literal && source.text.indexOf(evidence) !== source.text.lastIndexOf(evidence);
   const expanded = initial !== evidence.trim();
   const at = expanded ? evidence.indexOf(initial) : -1;
   const scoped = at >= 0 ? { ...origin, start: origin.start + at, end: origin.start + at + initial.length } : origin;
   const scope = repeated ? 'uncertain' : modality(source, scoped, at >= 0 ? initial : evidence);
   let kind = candidate.kind ?? 'world';
+  if (kind === 'knows' && en && scope === 'world' && literal && !expanded && !candidate.replaces
+    && plainPhysicalAction(evidence, names.length ? names : state.characters.flatMap(formsOf))) kind = 'world';
   if (kind === 'world') {
     if (scope !== 'world') kind = scope;
-    else if (NO_KNOW.test(evidence) || MAYBE.test(text)) kind = 'uncertain';
+    else if (NO_KNOW.test(evidence) || MAYBE.test(text) || (en && (englishNoKnow.test(evidence) || englishBelief.test(text)))) kind = 'uncertain';
   }
   if (kind === 'knows' || kind === 'unaware') {
     const owner = holder ? formsOf(holder) : [holderText ?? ''];
@@ -567,10 +642,13 @@ export function checkFact(state: State, source: Source, candidate: FactClaim, re
     rejected.push({ kind: '事实', text, evidence, reason: '引文不能证明这句话是所写的人说的，不能将他人的说法记成本人承认' });
     return;
   }
-  const relevant = evidence.split(/[。！？!?，,；;\n]/).filter((s) => normalize(s).length >= 4 && normalize(s).includes(normalize(text)));
+  if (en && kind === 'belief' && holderText && (scope !== 'belief'
+    || !englishBeliever(evidence, names, state.characters.flatMap(formsOf), verified))) return reject('引文不能证明这是该人物的信念');
+  const relevant = (en ? englishClauses(evidence) : evidence.split(/[。！？!?，,；;\n]/)).filter((s) => normalize(s).length >= 4 && normalize(s).includes(normalize(text)));
   if (kind === 'world') {
     const clause = relevant.length === 1 ? relevant[0]! : (verified && !NEGATION.test(text) && positiveAlternative(text, evidence)) || evidence;
-    if (NEGATION.test(text) !== NEGATION.test(clause)) return reject('结论和所引原文的肯定、否定不一致');
+    const negative = en ? englishNegation : NEGATION;
+    if (negative.test(text) !== negative.test(clause)) return reject('结论和所引原文的肯定、否定不一致');
   }
   if (kind === 'world' && !NEGATION.test(text) && !evidence.includes(text)) {
     const negated = evidence.match(/(?:不是|并非|并不是|从未|不曾|没有)([^，。！？、\s]{2,})/u);
@@ -579,11 +657,11 @@ export function checkFact(state: State, source: Source, candidate: FactClaim, re
   if (kind === 'world' && (UNTRUE.test(text) || DREAM.test(text.replace(WAKING, '')))) kind = 'uncertain';
   // 转述可以漏掉引文开头的否定词，例如从“并没有离开码头”中只截“离开码头”。
   if (kind === 'world') {
-    const left = source.text.slice(Math.max(0, scoped.start - source.offset - 24), scoped.start - source.offset)
-      .split(/[。，,；;！？!?\r\n]/u).at(-1)!;
-    if (omittedDenial.test(left) && !NEGATION.test(text)) return reject('引文前有否定词');
+    const left = source.text.slice(Math.max(0, scoped.start - source.offset - (en ? 90 : 24)), scoped.start - source.offset)
+      .split(/[.。，,；;！？!?\r\n]/u).at(-1)!;
+    if (omittedDenial.test(left) && !(en ? englishNegation : NEGATION).test(text)) return reject('引文前有否定词');
     if (!pending(text) && pending(left + initial)) {
-      const clauses = (left + initial).split(/[。！？!?，,；;\n]/u).filter(Boolean);
+      const clauses = en ? englishClauses(left + initial) : (left + initial).split(/[。！？!?，,；;\n]/u).filter(Boolean);
       const detail = state.characters.flatMap(formsOf).reduce((s, n) => s.replaceAll(n, ' '), text);
       const actual = clauses.filter((s) => !pending(s));
       if (!actual.length || detailElsewhere(detail, actual, clauses.filter(pending))) {
@@ -596,6 +674,22 @@ export function checkFact(state: State, source: Source, candidate: FactClaim, re
     if (!proof) return reject('只找到人物的反应，没有找到他相信或知晓的内容');
   }
   return { text, ...proof, scene: source.index, kind, ...(kind !== 'world' && holderText ? { holder: holder?.name ?? holderText } : {}) };
+}
+
+/** Retire an earlier, opposite perspective only when both source sentences
+ * explicitly name the same knower and the entire same object of knowledge. */
+export function retirePriorKnowledge(state: State, fact: Fact) {
+  if (!fact.holder || !fact.evidence || !fact.origin || !english(fact.evidence)
+    || (fact.kind !== 'knows' && fact.kind !== 'unaware') || !explicitKnowledge(fact.evidence)) return;
+  const names = formsOf(findCharacter(state.characters, fact.holder) ?? { name: fact.holder });
+  const people = state.characters.flatMap(formsOf);
+  const topic = directKnowledgeTopic(fact.evidence, names, people);
+  if (!topic) return;
+  for (const old of state.facts) {
+    if (old.until || old.scene >= fact.scene || old.holder !== fact.holder || !old.origin || !old.evidence
+      || old.kind !== (fact.kind === 'knows' ? 'unaware' : 'knows')) continue;
+    if (explicitKnowledge(old.evidence) && directKnowledgeTopic(old.evidence, names, people) === topic) supersede(old, fact, state);
+  }
 }
 
 /** 只允许同一主体、同一类的旧记录失效。传闻和猜测不能改变现实。 */
@@ -617,22 +711,30 @@ export function supersede(prev: Fact, fact: Fact, state: State): boolean {
     const role = (s: string) => relatedActor(s.slice(formsOf(was).find((n) => s.startsWith(n))!.length));
     if (role(prev.text) !== role(fact.text)) return false;
   }
-  if (was && now && was !== now && !/移交|交给|转交|转让|转给|接过|接手|夺走|抢走|易主/.test(fact.evidence)) return false;
+  if (was && now && was !== now && !/移交|交给|转交|转让|转给|接过|接手|夺走|抢走|易主|\b(?:gave|handed|transferred|took|seized|received|passed|sold|stole|returned)\b/i.test(fact.evidence)) return false;
+  const en = english(fact.evidence);
   // 同一人的反证已用完全相同的原句撤销了悬念答案。可另存经复核的反证，保留原撤销记录。
   if (was && was === now && prev.until && prev.until.start === fact.origin.start && prev.until.end === fact.origin.end
-    && prev.until.evidence === fact.evidence && NEGATION.test(fact.text)) return true;
+    && prev.until.evidence === fact.evidence && (en ? englishNegation : NEGATION).test(fact.text)) return true;
   const topic = (s: string) => names.reduce((t, n) => t.replaceAll(n, ' '), s)
     .replace(/现在|已经|之前|后来|不再|从未|终于|知道|听清|看到|拿着|拿走|手里|得到|手上/g, ' ');
-  const place = /住在|居住|搬到|迁往|搬去|搬进|住址|地址/;
-  const moved = names.some((n) => prev.text.includes(n) && fact.text.includes(n)) && place.test(prev.text) && place.test(fact.text);
-  const denied = /(?:是|系|属|为|遭到|被)(?:人为|人工)?(?:伪造|捏造)|并不属实|纯属虚构|并不成立/.test(fact.evidence)
-    && !/并非|没有|不是|否认|未曾/.test(fact.evidence);
+  const place = /住在|居住|搬到|迁往|搬去|搬进|住址|地址|\b(?:(?:live[sd]?|living|reside[sd]?) (?:at|on|in)|(?:move[ds]?|relocated) (?:to|into)|home address|address (?:is|was))\b/i;
+  const moved = names.some((n) => hasName(prev.text, n) && hasName(fact.text, n)) && place.test(prev.text) && place.test(fact.text);
+  const denied = en ? /\b(?:forged|faked?|fabricated|false|counterfeit|disproved|withdrawn|retracted)\b/i.test(fact.evidence)
+    && !englishNegation.test(fact.evidence)
+    : /(?:是|系|属|为|遭到|被)(?:人为|人工)?(?:伪造|捏造)|并不属实|纯属虚构|并不成立/.test(fact.evidence)
+      && !/并非|没有|不是|否认|未曾/.test(fact.evidence);
   // “上一场的铁证系伪造”只有在前场唯一一条证据记录和复核都指向它时，才允许省略原名。
-  const proof = /铁证|证据|物证/;
-  const previousProof = denied && /上一场|上一章|刚才/.test(fact.evidence) && proof.test(fact.evidence) && proof.test(prev.text);
+  const proof = /铁证|证据|物证|\b(?:proof|evidence)\b/i;
+  const previousProof = denied && /上一场|上一章|刚才|\b(?:previous|last|prior) (?:scene|chapter)\b/i.test(fact.evidence) && proof.test(fact.evidence) && proof.test(prev.text);
   if (previousProof && (prev.scene !== fact.scene - 1
     || state.facts.some((f) => f !== prev && f.scene === prev.scene && currentWorld(f) && proof.test(f.text)))) return false;
-  if (!moved && !previousProof && !commonPhrase(topic(prev.text), topic(fact.text))) return false;
+  if (!moved && !previousProof) {
+    if (en) {
+      const old = topics(prev.text, names, true);
+      if (!topics(fact.text, names, true).some((w) => old.includes(w))) return false;
+    } else if (!commonPhrase(topic(prev.text), topic(fact.text))) return false;
+  }
   if (prev.until) return true;
   if (prev.origin) {
     const scope = prev.evidence ? claimProof({ origin: prev.origin, evidence: prev.evidence }, prev.text).origin : prev.origin;
@@ -682,7 +784,9 @@ export function claimProof(proof: Proof, value: string): Proof {
   const { origin, evidence } = proof;
   const at = evidence.indexOf(value);
   if (!value || at !== evidence.lastIndexOf(value) || origin.end - origin.start !== evidence.length) return proof;
-  const lines = Array.from(evidence.matchAll(/[^。！？!?；;\r\n]+[。！？!?；;\r\n]*/gu));
+  const lines = Array.from(evidence.matchAll(english(evidence)
+    ? /[^\s][^!?;\r\n]*?(?:[.!?;]+[”"]?(?=\s|$)|(?=[\r\n])|$)/gu
+    : /[^。！？!?；;\r\n]+[。！？!?；;\r\n]*/gu));
   if (lines.length < 2) return proof;
   let i = lines.findIndex((m) => m.index <= at && m.index + m[0].length >= at + value.length);
   if (at < 0) {
@@ -697,7 +801,7 @@ export function claimProof(proof: Proof, value: string): Proof {
   if (i < 0) return proof;
   const refersBack = (s: string) => {
     const start = s.replace(/^[\s”」』"]+/u, '');
-    return subjectPronoun.test(start) || /^(?:当时|接着|[昨今明]晚)?[他她它该这那其]/u.test(start);
+    return subjectPronoun.test(start) || englishPronoun.test(start) || /^(?:当时|接着|[昨今明]晚)?[他她它该这那其]/u.test(start);
   };
   let first = i, last = i;
   if (first && refersBack(lines[first]![0])) first--;
@@ -745,6 +849,28 @@ function continuedAction(phrase: string, name: string, names: string[], detail: 
 export function supportedDescription(value: string, source: Source, name: string, names: string[]) {
   const claim = value.replaceAll(name, '').trim();
   if (!claim || !source.text.includes(name) || !numbersGrounded(claim, source.text)) return;
+  if (english(claim)) {
+    const cast = names.map((person) => ({ name: person }));
+    const body = claim.toLowerCase().replace(/^(?:is|was|has|had)\s+/, '').replace(/[.!?]$/, '');
+    if (!body) return;
+    for (const m of source.text.matchAll(/[^\s][^!?\r\n]*?(?:[.!?]+[”"]?(?=\s|$)|(?=[\r\n])|$)/gu)) {
+      const line = m[0];
+      const clause = englishClauses(line).find((part) => part.toLowerCase().includes(body));
+      if (!clause || quantityConflict(claim, clause) || (pending(clause) && !pending(claim))
+        || englishNegation.test(claim) !== englishNegation.test(clause)) continue;
+      const evidence = englishSubject(cast, source.text, line, name) ?? line;
+      if (evidence.length > 280 || !hasName(evidence, name)) continue;
+      const prefix = clause.slice(0, clause.toLowerCase().indexOf(body));
+      const subject = hasName(prefix, name) && !relatedActor(prefix.slice(prefix.lastIndexOf(name) + name.length))
+        && !/\b(?:to|from|by|at|for|with|told|gave|met|visited)\s+$/i.test(prefix.slice(0, prefix.lastIndexOf(name)))
+        && !names.some((n) => n !== name && hasName(prefix.slice(prefix.lastIndexOf(name) + name.length), n));
+      if (!subject && !(englishPronoun.test(clause) && !names.some((n) => n !== name && hasName(evidence, n)))) continue;
+      const at = source.offset + m.index;
+      const origin = { scene: source.index, revision: source.revision, start: at, end: at + line.length };
+      if (modality(source, origin, line) === 'world') return { value, evidence, origin: { ...origin, start: origin.end - evidence.length } };
+    }
+    return;
+  }
   const compact = (s: string) => normalize(s).replace(/[了的着]/g, '');
   const needle = compact(claim);
   if (!needle) return;
@@ -785,6 +911,11 @@ export function legacyKind(f: Fact): FactKind | undefined {
   if (f.kind || !f.evidence) return f.kind;
   if (quantityConflict(f.text, f.evidence) || NEGATION.test(f.text) !== NEGATION.test(f.evidence)) return 'uncertain';
   if (DREAM.test(f.evidence.replace(WAKING, ''))) return 'dream';
+  if (english(f.evidence)) {
+    if (englishNegation.test(f.text) !== englishNegation.test(f.evidence) || (pending(f.evidence) && !pending(f.text))) return 'uncertain';
+    const scope = englishScope(f.evidence);
+    return scope === 'world' ? undefined : scope;
+  }
   if (UNTRUE.test(f.evidence) || DIALOGUE.test(narrativeText(f.evidence))) return 'claim';
   if (HYPOTHETICAL.test(f.evidence)) return 'uncertain';
   if (MAYBE.test(f.evidence)) return 'belief';
@@ -826,6 +957,7 @@ function relationIn(line: string, relation: string, a: string[], b: string[]) {
 }
 
 function statesRelation(evidence: string, relation: string, a: string[], b: string[]) {
+  if (english(evidence)) return englishRelation(evidence, relation, a, b);
   return evidence.replace(/\s+/gu, '').split(/[。；;！？!?]/u).some((line) =>
     relationIn(line, relation, a, b) || (mutual.test(relation) && relationIn(line, relation, b, a)));
 }

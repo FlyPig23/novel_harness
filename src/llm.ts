@@ -180,6 +180,7 @@ export class Llm {
     this.fetch = transport.fetch;
   }
 
+  private language: 'zh' | 'en' = 'zh';
   private extractionIdentity?: string;
   /** 不同服务的同名模型也要分开。自定义调用方没有明确标识时不复用。 */
   cacheIdentity(): string | undefined { return this.extractionIdentity; }
@@ -224,6 +225,7 @@ export class Llm {
       // 所以不换，只让它别跟随重定向；代价是那条路上实际能等的时间是“配置的上限”和 300 秒里较小的那个。
       fetch: url.protocol === 'http:' ? patientFetch : builtinFetchNoRedirect,
     });
+    llm.language = cfg.language ?? 'zh';
     if (cfg.extractionCache !== false) {
       llm.extractionIdentity = JSON.stringify([cfg.model, cfg.baseUrl, cfg.apiKeyEnv, cfg.disableThinking]);
     }
@@ -352,11 +354,19 @@ export class Llm {
         return schema.parse(parseJson(r.output, r.stopReason !== 'length'));
       } catch (e) {
         // 写满长度上限被截断的，告诉模型“JSON 语法错了”没有用，它得知道是写得太长
+        if (this.language === 'en') {
+          note = r.stopReason === 'length'
+            ? '\n\nThe last JSON response was cut off. Keep each reason to one sentence and report only the clearest cases.'
+            : '\n\nThe last response failed validation. Return only valid JSON matching the schema. ' + String(e).slice(0, 200);
+          continue;
+        }
         note = r.stopReason === 'length'
           ? '\n\n（上一次写到长度上限被截断，JSON 没有收尾：这次写短一些，每条理由只写一句话，只列最有把握的几条。）'
           : `\n\n（上一次的输出不符合要求：${String(e).slice(0, 200)}。请严格按 JSON 格式重新输出。）`;
       }
     }
-    throw new InvalidModelReply(`${o.step}：连续 ${retries + 1} 次都没有得到合法的 JSON`);
+    throw new InvalidModelReply(this.language === 'en'
+      ? o.step + ' returned invalid JSON after ' + (retries + 1) + ' attempts.'
+      : `${o.step}：连续 ${retries + 1} 次都没有得到合法的 JSON`);
   }
 }

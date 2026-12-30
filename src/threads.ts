@@ -3,6 +3,8 @@ import { z } from 'zod';
 import type { Change, Hook, HookEvent, State, Origin } from './book.js';
 import { clip, normalize } from './text.js';
 import { formsOf } from './relations.js';
+import { english } from './english-evidence.js';
+import { englishCausality, englishCompletedAnswer, englishQuestionKind, englishQuestions, noEnglishClue } from './english-plot.js';
 import { claimProof, ground, invalidateDescriptions, locate, modality, omittedDenial, prospective, quoteSpan, relatedActor, unspokenEvidence, type Rejection, type Source } from './world.js';
 
 export const UpdateSchema = z.object({
@@ -14,6 +16,7 @@ export const ChangeClaimSchema = z.object({ cause: z.string(), effect: z.string(
 
 /** 兼容旧书的复合悬念。只在后半句也像问题时拆分，保留原词。 */
 export function questions(text: string): string[] {
+  if (english(text)) return englishQuestions(text);
   const parts = text.split(/(?:[？?，,、；;]|以及|并且|和(?=为什|何时|何人|谁)|又(?=是?为什|是?谁|是?何))\s*(?=(?:又|还|到底|究竟|那|他|她|它|是|为何|为什|何时|谁|哪|怎样|如何|几时|什么)|[^，、？?。；;]{1,14}(?:是谁|什么|为何|为什|哪|如何|几时|何时))/u)
     .map((s) => s.trim()).filter(Boolean);
   const interrogative = /谁|哪|怎么|怎样|如何|何|几|为什么|什么|能否|是否|有无|吗|缘故|原因|动机|去向|身份|下落|时间|日期/;
@@ -54,11 +57,17 @@ export function refreshHook(h: Hook) {
 }
 
 /** 未回答的部分不能被已经揭示的信息淹没。 */
-export function progressText(h: Hook): string {
+export function progressText(h: Hook, language?: 'en' | 'zh'): string {
+  const en = language ? language === 'en' : english(h.text);
   const answers = activeAnswers(h);
   const parts = hookQuestions(h);
   const notes = parts.flatMap((q, i) => {
     const answer = answers.get(i + 1);
+    if (en) {
+      if (answer) return ['Scene ' + answer.origin.scene + (answer.spoken ? ' reply' : ' answer')
+        + (parts.length > 1 ? ' ' + (i + 1) : '') + ': ' + clip(answer.text, 64)];
+      return parts.length > 1 ? ['Open ' + (i + 1) + ': ' + clip(q, 52)] : [];
+    }
     if (answer) return ['第' + answer.origin.scene + (answer.spoken ? '场人物答复' : '场已答')
       + (parts.length > 1 ? (i + 1) : '') + '：' + clip(answer.text, 36)];
     return parts.length > 1 ? ['待答' + (i + 1) + '：' + clip(q, 26)] : [];
@@ -66,10 +75,15 @@ export function progressText(h: Hook): string {
   const latest = new Map((h.events ?? []).map((e) => [e.part, e]));
   for (const [n, last] of latest) {
     if (last.kind === 'answer') continue;
+    if (en) {
+      const label = last.tentative ? 'Unverified lead' : last.kind === 'progress' ? 'Progress' : 'Retracted';
+      notes.push('Scene ' + last.origin.scene + (parts.length > 1 ? ' Q' + n : '') + ' ' + label + ': ' + clip(last.text, 64));
+      continue;
+    }
     const label = last.tentative ? '待核线索' : last.kind === 'progress' ? '进展' : '推翻';
     notes.push('第' + last.origin.scene + '场' + (parts.length > 1 ? '第' + n + '问' : '') + label + '：' + clip(last.text, 40));
   }
-  return notes.join('；');
+  return notes.join(en ? ' | ' : '；');
 }
 
 const day = /今天|昨天|明天|前天|后天|当日|当天|次日|翌日|昨晚|今晚|明晚|今早|明早|当晚|(?:周|星期|礼拜)[一二三四五六日天]|[零〇初一二三四五六七八九十廿两\d]+(?:日|号|天[前后])|(?:正|腊|[零〇一二三四五六七八九十\d]+)月[初一二三四五六七八九十廿\d]+|\d{1,4}[-./]\d{1,2}[-./]\d{1,2}/;
@@ -121,6 +135,7 @@ export function completedAnswer(question: string, text: string, proof: { origin:
   people: State['characters'] = []) {
   const { origin, evidence } = proof;
   if (unspokenEvidence(source, origin, text)) return false;
+  if (english(question)) return englishCompletedAnswer(question, text, proof, source, people);
   const mode = modality(source, origin, evidence);
   if (mode !== 'world') {
     if (mode !== 'claim' || /练习|排练|心想|如果|假如|设想|谎|传闻|好像/.test(evidence)) return false;
@@ -150,6 +165,7 @@ export function completedAnswer(question: string, text: string, proof: { origin:
 
 /** “何时复产，谁也说不准”仅仅重复了问题。保留“新管已经到厂，日期未定”里的新事实。 */
 function noNewClue(text: string) {
+  if (english(text)) return noEnglishClue(text);
   if (/^(?:仍然?|还|依旧|至今|尚)?(?:未|没能|没有|无法|不能)(?:决定|确定|查明|确认|得知|弄清|找到新的|新的|更多)/.test(text)) return true;
   const tail = /(?:谁也|谁都|没人|无人|仍然?|尚且?|依旧|还)?(?:说不准|说不清|不清楚|无从得知|不知道|未定|未明|无定论|无结论|无法确定)[。！.!]?$/u;
   const match = tail.exec(text);
@@ -245,6 +261,7 @@ type Proof = { origin: Origin; evidence: string };
 function causalEvidence(source: Source, cause: Proof, effect: Proof, earlier: boolean): boolean {
   const a = cause.evidence;
   const b = effect.evidence;
+  if (english(b)) return englishCausality(source, cause, effect, earlier);
   const reversed = !earlier && effect.origin.end <= cause.origin.start;
   const [left, right] = reversed ? [effect, cause] : [cause, effect];
   const gap = earlier ? '' : source.text.slice(left.origin.end - source.offset, right.origin.start - source.offset);
@@ -301,19 +318,26 @@ export function recordChanges(
 
 /** 同一个问题别因为被推翻、措辞变了，就再领一个编号。允许同场不同来源的同名线索。 */
 export function similarQuestion(a: string, b: string): boolean {
+  if (english(a) && english(b)) {
+    const parts = questions(a);
+    const other = questions(b);
+    return parts.length === other.length && parts.every((q, i) => englishQuestionKind(q) === englishQuestionKind(other[i]!));
+  }
   const kinds = [/谁|何人|身份|姓名|名字/, /为什|为何|为了|原因|缘故|动机|目的/, /哪里|哪儿|何处|去向|位置|地点|地址|坐标/, /时间|日期|哪天|哪一天|何时|几点/, /如何|怎么|怎样|经过|过程/];
   const left = kinds.filter((r) => r.test(a));
   return left.length ? left.some((r) => r.test(b)) : !kinds.some((r) => r.test(b));
 }
 
 export function repeatedHook(state: State, text: string, index: number) {
-  const key = (s: string) => normalize(s).replace(/究竟|到底|真正的|到底是|到底有|到底谁|到底在/g, '');
+  const key = (s: string) => english(s)
+    ? s.toLowerCase().replace(/\b(?:really|actually|exactly)\b/g, '').replace(/[?.,;!]/g, '').replace(/\s+/g, ' ').trim()
+    : normalize(s).replace(/究竟|到底|真正的|到底是|到底有|到底谁|到底在/g, '');
   return state.hooks.find((h) => h.opened < index && key(h.text) === key(text));
 }
 
 /** 重建后同一编号可能发给别的悬念。网页写下的整行还带有原问题，按原话重新找到它。 */
 export function focusTargets(state: State, focus: string): string {
-  return focus.replace(/^(推进主线|暂不揭晓) (H\d+) ([^\n\r]+)$/gm, (line, verb, id, text) => {
+  return focus.replace(/^(推进主线|暂不揭晓|Advance|Hold) (H\d+) ([^\n\r]+)$/gm, (line, verb, id, text) => {
     const matches = state.hooks.filter((h) => h.text === text.trim());
     if (matches.some((h) => h.id === id)) return line;
     return verb + ' ' + (matches.length === 1 ? matches[0]!.id + ' ' : '') + text;
@@ -336,7 +360,9 @@ export function threadFocus(state: State, focus: string, direction: string) {
   due.sort((a, b) => (lastShown.get(a.id) ?? a.opened) - (lastShown.get(b.id) ?? b.opened));
   const held = new Set<string>();
   for (const line of (focus + '\n' + direction).split(/\r?\n/)) {
-    if (!/暂不揭晓|暂不揭开|先别揭开|本场不揭晓|禁止揭晓/.test(line)) continue;
+    if (!/暂不揭晓|暂不揭开|先别揭开|本场不揭晓|禁止揭晓/.test(line)
+      && !/^\s*hold\b|\bhold(?: back)? H\d+\b|\bkeep (?:it |this )?(?:open|unresolved)\b/i.test(line)
+      && !/\b(?:(?:do not|don['’]t|never|avoid) (?:yet )?(?:reveal|resolve|answer|solve|disclose)|leave .+ unresolved)\b/i.test(line)) continue;
     const ids = new Set(line.match(/H\d+/g) ?? []);
     for (const h of open) if ((h.text.length >= 4 && line.includes(h.text)) || ids.has(h.id)) held.add(h.id);
   }

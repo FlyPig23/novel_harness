@@ -96,13 +96,14 @@ export interface SectionTrace {
 }
 
 export class Sections {
+  constructor(readonly language: 'zh' | 'en' = 'zh') {}
   readonly vars: Record<string, string> = {};
   readonly trace: SectionTrace[] = [];
 
   /** original 可以直接给字数：检索段的“全部内容”可能是整本书，没必要拼成一个字符串。 */
   add(name: string, original: string | number, used: string): this {
     const originalChars = typeof original === 'number' ? original : original.length;
-    this.vars[name] = used.trim() || '（暂无）';
+    this.vars[name] = used.trim() || (this.language === 'en' ? '(none)' : '（暂无）');
     // 截断时 clip 会补上“……”，字数可能反而多一两个：给的是原文就直接比内容
     const truncated = typeof original === 'number' ? used.length < original : used.trim() !== original.trim();
     this.trace.push({ name, originalChars, usedChars: used.length, truncated });
@@ -175,11 +176,25 @@ const BUILTIN_PROMPTS = join(dirname(fileURLToPath(import.meta.url)), '..', 'pro
 
 /** 书的文件夹里有 prompts/<name>.md 就用书自己的，否则用项目自带的。 */
 export async function loadPrompt(book: Book, name: string): Promise<string> {
-  const own = join(book.dir, 'prompts', `${name}.md`);
-  const path = await access(own).then(() => own, () => join(BUILTIN_PROMPTS, `${name}.md`));
-  // 书自己的提示词可能是指到书外面的符号链接（别人给的书）；项目自带的不用查
-  if (path === own) await ensureInsideBook(book.dir, own);
-  return readFile(path, 'utf8');
+  // Reports and offline evaluations also use this loader without a book.json.
+  const hasBook = await access(book.configPath).then(() => true, (e: NodeJS.ErrnoException) => {
+    if (e.code === 'ENOENT') return false;
+    throw e;
+  });
+  const language = hasBook ? (await book.config()).language ?? 'zh' : 'zh';
+  const file = name + '.md';
+  // Language-specific overrides take precedence over the original shared override.
+  for (const own of [join(book.dir, 'prompts', language, file), join(book.dir, 'prompts', file)]) {
+    try {
+      await access(own);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === 'ENOENT') continue;
+      throw e;
+    }
+    await ensureInsideBook(book.dir, own);
+    return readFile(own, 'utf8');
+  }
+  return readFile(join(BUILTIN_PROMPTS, language === 'en' ? 'en' : '', file), 'utf8');
 }
 
 export function fill(template: string, vars: Record<string, string>): string {

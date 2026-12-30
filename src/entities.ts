@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { State } from './book.js';
 import { formsOf } from './relations.js';
 import { locate, modality, type Rejection, type Source } from './world.js';
+import { english, englishNegation, escaped, hasName } from './english-evidence.js';
 
 export const AliasClaimSchema = z.object({
   type: z.enum(['place', 'object']), name: z.string(), alias: z.string(), evidence: z.string(),
@@ -10,6 +11,13 @@ export const AliasClaimSchema = z.object({
 type Claim = z.infer<typeof AliasClaimSchema>;
 
 function explicitPair(name: string, alias: string, quote: string) {
+  if (english(quote)) {
+    if (!hasName(quote, name) || !hasName(quote, alias) || englishNegation.test(quote)) return false;
+    return [[name, alias], [alias, name]].some(([a, b]) => new RegExp('\\b' + escaped(a)
+      + '\\b[, ]+(?:(?:is|was|had been|has been)\\s+)?(?:(?:also|once|formerly|now|locally)\\s+)?'
+      + '(?:known as|called|renamed|nicknamed|named|referred to as|went by|goes by|aka)\\s+(?:the )?[“"]?'
+      + escaped(b) + '\\b', 'i').test(quote));
+  }
   const body = quote.replace(/[“”「」『』"\s]/gu, '');
   for (const [a, b] of [[name, alias], [alias, name]]) {
     const start = body.indexOf(a);
@@ -25,7 +33,7 @@ export function recordAliases(state: State, claims: Claim[], source: Source, rej
   for (const c of claims.slice(0, 4)) {
     const name = c.name.trim();
     const alias = c.alias.trim();
-    if (name === alias || [name, alias].some((s) => s.length < 2 || s.length > 24)) continue;
+    if (name === alias || [name, alias].some((s) => s.length < 2 || s.length > (english(s) ? 64 : 24))) continue;
     const proof = locate(source, c.evidence);
     const reject = (reason: string) => rejected.push({ kind: '别名', text: name + ' / ' + alias, reason });
     if (!proof || modality(source, proof.origin, proof.evidence) !== 'world' || !explicitPair(name, alias, proof.evidence)) {
@@ -59,8 +67,8 @@ export function withAliases(parts: { text: string; weight: number }[], groups: s
   const extra: typeof parts = [];
   for (const { text, weight } of parts) {
     for (const group of groups) {
-      if (!group.some((word) => text.includes(word))) continue;
-      const words = group.filter((word) => !text.includes(word)).slice(0, 5);
+      if (!group.some((word) => hasName(text, word))) continue;
+      const words = group.filter((word) => !hasName(text, word)).slice(0, 5);
       if (words.length) extra.push({ text: words.join('\n'), weight: 0.65 * weight });
       if (extra.length >= 8) return [...parts, ...extra];
     }
