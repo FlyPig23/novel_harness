@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="139" height="26" viewBox="0 0 139 26">
+  <title>Node.js · 22.19+</title>
+  <rect width="139" height="26" rx="6" fill="#102e3a"/>
+  <path fill="#90d4b9" d="M79 0h54q6 0 6 6v14q0 6-6 6h-54z"/>
+  <path d="m12 4 7 4v8l-7 4-7-4V8zM9 14V9l6 6v-5" transform="translate(2 1)" fill="none" stroke="#90d4b9" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>
+  <g font-family="Arial,Helvetica,sans-serif" font-weight="600" font-size="13">
+    <text x="28" y="17.5" fill="#fff">Node.js</text>
+    <text x="109" y="17.5" text-anchor="middle" fill="#102e3a">22.19+</text>
+  </g>
+</svg>

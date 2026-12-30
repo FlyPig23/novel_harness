@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="Explore three recorded novel-harness examples in English and Chinese. 切换场次，查看人物知情、剧情因果和悬念的原文依据。">
+<meta name="color-scheme" content="light">
+<title>船库的口令 · novel-harness</title>
+<style>
+:root{--ink:#102e3a;--sea:#227b76;--red:#ad4937;--coral:#ffa486;--mute:#586c6f;--rule:#d7dad2;--paper:#fffcf5;--book:Georgia,"Songti SC","Noto Serif CJK SC","STSong","SimSun",serif}
+*{box-sizing:border-box}body{margin:0;background:#f5f3eb;color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft Yahei",sans-serif}
+a,button{font:inherit;color:inherit;text-underline-offset:4px}button{border:0;background:transparent;padding:0;cursor:pointer;touch-action:manipulation}button:focus-visible,a:focus-visible{outline:3px solid #eb865e;outline-offset:3px}button:disabled{cursor:default;opacity:.42}button:not(:disabled):active{transform:translateY(1px)}
+main{width:min(1068px,93%);margin:auto;padding-bottom:16px}header,.word,nav,.flex,.paging,footer,.key,.citation,.answers h2{display:flex;align-items:center}header,footer,.flex,.paging{justify-content:space-between}
+header{padding:23px 0 18px;gap:16px}.word{font:bold 25px/1 var(--book);letter-spacing:-1px;gap:10px}.word svg{width:30px;color:var(--sea)}
+nav{font-weight:500;gap:22px;font-size:14px}nav a{text-decoration:none}nav a:hover,nav button:hover{color:var(--sea);text-decoration:underline}
+#tabs{display:grid;grid-template-columns:repeat(3,1fr);border-top:1px solid var(--rule);margin-bottom:15px}
+#tabs button{display:flex;align-items:center;gap:10px;justify-content:center;font-weight:500;font-size:15px;padding:13px 5px;border-bottom:2px solid var(--rule);color:var(--mute)}
+#tabs button[aria-pressed=true]{font-weight:650;color:var(--sea);border-color:var(--sea)}#tabs button:hover{background:rgba(34,123,118,.045)}.num,.index{font:13px/1.3 ui-monospace,Menlo,monospace;letter-spacing:.08em}
+#tabs button[aria-pressed=true] .num{color:var(--red)}
+section{border-radius:9px;overflow:hidden;background:var(--paper);box-shadow:0 4px 18px #192d3410,0 0 0 1px #18283512}
+.cover{position:relative;z-index:0;background:linear-gradient(102deg,#eee9d8,#f4edd9 60%,#f6e2c5);display:flex;align-items:center;min-height:138px;padding:24px 38px;border-bottom:1px solid #102e3a26}
+.cover svg{position:absolute;z-index:-1;bottom:0;right:0;width:60%;max-width:585px;height:100%;-webkit-mask-image:linear-gradient(to right,transparent,#000 18%);mask-image:linear-gradient(to right,transparent,#000 18%)}
+h1,h2,p{margin:0}
+h1{font:600 clamp(29px,3.6vw,41px)/1.24 var(--book);letter-spacing:.055em;margin-top:8px}html:lang(en) h1{letter-spacing:-.04em} .eyebrow{display:flex;align-items:center;gap:10px;color:#8a3e2d;font-weight:600;font-size:12px;letter-spacing:.15em;text-transform:uppercase}.eyebrow:before{content:"";height:1px;width:24px;background:currentColor}
+.paging{padding:16px 36px;border-bottom:1px solid var(--rule);gap:22px}
+#upto{font-size:14px;font-weight:600}#ticks{display:flex;align-items:center;flex:1;max-width:380px}
+#ticks button{font:15px/1 var(--book);background:var(--paper);border:1px solid #8b9c96;min-width:34px;height:34px;border-radius:50%;font-variant-numeric:tabular-nums;color:#486166;position:relative}
+#ticks button::before{content:"";position:absolute;inset:-5px}#ticks button.past{background:#e1efea;border-color:#b1d2c9;color:#145f5b}
+#ticks button[aria-pressed=true]{background:var(--sea);color:white;border-color:var(--sea);box-shadow:0 0 0 3px var(--paper),0 0 0 4px #6c9c94}
+#ticks button:hover{border-color:var(--sea)}#ticks i{height:1px;flex:1;background:#c9d0c8}#ticks i.done{background:#83ada7}
+#back,#advance{padding:9px 15px;border-radius:5px;font-size:14px;font-weight:500;min-height:41px}
+#advance{color:#fff;background:#196c69;min-width:115px}#advance:hover{background:#11524e}#back:hover:not(:disabled){color:var(--sea)}#advance:after{content:" →";padding-left:5px}#back:before{content:"← ";padding-right:4px}
+.sheet{display:grid;grid-template-columns:1.35fr 1fr;min-height:325px}
+article,aside{padding:25px 36px 24px}
+article h2,aside h2{line-height:1.6;font-family:inherit;font-size:13px;font-weight:600;letter-spacing:.11em;text-transform:uppercase}
+article h2{color:var(--mute)}
+#linehint{color:var(--mute);font-size:12px}
+#text{margin-top:11px}
+.passage{display:flex;gap:18px;padding:10px 0;scroll-margin:35px}.passage+.passage{border-top:1px solid #102e3a16}
+.passage p{font:18px/1.8 var(--book);text-wrap:pretty}
+.index{padding-top:8px;color:#667678}.point .index{color:var(--red);font-weight:700}
+mark{background:#f8dfb8;color:inherit;padding-block:2px;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+aside{color:#fffcf4;background:var(--ink)}
+aside h2{color:#9ed2c8}
+#memory h3{font:600 23px/1.45 var(--book);margin:13px 0 8px;text-wrap:balance}
+#answer{font:600 24px/1.4 var(--book);color:#ffd0ae}
+#comment{margin:9px 0 18px;color:#d1dfdd;font-size:15px;line-height:1.65}
+.details{border-top:1px solid #ffffff29;padding-top:12px}
+.key{justify-content:space-between;gap:12px;padding:3px 0;min-height:34px}.key span:first-child{color:#d1dfdd;font-size:14px;flex-shrink:0}.key strong{font-size:15px;font-weight:500;flex:1}
+.citation{font-size:13px;color:#bde4dc;gap:5px;padding:6px 2px;flex-shrink:0;text-decoration:underline;text-decoration-color:#bde4dc77}
+.citation:after{content:"↗";font-size:12px}.citation[aria-pressed=true]{color:#ffd0ae;text-decoration-color:currentColor}
+.citation:hover{color:#fff}.chain .key{padding:0}.chain .key span:first-child{font-size:12px;color:#96c9c0}
+.chain .key strong{font-weight:500}
+footer{color:var(--mute);font-size:13px;gap:14px;margin-top:16px}footer a{white-space:nowrap;color:#18665f}
+@media(max-width:870px){.paging{gap:16px;padding:15px 24px}article,aside{padding:23px}.cover{padding:21px 24px;min-height:124px}.sheet{grid-template-columns:1.12fr 1fr}.passage{gap:12px}.passage p{font-size:17px}#back,#advance{padding:9px}#tabs button{font-size:14px}.key{gap:8px}}
+@media(max-width:720px){
+main{width:min(96%,570px)}header{padding:16px 4px 14px;gap:8px}.word{font-size:21px;gap:5px}.word svg{width:25px}nav{gap:12px;font-size:13px}
+#tabs{margin-bottom:9px}#tabs button{font-size:13px;gap:5px;padding:12px 1px}
+.num{font-size:11px}html:lang(en) .num{display:none}html:lang(en) #tabs button{font-size:12px}
+.cover{min-height:96px;padding:16px}.cover svg{width:52%;height:95%}h1{font-size:clamp(23px,6vw,30px);margin-top:4px}html:lang(en) h1{font-size:clamp(20px,4.5vw,25px);max-width:53%}
+.eyebrow{font-size:10px;gap:4px}.eyebrow:before{width:14px}
+.paging{display:grid;grid-template-columns:1fr auto;gap:12px 6px;padding:13px 16px}#ticks{grid-column:1/3;grid-row:1;width:96%;margin:auto;max-width:none}
+#upto{font-size:13px}#back,#advance{padding:8px;font-size:13px;min-height:38px}#advance{min-width:86px}#back:before{padding:0}#advance:after{padding:0}
+.sheet{display:flex;flex-direction:column-reverse}article,aside{padding:18px}#memory h3{font-size:20px;margin:8px 0 4px}#answer{font-size:21px}#comment{margin:6px 0 12px;font-size:14px}
+.details{padding-top:7px}.key{min-height:32px;padding:1px 0}.key strong{font-size:14px}.key span:first-child{font-size:13px}
+footer{margin:14px 6px;font-size:12px;align-items:start}#linehint{font-size:11px}.passage{padding:8px 0}#text{margin-top:6px}}
+@media(max-width:370px){.num{display:none}nav{gap:8px}.word{font-size:19px}#back:before{display:none}.paging{padding:12px}#back,#advance{padding:8px 5px}#upto{font-size:12px}}
+</style>
+</head>
+<body>
+<main>
+<header><div class="word"><svg viewBox="0 0 36 32" fill="none" aria-hidden="true"><path d="M2 6Q10 4 18 10Q26 4 34 6V27Q27 25 18 30Q9 25 2 27Z M18 10V30" stroke="currentColor" stroke-width="2"/><path d="M24 2h5v16l-2.5-3-2.5 3Z" fill="#bc563e"/></svg>novel-harness</div><nav><button id="lang">English</button><a href="https://github.com/FlyPig23/novel_harness" target="_blank" rel="noopener noreferrer">GitHub ↗</a></nav></header>
+<div id="tabs" role="group"></div>
+<section aria-labelledby="title">
+<div class="cover">
+<div><div class="eyebrow" id="eyebrow"></div><h1 id="title"></h1></div>
+<svg viewBox="0 0 650 152" preserveAspectRatio="xMaxYMax slice" aria-hidden="true">
+<defs>
+<linearGradient id="sea" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#65978c" stop-opacity="0"/><stop offset=".66" stop-color="#589186"/><stop offset="1" stop-color="#37766f"/></linearGradient>
+<linearGradient id="haze"><stop stop-color="#f1ebd8"/><stop offset="1" stop-color="#f1ebd8" stop-opacity="0"/></linearGradient>
+</defs>
+<circle cx="393" cy="69" r="40" fill="#ef976d"/>
+<g stroke="#173e47" stroke-width="1.5" fill="none" stroke-linecap="round"><path d="M289 50q7-2 11 4 4-8 12-7m-53-11q5-1 8 3 4-7 10-6m38-13q6 0 9 5 4-7 12-5"/></g>
+<path d="M147 112l94-22 55 6 61-14 93 20 122-43 79-11v74H147" fill="#afc6b2"/>
+<path d="M220 123l90-24 14 2 19-4 44 9 64-15 15 3 29-10 52-3 39-14 64 5v50Z" fill="#719d8d"/>
+<path d="M15 116h635v36H15Z" fill="url(#sea)"/>
+<g stroke="#fbefc8" stroke-width="1.7"><path d="M183 125h113m21 7h61m-17-11h60m-31 6h57m-54 14h25m15-6h53m-136 12h95m-201-9h66m-59 8h65m139-23h61m-32 20h55"/></g>
+<g id="house"><path fill="#1a464a" d="M518 36h34l8 73h-53Z"/><path fill="#f8ebce" d="M521 37h14l-2 69h-24Z"/><path fill="#bc5c42" d="M516 59h36l2 13h-40Z"/><path fill="#142f39" d="M509 35h50v5h-50Zm8-15 17-10 17 10v15h-34ZM530 85h6v9h-6Z"/><path fill="#ffdb8c" d="M520 22h8v10h-8Zm10 0h8v10h-8Zm10 0h8v10h-8Z"/>
+<path fill="#2a5852" d="M648 62 610 81 593 78 574 92 538 93 499 100 452 116H650Z"/>
+<path fill="#fbefce" d="M452 101h42v18h-42Zm0 0 21-14 21 14Z"/><path fill="#163b41" d="M493 100h24v19h-24Zm-33 4h11v15h-11Zm17 0h7v6h-7Z"/><path fill="#a84f37" d="M446 102 472 84h25l27 18h-30l-22-14-22 14Z"/>
+<path fill="#12383e" d="M401 118h88l43-11 32 3 42-17 44-7v67h-75l-39-15-34-5-41-7Z"/>
+</g>
+<g id="bridge" fill="#164044"><path d="M239 99h143v8H239Zm103 6h12v32h-12Zm98-6h212v8H440Zm48 6h12v33h-12Zm76 0h13v33h-13Z"/><path d="M263 91h112m72 0h198" stroke="#164044" stroke-width="2"/><path d="M282 99V91m30 8V91m30 8V91m30 8V91m84 8V91m30 8V91m30 8V91m30 8V91m30 8V91m30 8V91" stroke="#164044" stroke-width="3"/><path d="M515 65h61v31h-61Zm-31 31V84l12-13h15v25Zm14-21-8 9h15v-9Z" fill-rule="evenodd"/><circle cx="497" cy="94" r="6"/><circle cx="562" cy="94" r="6"/><path d="m178 133 71-39 33 3 15 12 15 38h-86Z"/></g>
+<g id="mail" transform="translate(467 22) rotate(9)"><rect width="148" height="96" fill="#fdf2d5" stroke="#143b40" stroke-width="2"/><path d="m0 96 74-56 74 56" stroke="#1f635c" fill="#e2d5b6" stroke-width="1.6"/><path d="m0 0 74 60 74-60Z" fill="#fff4da" stroke="#143b40" stroke-width="2"/><circle cx="74" cy="56" r="12" fill="#ad4937"/><circle cx="74" cy="56" r="8" fill="none" stroke="#edb091"/></g>
+<path d="M0 0h259v152H0Z" fill="url(#haze)"/></svg>
+</div>
+<div class="paging"><span id="upto"></span><div id="ticks" role="group"></div><div class="flex"><button id="back"></button><button id="advance"></button></div></div>
+<div class="sheet">
+<article><div class="flex"><h2 id="source"></h2><span id="linehint"></span></div><div id="text"></div></article>
+<aside><h2 id="asof"></h2><div id="memory" aria-live="polite" aria-atomic="true"><h3 id="question"></h3><p id="answer"></p><p id="comment"></p></div><div class="details" id="details"></div></aside>
+</div></section>
+<footer><span id="caption"></span><a href="https://github.com/FlyPig23/novel_harness" target="_blank" rel="noopener noreferrer" id="repo"></a></footer>
+</main>
+<script>
+const sources=[["林晚住在青榕路六号。林晚还不知道船库的开门口令。", "林晚梦见自己搬到了雾桥路三号。天亮时，她从梦中醒来。", "林晚从青榕路六号搬到了黄鹂巷八号。她把旧宅的钥匙交还房东。", "周叙打开船库，在门口念了两遍口令。林晚听清了船库的开门口令，四个字是雨过天青。"], ["洪水冲断了桥柱，镇上唯一的公路桥因此封闭了。", "送药的卡车因此只好原路返回。", "镇卫生院因此断了两天的药。", "同一天下午，邻县乐团按原定时间登上了出城的火车。"], ["昨晚，林晚回到家，发现自家信箱里多了一封匿名信。", "昨晚亲手把匿名信投进林晚信箱的人是老金。他这么做就是为了逼林晚搬走，好在拆迁之前低价买下她的房子。录像、账本和老金的自白相互印证。", "技术组证实上一场所谓铁证都是伪造的。老金昨晚身在国外，不可能亲手投信，也从未打算买房。真实的投信人是谁、为什么投信，又都成了未知数。"]];
+const translations=[
+ ["Lin Wan lived at 6 Qingrong Road. She still didn’t know the passphrase for the boathouse.",
+ "Lin Wan dreamed she’d moved to 3 Wuqiao Road. At daybreak, she woke up.",
+ "Lin Wan moved from 6 Qingrong Road to 8 Huangli Lane. She returned the keys to her old landlord.",
+ "Zhou Xu opened the boathouse and said the passphrase twice in the doorway. Lin Wan heard all four words clearly. “Clear skies after rain.”"],
+ ["Floodwaters broke a bridge pier, closing the town’s only road bridge.",
+ "The truck carrying medicine had to turn back.",
+ "As a result, the town clinic went without medicine for two days.",
+ "That same afternoon, the orchestra from the next county boarded the train out of town as scheduled."],
+ ["Last night, Lin Wan came home to find an anonymous letter in her mailbox.",
+ "Old Jin had put the letter in Lin Wan’s mailbox himself. He wanted to force her out and buy her house cheaply before demolition. The footage, the ledger and his confession all agreed.",
+ "The investigators proved that the evidence in the previous scene was fake. Old Jin was abroad that night and couldn’t have delivered the letter. He’d never intended to buy the house, either. Once again, no one knew who had left the letter or why."]];
+const $=id=>document.getElementById(id);
+const requestedLanguage=new URLSearchParams(location.search).get('lang');
+let en=requestedLanguage==='en',book=0,n=3,selected=0;
+const t=(zh,english)=>en?english:zh;
+const scene=i=>t('第 '+i+' 场','Scene '+i);
+const num=i=>String(i).padStart(2,'0');
+const start=[3,3,2];
+function notes(){
+ if(book===0){
+ const known=n===4,moved=n>=3;
+ const detail=[
+    t('她住在青榕路。船库怎么开，书里只写了她还不知道口令。','The first scene tells us where Lin Wan lives and what she doesn’t yet know.'),
+    t('雾桥路三号只在梦里出现。她醒来后，住址还是青榕路六号。','The move to 3 Wuqiao Road happened in a dream. Her address hasn’t changed.'),
+    t('她搬了家，还了钥匙。口令的线索仍停在第一场。','She moved and returned her keys. The last word on the passphrase still comes from scene 1.'),
+    t('周叙念了两遍。原稿还写明她听清了。回到第三场，答案会随之改变。','Zhou Xu said it twice. The text tells us she heard it clearly. Return to scene 3 to see what she knew then.')][n-1];
+ const refs=[[t('口令','Phrase'),known?t('已经听清','Heard clearly'):t('尚不知情','Still unknown'),known?4:1,1],[t('现住址','Home'),moved?t('黄鹂巷八号','8 Huangli Lane'):t('青榕路六号','6 Qingrong Road'),moved?3:1,0]];
+ if(n>=2)refs.push([t('梦境','Dream'),t('雾桥路三号','3 Wuqiao Road'),2,0]);
+ return [t('林晚知道船库的口令吗？','Does Lin Wan know the passphrase?'),known?t('知道了。雨过天青。','Yes. “Clear skies after rain.”'):t('她还不知道。','Not yet.'),detail,refs];
+ }
+ if(book===1){
+ const refs=[[t('起因','Cause'),t('洪水冲断桥柱','Flood breaks a pier'),1,0],[t('结果','Effect'),t('公路桥封闭','Bridge closes'),1,1],[t('结果','Effect'),t('送药车返回','Truck turns back'),2,0],[t('结果','Effect'),t('卫生院断药','Clinic runs out'),3,0]].slice(0,Math.min(n+1,4));
+ const q=[t('桥为什么封了？','Why did the bridge close?'),t('卡车为什么返回？','Why did the truck turn back?'),t('卫生院为什么断了药？','Why did the clinic run out?'),t('乐团登车也与断药有关吗？','Did the orchestra play a part?')];
+ const a=[t('洪水冲断了桥柱。','A flood broke a pier.'),t('唯一的公路桥封了。','The only bridge was closed.'),t('送药车没能过桥。','The truck couldn’t cross.'),t('没有这样的证据。','No evidence of that.')];
+ const d=[t('这一场里已经有了前因和后果。','The first cause and effect appear in a single sentence.'),t('第二场的“因此”，指向上一场的封桥。','The reason the truck turns back is in the previous scene.'),t('沿着原文往回找，从断药能追到第一场的洪水。','Follow the passages back from the shortage to the flood in scene 1.'),t('书里只说两件事发生在同一天下午。乐团的行程没有写进这条因果。','The train left that same afternoon. Sharing a date doesn’t put the orchestra in the chain of events.')];
+ return [q[n-1],a[n-1],d[n-1],refs];
+ }
+ const status=n===1?t('还没有答案','Unknown'):n===2?t('已有答案','Answered'):t('重新待查','Reopened');
+ return [t('谁投了信，为什么？','Who left the letter, and why?'),[t('信上没有署名。','The letter is unsigned.'),t('老金想低价买房。','Old Jin wanted a cheap house.'),t('两条答案都被推翻。','Both answers fall apart.')][n-1],
+ [t('信已送到。谁投的、有什么目的，得分开找证据。','The letter arrived. Its sender and their motive are separate questions.'),t('录像、账本和自白都指向老金。点下面的场号，分别看身份和动机的原文。','The footage, ledger and confession agree. Check each passage for the sender and motive.'),t('证据造假。老金当晚身在国外，也没打算买房。两条问题沿用原来的编号，继续追查。','The evidence was forged. Old Jin was abroad and never meant to buy the house. Both questions reopen under the original thread.')][n-1],
+ [[t('投信人','Sender'),n===2?t('老金','Old Jin'):status,n,n===3?1:0],[t('动机','Motive'),n===2?t('逼林晚搬走','Force Lin Wan out'):status,n,n===1?0:n===2?1:2]]];
+}
+function parts(i){
+ const raw=(en?translations:sources)[book][i-1];
+ if(book===1&&i===1){const c=raw.indexOf(t('，',','))+1;return [raw.slice(0,c),raw.slice(c)]}
+ // The Chinese sentence joins the two findings. Keep the alibi and the motive
+ // in the same citation slots as the two English sentences.
+ if(book===2&&i===3&&!en)return raw.split(/(?<=。)|(?=也从未打算买房)/u);
+ return raw.match(en?/[^.]+[.]”?/g:/[^。]+。/g);
+}
+function renderSource(refs,scroll){
+ const [,,row,chunk]=refs[selected];$('text').replaceChildren();
+ for(let i=1;i<=n;i++){
+  const el=document.createElement('div');el.className='passage'+(row===i?' point':'');const id=document.createElement('span');id.className='index';id.textContent=num(i);
+  const p=document.createElement('p');parts(i).forEach((s,j)=>{const on=i===row&&(j===chunk||(book===0&&i===4&&j>=1));const part=document.createElement(on?'mark':'span');part.textContent=s;p.append(part)});
+  el.append(id,p);$('text').append(el)
+ }
+ $('details').querySelectorAll('button').forEach((btn,j)=>btn.setAttribute('aria-pressed',selected===j));
+ if(scroll)document.querySelector('.point')?.scrollIntoView({block:'nearest',behavior:'instant'});
+}
+function render(keepCitation=false){
+ const names=t(['船库的口令','送药的卡车','信箱里的证据'],['The passphrase','The delivery truck','The anonymous letter']);
+ const labels=t(['人物知情','前因后果','悬念追踪'],['Who knows?','Cause & effect','Open threads']);
+ const [q,a,c,refs]=notes();const total=sources[book].length;
+ if(!keepCitation)selected=book===1?refs.length-1:0;
+ document.documentElement.lang=t('zh-CN','en');document.title=names[book]+' · novel-harness';
+ $('lang').textContent=t('English','简体中文');
+ $('tabs').setAttribute('aria-label',t('选择故事','Select a story'));
+ $('ticks').setAttribute('aria-label',t('读到哪一场','Read through scene'));
+ $('tabs').replaceChildren();labels.forEach((v,i)=>{const b=document.createElement('button');b.innerHTML='<span class="num">'+num(i+1)+'</span>'+v;b.setAttribute('aria-pressed',book===i);b.onclick=()=>{book=i;n=start[i];render();$('tabs').children[i].focus({preventScroll:true})};$('tabs').append(b)});
+ $('eyebrow').textContent=t('小说记忆演示','Story memory demo');$('title').textContent=names[book];
+ ['house','bridge','mail'].forEach((id,i)=>$(id).style.display=i===book?'':'none');
+ $('upto').textContent=t('读至第 '+n+' 场','Scene '+n+' of '+total);
+ $('ticks').replaceChildren();
+ for(let i=1;i<=total;i++){
+  if(i>1){const bar=document.createElement('i');if(i<=n)bar.className='done';$('ticks').append(bar)}
+  const b=document.createElement('button');b.textContent=i;b.setAttribute('aria-pressed',n===i);b.setAttribute('aria-label',scene(i));b.className=i<n?'past':'';
+  b.onclick=()=>{n=i;render();$('ticks').children[2*i-2].focus({preventScroll:true})};$('ticks').append(b)
+ }
+ $('back').disabled=n===1;$('back').textContent=t('上一场','Back');$('advance').textContent=n===total?t('下一篇','Next story'):t('读第 '+(n+1)+' 场','Read scene '+(n+1));
+ $('source').textContent=t('原稿','Manuscript · translation');$('linehint').textContent=t('点场号查看依据','Select a citation');
+ $('asof').textContent=t('读到这里 · '+scene(n),'Story so far · '+scene(n));$('question').textContent=q;$('answer').textContent=a;$('comment').textContent=c;
+ $('details').replaceChildren();$('details').className=book===1?'details chain':'details';
+ refs.forEach(([label,val,i],j)=>{const el=document.createElement('div');el.className='key';const k=document.createElement('span'),v=document.createElement('strong'),b=document.createElement('button');k.textContent=label;v.textContent=val;b.textContent=scene(i);b.className='citation';b.setAttribute('aria-label',label+' · '+val+' · '+scene(i));b.onclick=()=>{selected=j;renderSource(refs,true)};el.append(k,v,b);$('details').append(el)});
+ renderSource(refs,false);
+ $('caption').textContent=t('样例与记忆结果均已预录。切换场次只读取本地数据。','Recorded examples. This reader runs locally without a model.');
+ $('repo').textContent=t('本地写小说 ↗','Write locally ↗');
+}
+$('advance').onclick=()=>{if(n===sources[book].length){book=(book+1)%3;n=start[book]}else n++;render()};
+$('back').onclick=()=>{if(n>1){n--;render()}};
+$('lang').onclick=()=>{
+ en=!en;
+ render(true);
+ if(location.protocol==='https:'||location.protocol==='http:'){
+  const url=new URL(location.href);
+  url.searchParams.set('lang',en?'en':'zh');
+  history.replaceState(null,'',url);
+ }
+};
+render();
+</script>
+</body>
+</html>

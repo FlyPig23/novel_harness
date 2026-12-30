@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1200" height="288" viewBox="0 0 1200 288" role="img" aria-labelledby="name description">
+  <title id="name">novel-harness</title>
+  <desc id="description">A lighthouse illuminates a paper boat at dusk. A dotted line connects the stars above an island.</desc>
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#0b2532"/><stop offset=".52" stop-color="#194958"/><stop offset=".89" stop-color="#568a89"/><stop offset="1" stop-color="#efb082"/>
+    </linearGradient>
+    <linearGradient id="shade">
+      <stop stop-color="#0b2532"/><stop offset=".35" stop-color="#102e3a" stop-opacity=".97"/><stop offset=".76" stop-color="#102e3a" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="sea" x2="0" y2="1">
+      <stop stop-color="#468382"/><stop offset="1" stop-color="#133542"/>
+    </linearGradient>
+    <linearGradient id="beam">
+      <stop stop-color="#ffcc7a" stop-opacity="0"/><stop offset=".78" stop-color="#ffdf99" stop-opacity=".25"/><stop offset="1" stop-color="#ffeab4" stop-opacity=".8"/>
+    </linearGradient>
+    <radialGradient id="halo">
+      <stop stop-color="#ffe99a" stop-opacity=".92"/><stop offset=".28" stop-color="#ffcf76" stop-opacity=".22"/><stop offset="1" stop-color="#ffba59" stop-opacity="0"/>
+    </radialGradient>
+    <path id="pine" d="M0 0l-1-11-10 2 6-9-4 1 6-10-4 2 5-9-3 1 6-19 4 16-2-1 5 11-4-1 6 11-5-2 7 11-10-4V0z"/>
+    <path id="star" d="M0-7C1-1 1-1 6 0 1 1 1 1 0 7-1 1-1 1-6 0-1-1-1-1 0-7Z"/>
+    <path id="bird" d="M0 0Q8-1 13 4Q17-4 27-7Q17-1 14 7Q8 2 0 0Z"/>
+    <clipPath id="edge"><rect width="1200" height="288" rx="18"/></clipPath>
+  </defs>
+  <g clip-path="url(#edge)">
+    <path fill="url(#sky)" d="M0 0h1200v222H0z"/>
+    <circle cx="1030" cy="138" r="73" fill="#ffe2ac"/>
+    <path fill="#efad80" d="M961 162h138a73 73 0 0 1-138 0"/>
+    <path fill="#508080" d="M610 207l53-12 25 1 48-11 32 8 68-23 36-1 45-11 32 11 30-3 48 12 80-21 20 1 73-16v78H610Z"/>
+    <path fill="#305d64" d="m514 221 56-33 39 7 48-14 51 18 104 6 36-6 32 7 61-8 170-19 89-25v75z"/>
+    <path fill="url(#sea)" d="M0 216h1200v72H0z"/>
+    <path fill="#7fb9aa" d="M492 216h431l-195 3 40 1-87 2-88-3zm261 9 69-2 17 2-43 2zm-211 3 160-2-42 4-102 1zm183 6h76l-19 2zm76 11-66-2 26 4zm-223-6 121 1-61 2zm104 16 64-1-12 3zm-237 7 193-5-80 6zm221 6h51l-21 2zm62 9h103l-38 2zm80-45h76l-22 2z"/>
+    <path fill="#0d2c39" d="m764 218 37-4 29-7 18-10 42-1 37-23 19 1 38-10 26 3 12 5 13 3 51-17 33 3 33-7 48-28v162H979l-42-22-7-8-36-8-11-11-29-2-19-11z"/>
+    <g fill="#0d2c39">
+      <use xlink:href="#pine" transform="translate(1076 175) scale(.7)"/><use xlink:href="#pine" transform="translate(1091 170) scale(1.08)"/>
+      <use xlink:href="#pine" transform="translate(1108 170) scale(.71)"/><use xlink:href="#pine" transform="translate(1124 168) scale(1.6)"/>
+      <use xlink:href="#pine" transform="translate(1141 163) scale(.89)"/><use xlink:href="#pine" transform="translate(1158 164) scale(1.25)"/>
+      <use xlink:href="#pine" transform="translate(1178 162) scale(1.94)"/><use xlink:href="#pine" transform="translate(1193 164) scale(1.3)"/>
+    </g>
+    <path fill="#346164" d="m818 213 36-13 34 1 55-22 61-4 37 11-52-2-51 8-17 9-35 4zm103 13 54-18 70-5-48 8zm136-31 91-22 34 1-34 4zm-77 49 18-11 126-19-73 16z"/>
+    <path fill="#091f2c" d="m799 286 136-27 34-3 80-18 42-18 44 1 65-34v101H799Z"/>
+    <path fill="#ec9464" d="m867 200 58-25 41-1 44-8 13 7-50-2-26 8-24 1z"/>
+    <path fill="url(#shade)" d="M0 0h1200v288H0z"/>
+    <g fill="#ffefd0">
+      <use xlink:href="#star" x="671" y="71"/><use xlink:href="#star" x="827" y="32"/><use xlink:href="#star" x="1094" y="50"/>
+      <use xlink:href="#star" transform="translate(114 46) scale(.57)"/><use xlink:href="#star" transform="translate(359 64) scale(.56)"/>
+      <use xlink:href="#star" transform="translate(552 30) scale(.78)"/><use xlink:href="#star" transform="translate(589 187) scale(.57)"/>
+      <path stroke="#fff3da" stroke-width="2.5" stroke-linecap="round" d="M39 89h.1M53 197h.1M215 66h.1M253 35h.1M425 26h.1M519 75h.1M617 54h.1M744 31h.1M799 84h.1M888 46h.1M932 24h.1M1027 33h.1M1135 28h.1M1164 66h.1M1151 91h.1M736 146h.1M485 246h.1M177 260h.1M295 240h.1M626 253h.1"/>
+    </g>
+    <path d="M671 71 744 31 827 32 888 46" fill="none" stroke="#a8d5c7" stroke-width="1" stroke-dasharray="3 6" opacity=".53"/>
+    <path fill="url(#beam)" d="M977 73 577 86v84l400-92z"/>
+    <g transform="translate(974 0)">
+      <path fill="#112e39" d="M-20 177-12 89h25l21 83z"/>
+      <path fill="#ffebc3" d="M-22 176-12 89H9l8 82z"/>
+      <path fill="#8f9790" d="m6 89 9 82-12 1L-1 89Z"/>
+      <path fill="#d66245" d="m-14 106 28-6 4 17-35 8zm-5 37 40-9 3 17-45 10z"/>
+      <path fill="#172f37" d="M-7 137v-9q3-4 5 0v9zm-2 38v-10q4-6 7-1v10zm-11-94h40v5l-7 6h-25l-8-6zm7-15 3-3h21l3 3v18h-27z"/>
+      <path fill="#ec754d" d="m-16 65 16-13 16 13zM-2 54v-9h3v10z"/>
+      <path fill="#ffdf89" d="M-10 68h19v13h-19z"/>
+      <path fill="none" stroke="#102c39" stroke-width="1.5" d="M-19 82v-9h38v10M-6 66v16M5 66v16"/>
+      <path fill="#142c35" d="M21 172v-21l17-12 16 11v28Z"/>
+      <path fill="#d85b43" d="M14 152l23-18 30 4 11 13-22 1-19-12z"/>
+      <path fill="#fff0cc" d="m23 169-1-16 15-13 13 11v22Z"/>
+      <path fill="#122d37" d="M32 170v-10q4-5 8 0v11zm21 3v-21h23v24z"/>
+      <path fill="#ffbd69" d="M58 156h4v6h-4zm9 0h4v6h-4z"/>
+    </g>
+    <circle cx="974" cy="75" r="69" fill="url(#halo)"/><circle cx="974" cy="75" r="5" fill="#fff6ce"/>
+    <g fill="#122f39">
+      <use xlink:href="#bird" transform="translate(832 112) rotate(5) scale(.99)"/>
+      <use xlink:href="#bird" transform="translate(868 96) rotate(-6) scale(.67)"/>
+      <use xlink:href="#bird" transform="translate(876 123) rotate(15) scale(.47)"/>
+    </g>
+    <g transform="translate(726 226)">
+      <path fill="#ffe4ae" d="M0-4-26-22 24-6 38-12 25 1-14 1-42-10Z"/>
+      <path fill="#d46b4e" d="m-26-22 20 17 30-1zm-16 12 35 5 45-7-17 17-43-1Z"/>
+      <path fill="#ffd28a" d="m-42-10 35 5 45-7-45 12z"/>
+      <path fill="#fff2d2" d="m-8-6 12-22L16-8Z"/>
+      <path fill="#df9b61" d="m4-28-3 21 15-1z"/>
+      <path fill="#ef9965" d="M-25 6h51l-26 2zm11 5h37l-29 1zm-8 5h26l-13 1z"/>
+    </g>
+    <text x="72" y="166" font-family="Georgia,'Times New Roman',serif" font-size="102" letter-spacing="-4" fill="#ffefd1">novel-harness</text>
+    <g fill="none" stroke="#eda46e" stroke-width="1.75">
+      <path d="M81 210h116c63 0 71-22 109-7s76 17 133 6q53-10 100 0l61 9"/>
+      <path d="M81 217h143c48 0 47-7 69-7s40 5 61 7" opacity=".4"/>
+    </g>
+    <g fill="#f7b275">
+      <circle cx="82" cy="210" r="3"/><circle cx="211" cy="210" r="4"/><circle cx="438" cy="209" r="4"/>
+      <use xlink:href="#star" transform="translate(600 218) scale(1.5)"/>
+    </g>
+  </g>
+</svg>
