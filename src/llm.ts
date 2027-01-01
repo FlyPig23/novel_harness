@@ -1,4 +1,5 @@
 /** 模型层：通过 pi-ai 调用本地或远程的 OpenAI 兼容服务。只负责“发一次请求、拿回文字或 JSON”。 */
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { diagnostic } from './diagnostics.js';
 import { createModels, createProvider, type AssistantMessage, type Model } from '@earendil-works/pi-ai';
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy';
@@ -9,12 +10,21 @@ import { stripFences } from './text.js';
 
 export type Models = ReturnType<typeof createModels>;
 
+// A preview may also invoke an auxiliary model. Keep cancellation scoped to
+// this request, even if the provider is shared with another book or editor.
+const modelSignal = new AsyncLocalStorage<AbortSignal>();
+export function withModelSignal<T>(signal: AbortSignal, work: () => Promise<T>): Promise<T> {
+  return modelSignal.run(signal, work);
+}
+
 export interface CallOptions {
   step: string;
   prompt: string;
   system?: string;
   /** 用 JSON Schema 约束输出格式（Ollama 会在解码时强制执行） */
   json?: { name: string; schema: object };
+  /** One explicitly requested, slower line edit. Does not change book defaults. */
+  reasoningEffort?: 'low';
   maxTokens?: number;
   temperature?: number;
   onDelta?: (delta: string) => void;
@@ -242,6 +252,8 @@ export class Llm {
   }
 
   async call(o: CallOptions): Promise<CallRecord> {
+    const cancellation = modelSignal.getStore();
+    cancellation?.throwIfAborted();
     const t0 = performance.now();
     let first: number | null = null;
     let text = '';
@@ -269,7 +281,7 @@ export class Llm {
         {
           ...(o.maxTokens ? { maxTokens: o.maxTokens } : {}),
           ...(o.temperature !== undefined ? { temperature: o.temperature } : {}),
-          signal: ac.signal,
+          signal: cancellation ? AbortSignal.any([ac.signal, cancellation]) : ac.signal,
           // SDK 自己等响应头也有上限（默认 10 分钟），要比我们的宽，让上面的计时器先到
           timeoutMs: Math.min(this.firstTokenMs + 60_000, MAX_TIMER_MS),
           // 重试期间等第一个字的计时器照样在走，所以总共等多久仍然不会超过上限；被计时器取消以后不再重试
@@ -277,7 +289,7 @@ export class Llm {
           ...(this.fetch ? { fetch: this.fetch } : {}),
           onPayload: (p: any) => ({
             ...p,
-            ...(this.disableThinking ? { reasoning_effort: 'none' } : {}),
+            ...(o.reasoningEffort ? { reasoning_effort: o.reasoningEffort } : this.disableThinking ? { reasoning_effort: 'none' } : {}),
             ...(o.json
               ? { response_format: { type: 'json_schema', json_schema: { name: o.json.name, strict: true, schema: o.json.schema } } }
               : {}),
@@ -300,6 +312,7 @@ export class Llm {
       // 中途出错退出（比如 onDelta 抛错）时把请求一并取消，别让模型在后台接着写、占着服务；正常结束以后这一下什么都不做
       ac.abort();
     }
+    cancellation?.throwIfAborted();
     if (r.stopReason === 'error' || r.stopReason === 'aborted') {
       throw new LlmError(timedOut ? this.timeoutMessage(o.step, timedOut) : this.failureMessage(o.step, r.errorMessage ?? r.stopReason));
     }

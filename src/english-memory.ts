@@ -319,12 +319,25 @@ function transfer(s: string, cast: string[]) {
   if (from && to) return { from, to };
 }
 
+// In “She helped Jo, who had lost her keys, ...”, Jo is named as the
+// subject of the relative clause. Match the whole predicate verbatim. A
+// surname inside a longer name, a pronoun after “after”, or a group won't do.
+export function namedRelativeClause(line: string, actor: string, text: string) {
+  const at = line.indexOf(actor);
+  if (at < 1 || !hasName(line, actor) || !hasName(text, actor) || at !== line.lastIndexOf(actor)
+    || !/^(?:He|She|They|I|We) (?:helped|met|called|followed|found|asked|saw|visited|spoke to|went to|looked for) $/iu.test(line.slice(0, at))) return false;
+  const detail = /^,\s+who\s+([^,.;?!\r\n]+)(?=[,.;?!]|$)/iu.exec(line.slice(at + actor.length))?.[1];
+  if (!detail || detail.split(/\s+/u).length < 2 || englishPending.test(detail)) return false;
+  return text === actor + ' ' + detail || text === actor + ' ' + detail + '.';
+}
+
 export function englishMismatch(cast: Cast, text: string, evidence: string, verified: boolean) {
   if (text === evidence) return false;
   const all = cast.flatMap(formsOf).sort((a, b) => b.length - a.length);
   if (people(cast, text).some((c) => !formsOf(c).some((n) => hasName(evidence, n)))) return true;
   const who = all.find((n) => atHead(text, n));
   if (!who) return false;
+  if (verified && namedRelativeClause(evidence, who, text)) return false;
   const names = formsOf(cast.find((c) => formsOf(c).includes(who))!);
   const phrases = groupedClauses(evidence, all);
   const claim = transfer(text, all);

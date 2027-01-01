@@ -1,4 +1,5 @@
 /** 一本书在磁盘上的样子：配置、控制文档、权威状态、分场正文、运行记录。 */
+import { draftFolder } from './originals.js';
 import { diagnostic } from './diagnostics.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, access, writeFile } from 'node:fs/promises';
@@ -115,6 +116,11 @@ export const SceneMetaSchema = z.object({
   turn: TurnSchema.optional(),
   performed: z.array(TurnProofSchema).optional(),
   changes: z.array(ChangeSchema).optional(),
+  /** A question about a change of viewpoint, or an author's scoped annotation.
+   * The passage is verbatim. Neither a suggestion nor an answer is a world fact. */
+  knowledgeChecks: z.array(ProofSchema.extend({
+    holder: z.string().min(1).max(80), note: z.string().max(180).optional(), manual: z.literal(true).optional(), detached: z.literal(true).optional(),
+  })).optional(),
   plannedHooks: z.array(z.string()).optional(),
   /** 规划提示里轮到的旧线索。模型可以不选，轮换时仍给别的线索机会。 */
   suggestedHooks: z.array(z.string()).optional(),
@@ -266,10 +272,11 @@ const LORE_TEMPLATE = `# 词条
 （作者写定的专业词、自造词和情境该怎么写。每条以“## 名称”开头，下面写三行：“触发：”写方向和正文里提到哪些词时要用这一条，用顿号隔开，名称本身不用再写；“写法：”写该怎么写，不超过 150 字；“不能同段出现：”写不该和它写在同一段的词，可以不写。提到触发词的时候，规划、写作和一致性检查都以这里为准。）
 `;
 
-export type ControlDoc = 'intent' | 'focus' | 'genre' | 'relations' | 'lore';
+export type ControlDoc = 'intent' | 'focus' | 'genre' | 'relations' | 'lore' | 'style';
 const CONTROL_DOCS: Record<ControlDoc, { file: string; title: string; template: string }> = {
   intent: { file: 'intent.md', title: '# 作者意图', template: INTENT_TEMPLATE },
   focus: { file: 'focus.md', title: '# 当前重点', template: FOCUS_TEMPLATE },
+  style: { file: 'style.md', title: '# 本书写法', template: '# 本书写法\n' },
   genre: { file: 'genre.md', title: '# 题材约定', template: GENRE_TEMPLATE },
   relations: { file: 'relations.md', title: '# 人物关系', template: RELATIONS_TEMPLATE },
   lore: { file: 'lore.md', title: '# 词条', template: LORE_TEMPLATE },
@@ -277,6 +284,7 @@ const CONTROL_DOCS: Record<ControlDoc, { file: string; title: string; template: 
 
 const EN_DOCS: Record<ControlDoc, string> = {
   intent: 'Describe the story, point of view, voice and long-term direction.',
+  style: 'How should this book sound? Enter one preference per line. Current instructions take priority.',
   genre: 'Set the genre and its limits. Leave empty to infer them from the opening.',
   focus: 'What matters next? Use Advance H1 or Hold H1 to guide an open thread.',
   relations: 'Write one relationship per line. Example: Mara is Ben’s sister.',
@@ -364,7 +372,13 @@ export interface Undone {
 }
 
 export class Book {
-  constructor(readonly dir: string) {}
+  // Locked views can reuse this book's in-process retrieval index.
+  private indexKey = {};
+  get indexOwner() { return this.indexKey; }
+  /** Per-process model choices for the local editor. Never persisted to book.json. */
+  constructor(readonly dir: string, private readonly runtimeModels: Readonly<{
+    model?: string; retrievalModel?: string;
+  }> = {}) {}
   private holdsWriteLock = false;
 
   /** 锁从读取写作状态一直持有到提交或回滚。只有传给 work 的 Book 能复用这把锁。 */
@@ -373,7 +387,8 @@ export class Book {
     const { DatabaseSync } = await import('node:sqlite');
     // SQLite 的写事务只用来锁住这个文件。进程退出会自动解锁，原稿仍然存放在原来的文件里。
     const lock = new DatabaseSync(join(this.dir, '.nh-write.lock'));
-    const locked = new Book(this.dir);
+    const locked = new Book(this.dir, this.runtimeModels);
+    locked.indexKey = this.indexKey;
     try {
       try {
         lock.exec('BEGIN IMMEDIATE');
@@ -446,6 +461,7 @@ export class Book {
       // 已经有 state.json 就原样留着（空的也好，写了很多场的也好），下面只补 book.json 和缺的控制文档
       if (old === undefined) await writeAtomic(book.statePath, JSON.stringify(emptyState(), null, 2) + '\n');
       for (const which of Object.keys(CONTROL_DOCS) as ControlDoc[]) {
+        if (which === 'style') continue; // Opt in when the author saves the first rule.
         if (!(await exists(book.docPath(which)))) await writeAtomic(book.docPath(which), config.language === 'en' ? englishDoc(which) : CONTROL_DOCS[which].template);
       }
       await writeAtomic(book.configPath, JSON.stringify(config, null, 2) + '\n');
@@ -470,7 +486,10 @@ export class Book {
     await ensureInsideBook(this.dir, this.configPath);
     const text = await readFile(this.configPath, 'utf8');
     try {
-      return ConfigSchema.parse({ ...DEFAULT_CONFIG, ...JSON.parse(text) });
+      const config = ConfigSchema.parse({ ...DEFAULT_CONFIG, ...JSON.parse(text) });
+      if (this.runtimeModels.model) config.model = this.runtimeModels.model;
+      if (this.runtimeModels.retrievalModel) config.retrievalModel = this.runtimeModels.retrievalModel;
+      return config;
     } catch (e) {
       throw new Error(diagnostic(`book.json 读不出来（${parseProblem(e, 'zh')}）：${this.configPath}\n`
         + '可能是手改时写错了，或者写到一半时断电。书稿（state.json、scenes/）没有动。'
@@ -601,19 +620,27 @@ export class Book {
 
   /** 从最后一场往前读，凑够 maxChars 个字符为止。 */
   async recentText(state: State, maxChars: number): Promise<string> {
+    return (await this.recentExcerpt(state, maxChars)).text;
+  }
+
+  /** Keep actual offsets in the trimmed files. SceneMeta.chars counts
+   * characters for authors, not UTF-16 positions in the joined prompt. */
+  async recentExcerpt(state: State, maxChars: number) {
     const parts: string[] = [];
+    const sources: { index: number; length: number }[] = [];
     let total = 0;
     for (let k = state.scenes.length - 1; k >= 0 && total < maxChars; k--) {
       const t = (await this.sceneText(state.scenes[k]!.index)).trim();
       parts.unshift(t);
+      sources.push({ index: state.scenes[k]!.index, length: t.length });
       total += t.length + 1;
     }
     const joined = parts.join('\n');
-    if (joined.length <= maxChars) return joined;
+    if (joined.length <= maxChars) return { text: joined, sources };
     const tail = joined.slice(joined.length - maxChars);
     // 按码元切，可能正好切在一个占两个码元的字（生僻字、表情）中间：开头剩下的后半个去掉，不然提示词里是一个坏字
     const first = tail.charCodeAt(0);
-    return first >= 0xdc00 && first <= 0xdfff ? tail.slice(1) : tail;
+    return { text: first >= 0xdc00 && first <= 0xdfff ? tail.slice(1) : tail, sources };
   }
 
   async fullText(state: State): Promise<string> {
@@ -882,7 +909,7 @@ export class Book {
    */
   async saveDraft(index: number, text: string): Promise<string> {
     const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '');
-    await mkdir(join(this.dir, 'drafts'), { recursive: true });
+    await draftFolder(this.dir, true);
     for (let n = 0; ; n++) {
       const name = `${stamp}-${pad(index)}${n ? `-${n}` : ''}.txt`;
       try {

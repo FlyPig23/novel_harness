@@ -25,6 +25,16 @@ const GENERIC = new Set([
   '老师', '先生', '小姐', '女士', '师傅', '大夫', '医生', '阿姨', '叔叔', '老板', '孩子', '姑娘', '老人', '老头', '老太太',
   '男人', '女人', '少年', '少女', '对方', '那人', '来人', '警察', '律师',
 ]);
+// 集体称谓不能用来把其中一人与整组人合并。只匹配完整称谓，保留明确标出的笔名等。
+function collectiveAlias(alias: string, text: string): boolean {
+  const group = /^(?:[这那一]?对)?(?:小|老|年轻的?|新婚的?|中年|老年)?(?:夫妻|夫妇|两口子|情侣|双胞胎)$|^(?:[这那他她咱我你]?俩|[这那]?[两二三四几]个?人|[他她我你咱]们|大家|众人|一家人|父母|(?:兄弟|姐妹|父子|母女|父女|母子)俩)$/u;
+  const plural = /^(?:(?:the|a|this|that) )?(?:(?:young|old|elderly|married|newly married) )?(?:couple|pair|duo|twins|siblings|brothers|sisters|parents|newlyweds|family|two of them|husband and wife)$/i;
+  if (!group.test(alias) && !plural.test(alias)) return false;
+  const at = text.indexOf(alias);
+  const prefix = text.slice(Math.max(0, at - 48), at);
+  return !/(?:笔名|艺名|绰号|外号|代号|角色名|pen name|stage name|nickname|code name)(?:是|为|叫| was| is| of)?[：:,，\s“「『"‘']*$/iu.test(prefix);
+}
+
 const ALIAS_MAX = 6;
 /**
  * 亲属称呼。同一个人，不同的人叫法不同（沈知秋是沈若溪的堂姐、韩舟的表姐），正文叫错了也会被当成称呼记下来：
@@ -141,7 +151,8 @@ export function mergeCharacters(
     // 只认去掉一两个字的姓剩下的名字，而且只比名字、不比称呼。别的都可能是另一个人，并进去就把人家的现状盖掉了：
     // 全名的前半截（“陈平”之于“陈平安”）、带姓的称呼里的称呼（“奶奶”之于邻居“林奶奶”、“姥姥”之于“王姥姥”）、称呼的一部分（“小姑”之于“小姑父”）
     let partOf = false;
-    if (!target && !GENERIC.has(name) && !pureTerm(name)) {
+    const collective = collectiveAlias(name, sceneText);
+    if (!target && !GENERIC.has(name) && !pureTerm(name) && !collective) {
       const longer = next.characters.filter((x) => english(name)
         ? x.name.startsWith(name + ' ') && !/^(?:Mr|Mrs|Dr|Miss|Ms)\.?$/i.test(name)
         : x.name.endsWith(name) && [1, 2].includes(x.name.length - name.length));
@@ -159,6 +170,10 @@ export function mergeCharacters(
       if (english(raw) && parseTerm(raw)) continue;
       if (!raw || raw === name || target?.name === raw) continue;
       if (raw.length < 2 || raw.length > (english(raw) ? 48 : ALIAS_MAX) || GENERIC.has(raw) || !hasName(sceneText, raw)) continue;
+      if (collective || collectiveAlias(raw, sceneText)) {
+        rejected.push({ kind: '称呼', text: `${name}：${raw}`, reason: '集体称谓不能用来认定一个人' });
+        continue;
+      }
       const other = findCharacter(next.characters, raw);
       if (other && other !== target) {
         // 撞的是对方的名字（已知人物就叫“二叔”，这次给了真名），才是在说两个是同一个人。只是和另一个人的称呼撞了，多半不是：

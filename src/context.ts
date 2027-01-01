@@ -12,6 +12,10 @@ import { clip, tailParagraphs } from './text.js';
 /** 各段落的字数上限。按模板计算单次调用的总上限，见 promptCap。 */
 export const LIMITS = {
   intent: 600,
+  style: 600,
+  preferred: 1200,
+  previousEdit: 1200,
+  history: 2000,
   /** 题材约定：这本书是什么题材、不能出现什么 */
   genre: 200,
   /** 书的开头片段：题材、基调和文风的固定参考 */
@@ -51,6 +55,8 @@ export const LIMITS = {
   scene: 6000,
   /** 一次润色或扩写可提交的原稿字数。生成的正文可以更长，检查和提取按 scene 分段。 */
   draft: 6000,
+  sourceDraft: 6240,
+  requiredBeats: 300,
   /** 辅助创作：作者对这一次润色、扩写的要求 */
   note: 500,
   /** 作者给的本次方向：贯穿规划、写作和检查。超出时会告诉作者 */
@@ -65,6 +71,10 @@ export const LIMITS = {
   planNote: 300,
   /** 对话里向书提的问题 */
   question: 200,
+  request: 6000,
+  discussion: 4000,
+  excerpt: 3000,
+  puzzle: 360,
   /** 题材检查时一批悬念和事实合计。一批大约 30 条；一次放 50 条左右时，模型只挑出一半明显超出约定的悬念 */
   threads: 1200,
 } as const;
@@ -122,8 +132,10 @@ export class Sections {
   /** 放在 facts 后面，沿用同一次调用已经选中的事实。检查正文时只固定上一场的结尾。 */
   passages(mem: Memory, query: Query, authorText = '', pinned: string[] = []): this {
     const facts = this.trace.find((x) => x.name === 'facts')?.picks ?? [];
+    const passageHints = mem.passageHints(authorText, facts);
+    const relatedPassages = !passageHints?.some(p => p.why !== 'legacy') && !pinned.length ? mem.relatedPassages(authorText) : undefined;
     return this.picked('passages', mem.passages, {
-      max: LIMITS.passages, query: mem.plotQuery(query), pinned, passageHints: mem.passageHints(authorText, facts),
+      max: LIMITS.passages, query: mem.plotQuery(query), pinned, passageHints, relatedPassages,
       fill: false, minRelative: 0.35, display: 'oldest',
     });
   }

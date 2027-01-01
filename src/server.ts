@@ -10,20 +10,23 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { basename, dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
+import { editHints, previewEdit, suggestStyle } from './selection.js';
+import { threadSchema } from './discussion.js';
 import { storyCorrections } from './threads.js';
 import { acceptanceStats, markAcceptance } from './acceptance.js';
 import { factLabel } from './world.js';
 import { LanguageSchema, ChangedScene, sameSceneText, sceneRevision, SceneTargetSchema, type Book } from './book.js';
+import { listOriginals, MAX_ORIGINAL_BYTES, readOriginal, saveOriginal } from './originals.js';
 import { LIMITS } from './context.js';
 import { readGenreCheck, genreUsed } from './genre-check.js';
-import type { Llm } from './llm.js';
+import { withModelSignal, type Llm } from './llm.js';
 import { LORE_TEXT_MAX, parseLore } from './lore.js';
-import { editParagraph, removeScene, truncateScenes } from './manuscript.js';
+import { editParagraph, previewParagraph, removeScene, truncateScenes } from './manuscript.js';
 import { searchManuscript } from './manuscript-search.js';
 import { putBackFact, putBackHook, removeFact, removeHook } from './removed.js';
 import { diagnostic, diagnosticText, pairedText, withDiagnostics } from './diagnostics.js';
 import { englishAction, englishNotice, englishRejection } from './notices.js';
-import type { Rejected } from './pipeline.js';
+import { previewAssist, type Rejected } from './pipeline.js';
 import type { Language } from './book.js';
 import { describeAction, parseInput, runAction, withDraft } from './session.js';
 import { clip, countChars, diffText } from './text.js';
@@ -31,7 +34,7 @@ import { clip, countChars, diffText } from './text.js';
 const PAGE = join(dirname(fileURLToPath(import.meta.url)), '..', 'web', 'index.html');
 const MAX_BODY = 64 * 1024;
 // 段落编辑会同时提交原段和新段，词条编辑会提交整份文档。
-const MAX_TEXT_BODY = 4 * 1024 * 1024;
+const MAX_TEXT_BODY = MAX_ORIGINAL_BYTES;
 /**
  * 超限的请求体要读完丢掉，这条连接才能接着用，客户端也才稳定收得到 413。最多陪读这么多：
  * 声明的长度比它还大的不读；没声明长度、读到这么多还没完的（一直不结束的分块上传）直接断开。
@@ -39,6 +42,11 @@ const MAX_TEXT_BODY = 4 * 1024 * 1024;
 const DISCARD_MAX = 64 * 1024 * 1024;
 /** “正在处理”的标签最多多少字 */
 const BUSY_LABEL_MAX = 60;
+const FeedbackSchema = z.object({
+  previous: z.string().max(LIMITS.previousEdit).regex(/^[^\r\n]+$/).refine(s => !!s.trim()),
+  range: z.object({ start: z.int().nonnegative(), end: z.int().positive() }).optional(),
+  instruction: z.string().trim().min(1).max(LIMITS.note),
+}).optional();
 const ParagraphSchema = z.object({
   start: z.number().int().nonnegative(), end: z.number().int().positive(),
   original: z.string().min(1), replacement: z.string(),
@@ -96,6 +104,17 @@ function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.end(JSON.stringify(body));
 }
 
+// Only read-only endpoints opt in. A closed tab must never interrupt a
+// manuscript write or an operation that rebuilds its story records.
+async function previewRequest<T>(res: ServerResponse, work: () => Promise<T>) {
+  const controller = new AbortController();
+  const stop = () => controller.abort();
+  if (res.destroyed) stop();
+  res.once('close', stop);
+  try { return await withModelSignal(controller.signal, work); }
+  finally { res.off('close', stop); }
+}
+
 function startStream(res: ServerResponse) {
   res.writeHead(200, { 'content-type': 'application/x-ndjson; charset=utf-8', 'cache-control': 'no-store', ...GUARD });
 }
@@ -147,6 +166,7 @@ async function bookInfo(book: Book, busy: string | null, bookId: string, languag
     sceneChars: cfg.sceneChars,
     consistencyCheck: cfg.consistencyCheck,
     intent: await book.controlDoc('intent'),
+    style: await book.controlDoc('style'),
     genre: await book.controlDoc('genre'),
     focus: await book.controlDoc('focus'),
     relations: await book.controlDoc('relations'),
@@ -174,13 +194,13 @@ async function bookInfo(book: Book, busy: string | null, bookId: string, languag
     genreUsed: genreUsed(await book.controlDoc('genre')),
     /** 写作时每份控制文档最多用多少字，超出的部分会被截掉 */
     limits: {
-      intent: LIMITS.intent, genre: LIMITS.genre, focus: LIMITS.focus, relations: LIMITS.relations, direction: LIMITS.direction,
+      intent: LIMITS.intent, style: LIMITS.style, genre: LIMITS.genre, focus: LIMITS.focus, relations: LIMITS.relations, direction: LIMITS.direction,
       /** 辅助创作：作者交来的一场或框架最多多少字 */
       draft: LIMITS.draft,
       /** 一次调用里词条合计最多放多少字、一条词条的写法最多用多少字 */
       lore: LIMITS.lore, loreText: LORE_TEXT_MAX,
       /** 对话里的提问最多用多少字，后面的模型看不到 */
-      question: LIMITS.question,
+      question: LIMITS.question, request: LIMITS.request, excerpt: LIMITS.excerpt,
     },
     acceptance: acceptanceStats(state.scenes),
     factLabels: state.facts.map((f) => factLabel(f)),
@@ -239,6 +259,7 @@ export function createBookServer(book: Book, opts: ServeOptions): Server {
           case 'action': return { label: busy?.[lang] };
           case 'info': case 'step': return { text: notice(String(obj.text)) };
           case 'error': return { message: forPage(notice(String(obj.message))) };
+          case 'proposal': return { warnings: (obj.warnings as string[]).map(notice) };
           case 'attempt': return { problems: (obj.problems as string[]).map(notice) };
           case 'rejected': {
             const item = obj.item as Rejected;
@@ -254,6 +275,8 @@ export function createBookServer(book: Book, opts: ServeOptions): Server {
     };
     const send = (res: ServerResponse, status: number, value: object) => sendJson(res, status, wire(value));
     const errorText = (e: unknown) => e instanceof Error ? e.message : String(e);
+    const backupFailure = () => diagnostic('原稿备份失败，尚未入书。请保留草稿，检查 drafts 文件夹和剩余空间。',
+      'Could not save the original. The manuscript is unchanged. Keep your draft and check the drafts folder and free space.');
     const refuseOtherBook = (res: ServerResponse) => send(res, 409, {
       error: diagnostic('这个地址现在打开的是另一本书，这一步没有执行。请刷新页面；没保存的修改和草稿还在这一页。', 'This address now serves a different book. Nothing was changed. Copy any unsaved edits and drafts before refreshing.'), otherBook: true,
     });
@@ -262,7 +285,9 @@ export function createBookServer(book: Book, opts: ServeOptions): Server {
       try { return await handle(); }
       catch (e) {
         const status = (e as { status?: number }).status ?? 500;
-        if (!res.headersSent) send(res, status, { error: errorText(e) });
+        if (!res.headersSent) send(res, status, {
+          error: errorText(e), ...((e as { retryQuick?: boolean }).retryQuick === true ? { retryQuick: true } : {}),
+        });
         else res.end();
       }
     }, requested !== undefined);
@@ -287,6 +312,18 @@ export function createBookServer(book: Book, opts: ServeOptions): Server {
         if (url.pathname === '/api/book') return send(res, 200, await book.readConsistent(() => bookInfo(book, busy?.[language] ?? null, bookId, language)));
         // 上面两个不比标识：旧页面要靠 /api/book 知道这个地址现在是哪本书。读场次和搜索带了标识就得对得上
         if (otherBook(req.headers['x-nh-book'])) return refuseOtherBook(res);
+        if (url.pathname === '/api/originals' || url.pathname.startsWith('/api/originals/')) {
+          if (req.headers['x-nh-book'] !== bookId) return refuseOtherBook(res);
+          try {
+            if (url.pathname === '/api/originals') return send(res, 200, await listOriginals(book.dir, url.searchParams.get('before')));
+            const draft = await readOriginal(book.dir, url.pathname.slice('/api/originals/'.length));
+            if (draft === undefined) return send(res, 404, { error: diagnostic(
+              '这份原稿已不在备份里，请重新选择。', 'This saved draft is unavailable. Choose another one.') });
+            return send(res, 200, { draft });
+          } catch {
+            return send(res, 500, { error: diagnostic('无法读取原稿，请检查书里的 drafts 文件夹。', 'Cannot read saved drafts. Check the drafts folder in this book.') });
+          }
+        }
         if (url.pathname === '/api/scenes/search') {
           const query = url.searchParams.get('q') ?? '';
           return send(res, 200, await searchManuscript(book, query));
@@ -332,12 +369,26 @@ export function createBookServer(book: Book, opts: ServeOptions): Server {
       if (!req.headers['content-type']?.startsWith('application/json')) return send(res, 415, { error: diagnostic('只接受 JSON', 'Expected application/json.') });
       const origin = req.headers.origin;
       if (origin && origin !== `http://${host}`) return send(res, 403, { error: diagnostic('只接受本页发来的请求', 'Only requests from this page are allowed.') });
-      const manuscriptRoute = url.pathname.match(/^\/api\/scenes\/(\d+)\/(paragraph|remove|truncate)$/);
+      const manuscriptRoute = url.pathname.match(/^\/api\/scenes\/(\d+)\/(paragraph|preview|remove|truncate)$/);
       // 辅助创作时 /api/act 里带着作者写的一整场
-      const textBody = manuscriptRoute?.[2] === 'paragraph' || url.pathname === '/api/doc' || url.pathname === '/api/act';
+      const textBody = manuscriptRoute?.[2] === 'paragraph' || manuscriptRoute?.[2] === 'preview' || url.pathname === '/api/doc'
+        || url.pathname === '/api/act' || url.pathname === '/api/originals';
       const body = await readJson(req, textBody ? MAX_TEXT_BODY : MAX_BODY);
       // 页面在请求头里带标识，辅助创作在请求体里带。排在各路由的“正在处理”之前：旧页面该知道的是换了书，不是等一会儿再试
       if (otherBook(req.headers['x-nh-book']) || otherBook(body.bookId)) return refuseOtherBook(res);
+
+      // A separate, unpublished draft can be saved while another scene is
+      // being verified. Never take the manuscript lock or start a model here.
+      if (url.pathname === '/api/originals') {
+        if (req.headers['x-nh-book'] !== bookId) return refuseOtherBook(res);
+        if (typeof body.draft !== 'string' || !countChars(body.draft) || /[\uD800-\uDFFF]/u.test(body.draft)) {
+          return send(res, 400, { error: diagnostic('请先写下要备份的完整文字。', 'Enter a complete draft to back up first.') });
+        }
+        try {
+          const file = await saveOriginal(book.dir, body.draft, 'draft');
+          return send(res, 201, { file });
+        } catch { return send(res, 500, { error: backupFailure() }); }
+      }
 
       if (manuscriptRoute) {
         if (busy) return send(res, 409, { error: diagnostic(`正在处理：${busy.zh}`, `Busy — ${busy.en}`) });
@@ -356,6 +407,20 @@ export function createBookServer(book: Book, opts: ServeOptions): Server {
           res.write(JSON.stringify(wire({ progress: diagnostic(busy.zh, busy.en) })) + '\n');
         };
         try {
+          if (operation === 'preview') {
+            const preview = ParagraphSchema.extend({
+              from: z.int().nonnegative(), to: z.int().positive(), feedback: FeedbackSchema, careful: z.boolean().optional(),
+              replacement: z.string().max(LIMITS.draft), note: z.string().trim().min(1).max(LIMITS.note),
+            }).safeParse(body);
+            if (!preview.success) return send(res, 400, { error: diagnostic(
+              `试改需要选中文字和修改要求。段落最多 ${LIMITS.draft} 字，要求最多 ${LIMITS.note} 字。`,
+              `Select text and enter a request. Limit the paragraph to ${LIMITS.draft} characters and the request to ${LIMITS.note}.`) });
+            busy = { zh: '试改选中文字', en: 'Previewing an edit' };
+            const { from, to, note } = preview.data;
+            const previewResult = await previewRequest(res, () =>
+              previewParagraph(book, opts.makeLlm, target.data, preview.data, from, to, note, preview.data.feedback, preview.data.careful));
+            return send(res, 200, previewResult);
+          }
           if (operation === 'paragraph') {
             const change = ParagraphSchema.safeParse(body);
             if (!change.success) return send(res, 400, { error: diagnostic('需要段落的位置、原文和修改后的文字。', 'Provide the paragraph range, original text and replacement.') });
@@ -400,10 +465,12 @@ export function createBookServer(book: Book, opts: ServeOptions): Server {
       if (url.pathname === '/api/doc') {
         if (busy) return send(res, 409, { error: diagnostic(`正在处理“${busy.zh}”，处理完再保存`, `Wait for the current task to finish before saving (${busy.en}).`) });
         const which = body.which;
-        if (which !== 'intent' && which !== 'genre' && which !== 'focus' && which !== 'relations' && which !== 'lore') return send(res, 400, { error: diagnostic('which 只能是 intent、genre、focus、relations 或 lore', 'Choose intent, genre, focus, relations or lore.') });
+        if (which !== 'intent' && which !== 'genre' && which !== 'focus' && which !== 'relations' && which !== 'lore' && which !== 'style') return send(res, 400, { error: diagnostic('which 只能是 intent、genre、focus、relations、lore 或 style', 'Choose intent, genre, focus, relations, lore or style.') });
         // 没带 text 或者不是文字时不猜：猜成空的会把整份文档清掉
         const text = body.text;
         if (typeof text !== 'string') return send(res, 400, { error: diagnostic('需要 text：这份文档的文字。没有保存，原来的内容没有动。', 'Provide the document content in text. The saved version is unchanged.') });
+        if (which === 'style' && text.trim().length > LIMITS.style) return send(res, 400, { error: diagnostic(
+          `本书写法最多 ${LIMITS.style} 字，请精简后保存。`, `Keep style notes within ${LIMITS.style} characters.`) });
         // base 是页面上一次读到的已保存内容（/api/book 给的原样）。没带就照旧直接覆盖：终端、脚本和旧页面不带
         const base = body.base;
         if (base === undefined) {
@@ -423,6 +490,43 @@ export function createBookServer(book: Book, opts: ServeOptions): Server {
           return send(res, 409, { error: diagnostic('这份文档在别处改过，页面上的不是最新的。已保存的内容没有动。', 'This document changed elsewhere. The saved version is unchanged.'), conflict: true, current });
         }
         return send(res, 200, { ok: true });
+      }
+
+      if (url.pathname === '/api/viewpoint') {
+        if (busy) return send(res, 409, { error: diagnostic(`正在处理：${busy.zh}`, `Busy — ${busy.en}`) });
+        const change = SceneTargetSchema.extend({
+          holder: z.string().trim().min(1).max(80).regex(/^[^\r\n]+$/u),
+          start: z.number().int().nonnegative(), evidence: z.string().min(1).max(280),
+          note: z.string().trim().max(180).regex(/^[^\r\n]*$/u), previous: z.string().nullable(),
+          slot: z.number().int().nonnegative().optional(),
+        }).safeParse(body);
+        if (!change.success) return send(res, 400, { error: diagnostic('请填写人物和一条简短的认知批注。', 'Choose a character and use one short line for their knowledge.') });
+        const c = change.data;
+        const next = await book.updateState(async (s, locked) => {
+          const conflict = () => Object.assign(new Error(diagnostic('原文或批注已变动，请重新打开本场。', 'The passage or note changed. Reopen the scene.')), { status: 409 });
+          const meta = s.scenes[c.index - 1];
+          if (!meta?.contentHash || meta.index !== c.index || sceneRevision(meta) !== c.revision) throw conflict();
+          const raw = await locked.sceneText(c.index);
+          if (!sameSceneText(meta, raw)) throw new ChangedScene(c.index);
+          const checks = meta.knowledgeChecks ??= [];
+          const end = c.start + c.evidence.length;
+          const matches = (v: typeof checks[number]) => v.holder === c.holder && v.origin.start === c.start && v.evidence === c.evidence;
+          const item = c.slot === undefined ? undefined : checks[c.slot];
+          if (!item?.detached && (!c.evidence.trim() || raw.slice(c.start, end) !== c.evidence)) throw conflict();
+          if (c.slot === undefined) {
+            if (!c.note || c.previous !== null || checks.some(v => !v.detached && matches(v))) throw conflict();
+            checks.push({ holder: c.holder, note: c.note, evidence: c.evidence, manual: true,
+              origin: { scene: c.index, revision: c.revision, start: c.start, end } });
+          } else {
+            if (!item || !matches(item) || (item.note ?? null) !== c.previous || (item.detached && c.note)) throw conflict();
+            if (c.note) item.note = c.note;
+            else if (item.manual) checks.splice(c.slot, 1);
+            else delete item.note;
+          }
+          if (!checks.length) delete meta.knowledgeChecks;
+          return s;
+        });
+        return send(res, 200, { checks: next.scenes[c.index - 1]!.knowledgeChecks ?? [] });
       }
 
       if (url.pathname === '/api/accept') {
@@ -462,14 +566,102 @@ export function createBookServer(book: Book, opts: ServeOptions): Server {
         return send(res, 200, { ok: true, ...(id ? { id } : {}) });
       }
 
+      if (url.pathname === '/api/style/suggest') {
+        if (busy) return send(res, 409, { error: diagnostic(`正在处理：${busy.zh}`, `Busy — ${busy.en}`) });
+        const pair = z.object({
+          previousEdit: z.string().trim().min(1).max(LIMITS.previousEdit),
+          preferred: z.string().trim().min(1).max(LIMITS.preferred),
+        }).safeParse(body);
+        if (!pair.success || pair.data.previousEdit === pair.data.preferred) return send(res, 400, {
+          error: diagnostic('请选择两段有区别的文字，每段最多 1200 字。', 'Choose two different passages, at most 1,200 characters each.') });
+        busy = { zh: '提炼写法', en: 'Suggesting a style note' };
+        try {
+          const { previousEdit, preferred } = pair.data;
+          const suggestion = await previewRequest(res, async () => suggestStyle(book, await opts.makeLlm(), previousEdit, preferred));
+          return send(res, 200, { suggestion });
+        } finally {
+          busy = null;
+        }
+      }
+
+      if (url.pathname === '/api/draft/assist') {
+        if (busy) return send(res, 409, { error: diagnostic(`正在处理：${busy.zh}`, `Busy — ${busy.en}`) });
+        const parsed = z.object({
+          mode: z.enum(['polish', 'expand']), draft: z.string().max(LIMITS.draft).refine(s => !!s.trim()),
+          note: z.string().trim().max(LIMITS.note).default(''), language: LanguageSchema.optional(),
+        }).safeParse(body);
+        if (!parsed.success) return send(res, 400, { error: diagnostic(
+          `请填写草稿或框架，最多 ${LIMITS.draft} 字。要求最多 ${LIMITS.note} 字。`,
+          `Enter a draft or outline of up to ${LIMITS.draft} characters and a request of up to ${LIMITS.note} characters.`) });
+        const { draft, mode, note, language: expected } = parsed.data;
+        busy = mode === 'polish' ? { zh: '试润色', en: 'Previewing polish' } : { zh: '试扩写', en: 'Previewing expansion' };
+        const streaming = req.headers.accept?.includes('application/x-ndjson');
+        const write = (e: object) => { if (!res.destroyed) res.write(JSON.stringify(wire(e)) + '\n'); };
+        try {
+          if (expected && ((await book.config()).language ?? 'zh') !== expected) return send(res, 409, {
+            error: diagnostic('书稿语言已改变，请刷新后再继续。', 'Book language changed. Refresh before continuing.') });
+          const llm = await opts.makeLlm();
+          if (streaming) startStream(res);
+          const result = await previewRequest(res, () => previewAssist(book, llm, { mode, draft }, note, e => {
+            if (streaming && e.type === 'delta') write(e);
+          }));
+          const before = draft.split(/\r?\n/).filter(s => s.trim());
+          const after = result.text.split(/\r?\n/).filter(s => s.trim());
+          const rowHints = mode === 'polish' && before.length === after.length
+            ? before.map((line, i) => editHints(line, after[i]!).filter(h => h !== 'unchanged')) : [];
+          const proposal = { type: 'proposal', ...result, rowHints, diff: diffText(draft, result.text) };
+          if (!streaming) return send(res, 200, proposal);
+          write(proposal);
+        } catch (e) {
+          if (!res.headersSent) throw e;
+          write({ type: 'error', message: errorText(e) });
+        } finally {
+          busy = null;
+          if (streaming && res.headersSent && !res.writableEnded) res.end();
+        }
+        return;
+      }
+
+      if (url.pathname === '/api/draft/preview') {
+        if (busy) return send(res, 409, { error: diagnostic(`正在处理：${busy.zh}`, `Busy — ${busy.en}`) });
+        const preview = z.object({
+          draft: z.string().max(LIMITS.draft), note: z.string().trim().min(1).max(LIMITS.note),
+          from: z.int().nonnegative(), to: z.int().nonnegative(), feedback: FeedbackSchema, careful: z.boolean().optional(),
+        }).safeParse(body);
+        if (!preview.success) return send(res, 400, { error: diagnostic(
+          `请填写修改要求。原稿最多 ${LIMITS.draft} 字，要求最多 ${LIMITS.note} 字。`,
+          `Enter an edit request. Limit the draft to ${LIMITS.draft} characters and the request to ${LIMITS.note}.`) });
+        const { draft, note, from, to } = preview.data;
+        busy = { zh: '试改草稿', en: 'Previewing a draft edit' };
+        try {
+          const language = (await book.config()).language ?? 'zh';
+          const result = await previewRequest(res, () =>
+            previewEdit(book, opts.makeLlm, draft, from, to, note, language, undefined, preview.data.feedback, preview.data.careful));
+          return send(res, 200, result);
+        } finally {
+          busy = null;
+        }
+      }
+
       if (url.pathname === '/api/act') {
-        const parsed = parseInput(String(body.input ?? ''));
+        const history = threadSchema.optional().safeParse(body.discussion);
+        if (!history.success) return send(res, 400, { error: diagnostic('讨论记录格式有误，请重新开始讨论。', 'Invalid conversation. Start a new discussion.') });
+        const parsed = parseInput(String(body.input ?? ''), history.data);
         if (parsed.type === 'error') return send(res, 400, { error: parsed.message });
         // 辅助创作：作者写的那一场在请求的 draft 里，命令后面的字是这一次的要求
         if (parsed.type === 'assist' && typeof body.draft !== 'string') {
           return send(res, 400, { error: diagnostic('润色、扩写和原样收下要用对话框下面的“我来写这一场”：把你写的文字贴在那里。', 'Paste your draft in the draft editor before polishing, expanding or keeping it.') });
         }
         const action = parsed.type === 'assist' ? withDraft(parsed, String(body.draft)) : parsed;
+        if ('excerpt' in body) {
+          if (action.type !== 'discuss' || typeof body.excerpt !== 'string' || !body.excerpt.trim()
+            || body.excerpt.length > LIMITS.excerpt || /^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/.test(body.excerpt)) {
+            return send(res, 400, { error: diagnostic(
+              `仅讨论时可引用草稿，请选择 1 至 ${LIMITS.excerpt} 字的完整片段。`,
+              `Only discussions accept excerpts. Select a complete passage up to ${LIMITS.excerpt} characters.`) });
+          }
+          action.excerpt = body.excerpt;
+        }
         if ('expectedScene' in body) {
           const target = SceneTargetSchema.safeParse(body.expectedScene);
           if (!target.success || (action.type !== 'undo' && action.type !== 'rewrite')) {
@@ -490,9 +682,16 @@ export function createBookServer(book: Book, opts: ServeOptions): Server {
         }
         startStream(res);
         const write = (e: object) => { if (!res.writableEnded && !res.destroyed) res.write(JSON.stringify(wire(e)) + '\n'); };
-        write({ type: 'action', action, label: busy[language] });
+        write({ type: 'action', action: action.type === 'discuss' ? { type: action.type, request: action.request } : action, label: busy[language] });
         try {
-          await runAction(book, opts.makeLlm, action, write);
+          if (action.type === 'assist' && action.mode === 'keep' && countChars(action.draft)) {
+            const file = await saveOriginal(book.dir, action.draft, 'keep').catch(() => { throw new Error(backupFailure()); });
+            busy = { zh: '原稿已备份，正在整理记忆', en: 'Original saved, checking story records' };
+            write({ type: 'original', file });
+          }
+          const run = () => runAction(book, opts.makeLlm, action, write);
+          if (action.type === 'discuss' || action.type === 'ask') await previewRequest(res, run);
+          else await run();
           write({ type: 'done' });
         } catch (e) {
           write({ type: 'error', message: errorText(e) });

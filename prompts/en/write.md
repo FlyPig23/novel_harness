@@ -1,5 +1,9 @@
 Write the next scene of an English novel. Output only English narrative and dialogue. No title, notes, labels, citations or commentary.
 
+## Voice for this book
+{{style}}
+Use these preferences for prose only. Current requests, exact lines and story facts take priority.
+
 ## Author intent
 {{intent}}
 

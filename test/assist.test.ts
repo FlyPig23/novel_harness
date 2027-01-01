@@ -256,7 +256,9 @@ describe('润色：照作者写好的一场改文字', () => {
     expect(p).not.toContain('{{');
     expect(p.length).toBeLessThanOrEqual(promptCap(await readFile(new URL('../prompts/polish.md', import.meta.url), 'utf8')));
 
-    expect((await book.sceneText(2)).trim()).toBe(polished);
+    // The author's extra pause and indentation survive even when the model omits them.
+    expect(events.find(e => e.type === 'attempt')?.revisedText).toBe((await book.sceneText(2)).trimEnd());
+    expect((await book.sceneText(2)).trimEnd()).toBe(`\t　${polished.replace('\n', '\r\n\r\n')}`);
     const meta = (await book.state()).scenes.at(-1)!;
     expect(meta).toMatchObject({ index: 2, source: 'generated', assist: { mode: 'polish' } });
     expect(meta.direction).toBeUndefined();

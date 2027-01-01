@@ -6,14 +6,16 @@ import { countChars } from './text.js';
 
 export const CHAT_HELP = `直接输入这一场的方向，就写下一场，比如“让林晚去灯塔”。以问号结尾就是提问，比如“林晚现在知道哪些事？”
 命令：
+  /讨论 想法         和模型商量写法，不写入书稿。接着输入可追问，/end 退出讨论
   /next [方向]      写下一场（不给方向就让模型按前文发挥）
   /rewrite [方向]   撤回最后一场再重写；不给方向就沿用原来的
   /undo            撤回最后一场（正文移到 trash/）
   /polish 文件 [要求]  你自己写了下一场：照你的原稿润色，只改文字，不改内容
   /expand 文件 [要求]  你写了下一场的框架：照框架扩写成完整的一场，不加框架里没有的情节
   /keep 文件          你自己写的下一场原样收下，只记人物、悬念和事实
-                   这三个在网页上用对话框下面的“我来写这一场”；重写（/rewrite）润色、扩写出来的一场，还是照你的原稿来
+                   网页里点“我来写这一场”。输入 /rewrite 只改第二段 可以在当前版本上改。指定原稿时用 /rewrite 只改原稿第二段。
   /ask 问题         根据人物、悬念、事实和摘要回答，不读全文
+  /写法 [偏好]      添加一条本书写法，不带文字就查看。可编辑 style.md
   /focus 文字       改“当前重点”，之后每一场都会参考
   /genre-check [起-止]  按题材约定检查已经写好的场次、悬念和事实（比如 /genre-check 14-22）；没变的场次沿用上次的结果
   /status          查看人物、悬念、事实和最近几场
@@ -25,13 +27,15 @@ export const CHAT_HELP = `直接输入这一场的方向，就写下一场，比
 const CHAT_HELP_EN = `Type a direction to write the next scene, or end a question with a question mark.
 Try “What did Mara know by scene 4?”
 
+  /discuss idea            Talk through ideas without saving a scene. Follow up or type /end to leave.
   /next [direction]        Continue the story
-  /rewrite [direction]     Rewrite the last scene, reusing its direction if omitted
+  /rewrite [direction]     Rewrite the last scene. “Only edit paragraph 2” works on the current version.
   /undo                    Move the last scene to trash/ and restore the previous state
   /polish file [notes]     Edit a scene without changing its events
   /expand file [notes]     Write a scene from your outline
   /keep file               Save your draft verbatim and update memory
   /ask question            Ask about the book
+  /style [rule]            Append a preference for this book, or list rules. Edit style.md to remove one.
   /focus text              Set the focus for upcoming scenes
   /genre-check [14-22]     Check the whole book or a range against the genre rules
   /status                  Review the cast, open threads, facts and recent scenes
@@ -56,6 +60,8 @@ export function englishNotice(text: string): string {
     '已在作者指定的末句停笔，省去模型在这句话后面续写的部分。': 'Stopped at your closing line.',
     '当前重点已更新，之后每一场都会参考。': 'Focus updated for future scenes.',
     '没有删掉的事实和悬念。': 'No removed facts or threads.',
+    '来电时写明接到的是外线电话。': 'Identify the incoming call as external.',
+    '来电时写明接到的是内线电话。': 'Identify the incoming call as internal.',
     '写到长度上限被截断': 'Truncated at the length limit',
     '这本书还没有任何一场，没有可以撤回的': 'No scenes to undo.',
     '最后一场不是写出来的（或者还没有任何一场），没有可以重写的': 'Only a generated scene can be rewritten.',
@@ -131,7 +137,10 @@ export function englishAction(action: Action): string {
       + ' (' + countChars(action.draft) + ' characters)' + (action.note ? ' — ' + action.note : '');
     case 'next': case 'rewrite': return (action.type === 'next' ? 'Write next scene' : 'Rewrite last scene')
       + (action.direction ? ' — ' + action.direction : '');
+    case 'discuss': return 'Discussion · manuscript unchanged';
+    case 'end': return 'End discussion';
     case 'ask': return 'Ask — ' + action.question;
+    case 'style': return action.text ? 'Add a style note' : 'View style notes';
     case 'focus': return 'Set focus — ' + action.text;
     case 'find': return 'Find — ' + action.text;
     case 'remove': return 'Remove — ' + action.text;
@@ -152,8 +161,10 @@ const recordNames = new Map(Object.entries({
 
 const reasons = new Map(Object.entries({
   '正文里没有这个名字': 'Name absent from the manuscript.',
+  '成稿未支持这一悬念或其前提': 'The scene does not support this open question or its premise.',
   '独立核对未能确认这条结论': 'Independent review could not confirm this.',
   '没有这个未解决的悬念编号': 'No open thread with this ID.',
+  '集体称谓不能用来认定一个人': 'A group label cannot identify one individual.',
   '数字或日期和正文对不上': 'The number or date differs from the text.',
   '数字或日期和正文对不上，改用正文开头代替': 'A number or date differs from the text. Using the opening passage.',
   '含未核实的结论，改用原文': 'Unverified conclusion. Using the original passage.',

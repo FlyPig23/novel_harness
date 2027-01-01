@@ -1,7 +1,7 @@
 /** 审查之后给本地网页的服务端（src/server.ts）补的回归测试。 */
 import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { Agent, request, type Server } from 'node:http';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -79,6 +79,128 @@ async function snapshot(dir: string): Promise<Record<string, string>> {
   }
   return out;
 }
+
+describe('author originals survive model and browser failures', () => {
+  const draft = '  “I put it here.”  \r\n\r\n\t就在书里。📕\n';
+
+  it('saves the exact text before preparing a model and can reopen it on a restarted server', async () => {
+    const b = await makeBook('原稿', 0);
+    const original = await b.state();
+    let release!: () => void;
+    const ready = new Promise<void>(resolve => { release = resolve; });
+    const initial = await start(b, async () => { await ready; throw Error('offline'); });
+    try {
+      const res = await post(initial.url + 'api/act', { input: '/keep', draft });
+      const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
+      let stream = '';
+      while (!stream.includes('"type":"original"')) {
+        const next = await reader.read();
+        if (next.done) throw Error('no original confirmation');
+        stream += next.value;
+      }
+      const { file } = stream.trim().split('\n').map(line => JSON.parse(line)).find(e => e.type === 'original');
+      expect(await readFile(join(b.dir, 'drafts', file), 'utf8')).toBe(draft);
+      expect(await b.state()).toEqual(original);
+      await reader.cancel();
+      release();
+      const fresh = await start(new Book(b.dir));
+      const headers = { 'x-nh-book': fresh.bookId };
+      const url = fresh.url + 'api/originals';
+      expect((await fetch(url)).status).toBe(409);
+      expect((await fetch(url + '/' + file, { headers: { 'x-nh-book': 'other' } })).status).toBe(409);
+      expect((await (await fetch(url, { headers })).json()).originals).toEqual([{ name: file, at: expect.any(Number) }]);
+      expect(await (await fetch(url + '/' + file, { headers })).json()).toEqual({ draft });
+      expect(await b.state()).toEqual(original);
+    } finally { release(); }
+  });
+
+  it('saves a draft without a model or publication, even while an earlier scene is being checked', async () => {
+    const b = await makeBook('在写', 0);
+    let release!: () => void;
+    const wait = new Promise<void>(resolve => { release = resolve; });
+    const makeLlm = vi.fn(async () => { await wait; return fake([extraction]); });
+    const { url, bookId } = await start(b, makeLlm);
+    const headers = { 'x-nh-book': bookId };
+    const dest = url + 'api/originals';
+    expect((await post(dest, { draft })).status).toBe(409);
+    expect((await post(dest, { draft: '  ' }, headers)).status).toBe(400);
+    expect((await post(dest, { draft: '\ud800' }, headers)).status).toBe(400);
+    const first = await post(dest, { draft }, headers);
+    expect(first.status).toBe(201);
+    expect(makeLlm).not.toHaveBeenCalled();
+    const { file } = await first.json();
+    const saving = await post(url + 'api/act', { input: '/keep', draft: '第一场。' }, headers);
+    try {
+      const second = await post(dest, { draft: '还没写完的第二场。' }, headers);
+      expect(second.status).toBe(201);
+      const secondName = (await second.json()).file;
+      expect(secondName).not.toEqual(file);
+      const entries = (await (await fetch(dest, { headers })).json()).originals;
+      expect(entries).toHaveLength(3);
+      expect(entries.map((x: { at: number }) => x.at)).toEqual([...entries].map(x => x.at).sort((a, b) => b - a));
+      const rest = (await (await fetch(dest + '?before=' + entries[0].name, { headers })).json()).originals;
+      expect(rest).toEqual(entries.slice(1));
+      expect((await b.state()).scenes).toHaveLength(0);
+      expect((await (await fetch(dest + '/' + file, { headers })).json()).draft).toBe(draft);
+    } finally { release(); }
+    expect((await lines(saving)).at(-1).type).toBe('done');
+    expect((await b.state()).scenes).toHaveLength(1);
+    expect(makeLlm).toHaveBeenCalledTimes(1);
+    expect((await b.sceneText(1)).trim()).toBe('第一场。');
+  });
+
+  it('preserves a backup when indexing fails. Empty or stale drafts write nothing', async () => {
+    const b = await makeBook('失联', 0);
+    const { url, bookId } = await start(b);
+    const headers = { 'x-nh-book': bookId, 'x-nh-ui-language': 'en' };
+    const act = (text: string) => post(url + 'api/act', { input: '/keep', draft: text }, headers);
+    expect((await lines(await act(' \n'))).at(-1).type).toBe('error');
+    expect((await post(url + 'api/act', { input: '/keep', draft, language: 'en' }, headers)).status).toBe(409);
+    expect((await (await fetch(url + 'api/originals', { headers })).json()).originals).toHaveLength(0);
+    const result = await lines(await act(draft));
+    expect(result.map(e => e.type)).toEqual(['action', 'original', 'error']);
+    expect(await readFile(join(b.dir, 'drafts', result[1].file), 'utf8')).toBe(draft);
+    expect((await b.state()).scenes).toHaveLength(0);
+  });
+
+  it('keeps separate backups even on success, and never exposes unrelated files or symlinks', async () => {
+    const b = await makeBook('备份', 0);
+    const { url, bookId } = await start(b, async () => fake([extraction]));
+    const headers = { 'x-nh-book': bookId };
+    const index = url + 'api/originals';
+    for (const text of ['第一份的原文。', '第二份的原文。']) {
+      const events = await lines(await post(url + 'api/act', { input: '/keep', draft: text }, headers));
+      expect(events.at(-1).type).toBe('done');
+      expect(events[1].type).toBe('original');
+    }
+    const folder = join(b.dir, 'drafts');
+    await writeFile(join(folder, 'notes.txt'), 'private');
+    const link = 'keep-1700000000000-bd904bce-0d3b-4673-ae2d-356abf7df0f9.txt';
+    await symlink(join(folder, 'notes.txt'), join(folder, link));
+    const { originals } = await (await fetch(index, { headers })).json();
+    expect(originals).toHaveLength(2);
+    expect((await (await fetch(index + '?before=' + originals[0].name, { headers })).json()).originals).toEqual(originals.slice(1));
+    for (const name of ['notes.txt', link, '..%2Fnotes.txt']) expect((await fetch(index + '/' + name, { headers })).status).toBe(404);
+    expect((await b.state()).scenes).toHaveLength(2);
+  });
+
+  it('fails closed on unsafe storage without calling the model or leaking a path', async () => {
+    const b = await makeBook('书', 0), other = await makeBook('另一书', 0);
+    const makeLlm = vi.fn(noModel);
+    const { url, bookId } = await start(b, makeLlm);
+    const before = await snapshot(other.dir);
+    await symlink(other.dir, join(b.dir, 'drafts'), 'dir');
+    const headers = { 'x-nh-ui-language': 'en', 'x-nh-book': bookId };
+    const events = await lines(await post(url + 'api/act', { input: '/keep', draft }, headers));
+    expect(events.map(e => e.type)).toEqual(['action', 'error']);
+    expect(events.at(-1).message).toMatch(/original/);
+    expect(events.at(-1).message).not.toContain(other.dir);
+    expect(makeLlm).not.toHaveBeenCalled();
+    expect((await fetch(url + 'api/originals', { headers })).status).toBe(500);
+    await expect(b.saveDraft(1, draft)).rejects.toThrow(/drafts/);
+    expect(await snapshot(other.dir)).toEqual(before);
+  });
+});
 
 describe('旧页面不能写进同一地址上后来打开的另一本书（#1、#9、#83）', () => {
   /**
@@ -835,11 +957,11 @@ describe('Host 头里的端口可以省（80 端口时浏览器不带）（#8）
 });
 
 describe('页面拿得到提问的字数上限（#65）', () => {
-  it('/api/book 的 limits 里有 question，其余各项不变', async () => {
+  it('/api/book 的 limits 列出提问、讨论和所选原稿各自的上限', async () => {
     const { url } = await start(await makeBook('灯塔'));
     const { limits } = await (await fetch(`${url}api/book`)).json();
     expect(limits.question).toBe(LIMITS.question);
-    expect(limits).toEqual({ draft: 6000, intent: 600, genre: 200, focus: 400, relations: 500, direction: 500, lore: 600, loreText: 150, question: 200 });
+    expect(limits).toEqual({ draft: 6000, intent: 600, style: 600, genre: 200, focus: 400, relations: 500, direction: 500, lore: 600, loreText: 150, question: 200, request: 6000, excerpt: 3000 });
   });
 });
 

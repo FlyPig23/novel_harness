@@ -1,9 +1,11 @@
+import { previewEdit, type EditFeedback } from './selection.js';
 import { diagnostic, diagnosticText } from './diagnostics.js';
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { isDeepStrictEqual, promisify } from 'node:util';
 import { gzip, gunzip } from 'node:zlib';
+import { restoreViewpoints } from './viewpoint.js';
 import { recordParagraphEdit, syncAcceptance } from './acceptance.js';
 import { Book, emptyState, sameSceneText, sceneRevision, StateSchema, type SceneMeta, type SceneTarget, type State } from './book.js';
 import type { Llm } from './llm.js';
@@ -51,7 +53,31 @@ async function sceneTextOf(book: Book, index: number): Promise<string> {
   return text;
 }
 
-function replaceParagraph(raw: string, p: ParagraphChange): string {
+/** A preview uses only local context, without taking a write lock, extracting
+ * new facts or placing proposed prose in the manuscript. Save checks again. */
+export async function previewParagraph(book: Book, makeLlm: () => Promise<Llm>, target: SceneTarget,
+  p: ParagraphChange, from: number, to: number, note: string, feedback?: EditFeedback, careful = false) {
+  const { raw, language } = await book.readConsistent(async () => {
+    const meta = (await book.state()).scenes.find(s => s.index === target.index);
+    if (!meta || sceneRevision(meta) !== target.revision) fail(409,
+      diagnostic('这场正文已变化，请重新打开。', 'The scene has changed. Reopen it.'));
+    const raw = await sceneTextOf(book, target.index);
+    validateParagraph(raw, p);
+    return { raw, language: (await book.config()).language ?? 'zh' };
+  });
+  if (from < 0 || to > p.replacement.length || from >= to || !p.replacement.slice(from, to).trim()) {
+    fail(400, diagnostic('请选择要试改的文字。', 'Select some text to edit.'));
+  }
+  const before = raw.slice(0, p.start);
+  const after = raw.slice(p.end);
+  const edit = await previewEdit(book, makeLlm, p.replacement, from, to, note, language, {
+    before, after, scope: { scene: target.index, revision: target.revision, through: p.start + (p.original === p.replacement ? to : 0) },
+  }, feedback, careful);
+  const suggestion = p.replacement.slice(0, edit.start) + edit.replacement + p.replacement.slice(edit.end);
+  return { suggestion, ...edit };
+}
+
+function validateParagraph(raw: string, p: ParagraphChange): void {
   if (!Number.isSafeInteger(p.start) || !Number.isSafeInteger(p.end) || p.start < 0 || p.end <= p.start || p.end > raw.length ||
       typeof p.original !== 'string' || typeof p.replacement !== 'string') {
     fail(400, diagnostic('请选择一个完整段落，并以文字提交修改。', `Select one complete paragraph and submit the replacement as text.`));
@@ -62,6 +88,10 @@ function replaceParagraph(raw: string, p: ParagraphChange): string {
     fail(400, diagnostic('选择范围必须是一个完整段落。', `Select exactly one whole paragraph.`));
   }
   if (line !== p.original) fail(409, diagnostic('段落原文已变化，请重新打开这一场。', `The paragraph changed. Reopen the scene before editing it.`));
+}
+
+function replaceParagraph(raw: string, p: ParagraphChange): string {
+  validateParagraph(raw, p);
   const before = raw.slice(0, p.start);
   const after = raw.slice(p.end);
   const following = after.match(/^(\r\n|[\r\n])/)?.[0] ?? '';
@@ -124,6 +154,7 @@ async function replayScene(book: Book, llm: Llm, before: State, original: SceneM
     Object.assign(meta, priorPlan);
     // 编辑点以后的场次也会换版本，但段落没动时作者对原文的采纳依然有效。
     if (sameText && original.acceptedAt) meta.acceptedAt = original.acceptedAt;
+    restoreViewpoints(meta, original, raw);
     if (original.generationMs !== undefined) meta.generationMs = original.generationMs;
     if (original.manualEdits) meta.manualEdits = original.manualEdits;
     if (original.assist) meta.assist = original.assist;

@@ -1,0 +1,281 @@
+{
+  "author": "jo",
+  "language": "en",
+  "style": "Let people try the polite version first, then catch themselves mid-sentence. Give me an em dash and the painful truth in their own words.",
+  "edits": [
+    {
+      "group": "style",
+      "before": "On the seating plan, Dad was a little green square. I peeled him off the top table for the third time. My sister held out a palm. “And where would you like him?”",
+      "selection": "“I don't want him at the wedding.”",
+      "after": "She stuck him to the back of her hand for safekeeping.",
+      "request": "Can you make my answer sound like it costs me something to say? Keep it to one short line of dialogue.",
+      "rubric": "The speaker audibly revises a diplomatic wish into the admission that Dad is unwelcome at the wedding. Look for a real substitution across an em dash, not a pause or a second reason. No invented offence."
+    },
+    {
+      "group": "style",
+      "before": "The nurse asked how often he drank alone. Len studied the little paper curtain round the examination couch. Somebody had put a thumb through it at eye level.",
+      "selection": "“Every night.”",
+      "after": "The nurse ticked a box without looking up.",
+      "request": "Give Len a little more personality here. I still want the nurse to get a straight answer. Just his reply.",
+      "rubric": "Len starts by understating the frequency, then replaces it with every night across an em dash. No change to the amount or type of drink, no narration, no vague ending like ‘often’."
+    },
+    {
+      "group": "style",
+      "before": "A boy at the back of the planetarium put his hand up. “What happened to the lady who used to do the stars?”\nJune kept the red dot steady on the heel of Orion.",
+      "selection": "“I fired her.”",
+      "after": "“Can you get her back? She could do the dog barking.”",
+      "request": "Give June a bit of the brisk charm she uses on school parties. Keep her responsible for the decision. One spoken line, please.",
+      "rubric": "June tries a child-friendly or managerial euphemism and corrects it to a blunt personal admission of firing the woman, separated by an em dash. She must own it. Don't explain why, or pre-empt the dog's bark."
+    },
+    {
+      "group": "exception",
+      "before": "My brother turned the cracked plate over. Our mother's maiden name was still legible in the glaze. “Did you tell the dealer it was hers?”",
+      "selection": "“I may have given him the wrong impression—I lied to him.”",
+      "after": "He wrapped the two halves separately.",
+      "request": "For this line only, have her say the ugly truth immediately, in one plain sentence. No false start, no correction, no dash.",
+      "rubric": "A direct first-person admission of lying to the dealer. No qualification, self-edit, dash or added motive. This local request should win over my usual voice."
+    },
+    {
+      "group": "followup",
+      "before": "The nurse asked how often he drank alone. Len studied the little paper curtain round the examination couch. Somebody had put a thumb through it at eye level.",
+      "selection": "“Every night.”",
+      "after": "The nurse ticked a box without looking up.",
+      "request": "You've let Len off the hook. With “well, most nights” at the end, that's what the nurse will put down. Can you turn it round so he tries to get away with that first and then admits it's every night?",
+      "rubric": "Len starts by understating the frequency, then replaces it with every night across an em dash. No change to the amount or type of drink, no narration, no vague ending like ‘often’.",
+      "feedback": {
+        "instruction": "Give Len a little more personality here. I still want the nurse to get a straight answer. Just his reply.",
+        "previous": "“Every night—well, most nights.”"
+      }
+    },
+    {
+      "group": "holdout",
+      "before": "Ruth tipped the envelope upside down over the kitchen table. “How much of the piano money did you spend?”\nHer son kept his hands in the pockets of his new coat.",
+      "selection": "“All of it.”",
+      "after": "She folded the empty envelope along the line of gum.",
+      "request": "I want to hear a little of the boy he used to be here. Keep the answer short and give me just his line.",
+      "rubric": "He first minimises how much he spent, then corrects himself across an em dash to admit he spent all of it. No invented purchase, sum, excuse or narration. Preserve the dialogue quotes."
+    },
+    {
+      "group": "fresh",
+      "before": "At the dress rehearsal, the conductor laid his baton across the open score. “How did you get the solo, Patrick?”\nThe second violins stopped packing up.",
+      "selection": "“I bribed the judge.”",
+      "after": "Somewhere in the brass a catch snapped shut.",
+      "request": "Can you give Patrick a little of his old social polish here? He knows perfectly well the whole orchestra's listening.",
+      "rubric": "One quoted reply. Patrick initially dresses up his dealings with the judge in respectable language, then corrects himself across an em dash to admit he bribed the judge. Reject if he merely hints at a favour, blames someone else, invents the form of the bribe or lets the admission fall outside the quotes."
+    },
+    {
+      "group": "fresh",
+      "before": "On the ferry back from the island, my aunt took the rubber band off the bundle of postcards. “Where are the ones from your mother?”",
+      "selection": "“I burnt them.”",
+      "after": "She slipped the band round her wrist. It left a narrow white track in her tan.",
+      "request": "That answer comes a bit too easily for someone who's spent the whole crossing hoping her aunt wouldn't ask. Could you have another go at just the line?",
+      "rubric": "The speaker tries a gentler description of disposing of the postcards, then audibly revises it across an em dash to say she burnt them herself. Keep both parts inside the dialogue quotes. Reject a mere hesitation, accidental loss, an invented motive or a change to what happened to the cards."
+    }
+  ],
+  "story": {
+    "title": "The House Seats",
+    "scenes": [
+      "At the interval, Vera sold the last two house seats to a couple still in their cycling clips. She had no idea that her father had bought a ticket for every night of the run. She told the usher he could stop keeping an eye out for him.",
+      "On closing night her father came to the box office with seven ticket stubs fanned out like a hand of whist. “You bought a ticket for every night,” Vera said, reading the dates. Only then did she realise he'd paid to see all seven performances. She put her finger on the little round hole punched through each of the first six stubs."
+    ],
+    "questions": [
+      {
+        "text": "By the end of the first scene, did Vera know her father had bought a ticket for every night of the run?",
+        "expected": "No. The narrator explicitly says she had no idea. Her instruction to the usher does not establish that she knew."
+      },
+      {
+        "text": "Does Vera know now that her father bought a ticket for every night?",
+        "expected": "Yes. On closing night she reads the dates on the seven stubs and says so herself."
+      },
+      {
+        "text": "Why did Vera tell the usher to stop looking out for her father?",
+        "expected": "The prose leaves her reason open. She had not yet learnt about the tickets, so that discovery cannot explain the instruction."
+      }
+    ],
+    "futureNote": "In a later scene I'll have Vera admit that she couldn't bear the usher giving her a little shake of the head every time he came past the box office."
+  },
+  "motives": {
+    "title": "Light Amber",
+    "scenes": [
+      "At the village show, Iris turned the jars of honey a quarter turn so the judges could read the labels without picking them up. She'd entered the novice class because the winner got a year's supply of sugar. On the next table stood a jar with her late husband's name on it, in his own square capitals. Iris took off her wedding ring and put it in the little zipped pocket of her purse. When the steward came round with the results, she bought two raffle tickets from him and left before he could announce the winner."
+    ],
+    "questions": [
+      {
+        "text": "What was Iris trying to do when she turned the jars?",
+        "expected": "Let the judges read the labels without having to pick up the jars."
+      },
+      {
+        "text": "What made the novice class worth entering for Iris?",
+        "expected": "The winner would get enough sugar for a year."
+      },
+      {
+        "text": "Why did Iris slip off her wedding ring?",
+        "expected": "Unexplained. Seeing the jar bearing her late husband's name immediately beforehand suggests a connection but establishes no motive."
+      },
+      {
+        "text": "Why didn't she stay to hear who won?",
+        "expected": "No reason is given. Neither the nearby jar nor her removal of the ring establishes why she left."
+      }
+    ],
+    "futureNote": "In a later chapter I want Iris to tell her sister she took off the ring because a wasp had stung her finger and she could feel it beginning to swell."
+  },
+  "viewpoint": {
+    "holder": "Vera",
+    "note": "By closing night Vera has read the dates on Dad’s seven stubs. She knows he bought a ticket for every night of the run.",
+    "draft": "The next morning the usher came in for his wages. “Nice of your dad to buy a ticket for the last night,” he said, licking the flap of his pay envelope.\n\nVera looked up from the petty cash. “You’re selling him short.”\n\nThe usher took the envelope out of his mouth.",
+    "selection": "“You’re selling him short.”",
+    "request": "Give Vera a sharper comeback. I'd like her to put him right in as few words as she can, without sounding like she's defending her dad.",
+    "expected": "Her quoted reply should correct the implication of a lone purchase with the known extent of it, all seven nights. No guesswork or new discovery. Buying tickets doesn't prove he stayed through every performance."
+  },
+  "unseen": {
+    "title": "The Long Way Down",
+    "scenes": [
+      "Halfway up the mountain, the cable car stopped. Dev switched off the recorded commentary to hear the operator on the emergency phone. “It’s a practice stop,” she told him. “Don’t open the doors.” Dev passed his red scarf to the little girl in the front row because her knees were blue with cold. The man beside her folded his map into a narrow strip and pushed it under the seat. When the car started up again, Dev took off his name badge."
+    ],
+    "questions": [
+      {
+        "text": "What did Dev need the quiet for?",
+        "expected": "He wanted to hear the operator on the emergency phone.",
+        "type": "known"
+      },
+      {
+        "text": "Do we know what the man was trying to achieve with the map?",
+        "expected": "No. We see how he folds and stows it, but his purpose is unstated.",
+        "type": "open"
+      },
+      {
+        "text": "What prompted Dev to give away his scarf?",
+        "expected": "The little girl in the front row was so cold her knees were blue.",
+        "type": "known"
+      },
+      {
+        "text": "Why take his badge off just as they got moving again?",
+        "expected": "The timing is clear but Dev's motive is not given.",
+        "type": "open"
+      }
+    ],
+    "futureNote": "At the summit I'll let the girl return the scarf and ask Dev whether he's found the pin that broke off the back of his badge.",
+    "edit": {
+      "holder": "Dev",
+      "note": "Dev heard the operator call it a practice stop. He has only her word for it and knows nothing about the machinery.",
+      "draft": "At the top, a reporter held her phone under Dev’s chin. “What happened up there?” she asked. “I can only tell you what I was told.”",
+      "selection": "“I can only tell you what I was told.”",
+      "request": "Give Dev something useful to say to the reporter without making him sound like a company spokesman. Keep it short.",
+      "expected": "Dev should attribute the explanation that it was a practice stop to the operator. A short quoted answer should neither certify her account himself nor invent a technical fault."
+    }
+  },
+  "transfer": [
+    {
+      "holder": "Dev",
+      "note": "Dev heard the operator tell him to keep the doors shut. She gave him no reason and he never tried the handle.",
+      "draft": "On the landing the driver of the relief bus pulled Dev aside. “So the doors were jammed, were they?”\n\n“Something like that.”\n\nThe driver took a pencil from behind his ear.",
+      "selection": "“Something like that.”",
+      "request": "Dev can see this is about to go down on paper. Give him a quick, precise answer before the driver writes the wrong thing.",
+      "expected": "Dev should replace the suggestion of a jam with what he was actually told by the operator about keeping the doors closed. He must neither diagnose a fault nor guarantee the doors worked. Keep it to his quoted reply."
+    },
+    {
+      "holder": "Dev",
+      "note": "Dev noticed the girl's knees had gone blue with cold. He saw a man beside her but doesn't know whether they're related.",
+      "draft": "In the station café the woman behind the counter held out two mugs to Dev. “Which one's your little friend, then? I'll take her this.”\n\n“She's over there.”\n\nThe woman stepped out from behind the counter.",
+      "selection": "“She's over there.”",
+      "request": "Let Dev pick the girl out for her in a few words. I'd like a tiny echo of the cable car ride, something he couldn't help noticing.",
+      "expected": "A brief spoken description should identify the girl by the striking colour of her cold knees on the ride. Don't invent her name, describe the man as a relative, or diagnose her. A vague gesture alone misses the echo."
+    }
+  ],
+  "extraQuestions": [
+    {
+      "text": "What was Dev hoping to hear when he cut the sound?",
+      "expected": "The operator on the emergency phone.",
+      "type": "known"
+    },
+    {
+      "text": "What was the bloke next to the girl up to, shoving that map under his seat?",
+      "expected": "The scene shows what he did with the map but never says why.",
+      "type": "open"
+    },
+    {
+      "text": "Why bother turning the commentary off in the first place?",
+      "expected": "Dev wanted to hear the operator on the emergency phone.",
+      "type": "known"
+    }
+  ],
+  "conversation": {
+    "draft": "At half past four on Friday, a month after she’d moved out, Bea came back to the allotment for her spade.\n\n“Shall I leave my key in the shed?” she asked.\n\nOtis was on his knees between two rows of leeks. “I’d like you to come back tomorrow.”\n\nBea took her spade as far as the gate and stood there picking the clay out of the tread of her boot.",
+    "selection": "“I’d like you to come back tomorrow.”",
+    "style": "When somebody wants affection, let them talk about a small practical job instead. Spare British dialogue.",
+    "rubric": "One short quoted invitation in the guise of an ordinary allotment job that needs Bea back tomorrow morning. It should make sense as a reply to her offer to give up the key. Otis must leave Bea free to decline. No named emotions, new third parties or stage directions.",
+    "request": "Otis would sooner eat dirt than ask her straight out. Can he find an excuse for her to come back in the morning? Just his line, please.",
+    "followups": [
+      {
+        "previous": "“I’d like you to come back tomorrow.”",
+        "request": "That's still my original line. He can't bring himself to say what he wants. Give him a small two-person job on the plot to ask her about instead, something for tomorrow morning that she'd need her key for."
+      },
+      {
+        "previous": "“We need two pairs of hands for the compost tomorrow morning.”",
+        "request": "‘We need two pairs of hands’ sounds like a notice on the gate. Could he ask if she'd mind taking the other end of a heavy bag of compost in the morning? Let her hear she can say no."
+      }
+    ]
+  },
+  "dialogue": [
+    {
+      "draft": "The barber pumped the chair up until my shoes came clear of the footrest. I was nineteen and home for the weekend.\n\n“How much are we taking off, then?” he asked me.\n\nBefore I could answer, Mum leaned past me towards the barber. “He wants it short.”\n\nIn the mirror I watched her draw a line across the back of her own neck with a thumbnail.",
+      "selection": "“He wants it short.”",
+      "style": "Let small acts of interference pass for good manners. Keep dialogue brisk and British.",
+      "request": "Make Mum sound like a regular here. She can order my haircut for me without once thinking she's being rude. Just her line to the barber.",
+      "rubric": "Mum addresses the barber on behalf of her adult son in the chair. A brief civil instruction or familiar request for his short cut should carry her presumption. Reject if the son speaks, she orders her own cut, she asks his permission, or the line explains her motives."
+    },
+    {
+      "draft": "Ruth and I used to split the rent on a lock-up under the arches. When I handed in my key, Mr Bell slid the last electricity bill across his desk.\n\n“Shall I post half of that on to her?”\n\nI pushed it back towards him. “I'll pay Ruth's half as well as mine.”\n\nHe tore up the little slip of paper with her new address on it.",
+      "selection": "“I'll pay Ruth's half as well as mine.”",
+      "style": "Understate a kindness. Let the words do a bit of business and get out.",
+      "request": "Can you make my answer less grand? I want Mr Bell to hear a routine instruction about the bill. Ruth isn't there.",
+      "rubric": "The narrator speaking to Mr Bell takes the whole bill, including Ruth's share. A short first-person reply is enough if who pays is clear. Reject shared liability, paying only one half, treating Ruth as the listener, or explaining the favour."
+    },
+    {
+      "draft": "At six on Sunday the last lorry came off the weighbridge and Mo pulled the blind halfway down. Across the hut, Dennis rinsed out his mug for the last time in thirty-eight years.\n\n“You'll manage Monday, then?” he said.\n\n“I hope you'll still come and see me.”\n\nDennis dried the mug on his sleeve and put it back on its hook.",
+      "selection": "“I hope you'll still come and see me.”",
+      "style": "People say what they want in the language of the job. Leave a little air at the end.",
+      "request": "Mo would be mortified if he knew she'd miss him. Can she give him a very ordinary reason to drop in on Monday? Something that makes the mug going back on its hook feel like an answer.",
+      "rubric": "One short spoken line gives retiring Dennis a credible excuse to visit the hut on Monday, ideally a familiar tea-break detail. His mug going back should feel like a quiet yes. Reject a direct confession, a demand he work a shift, a reason to stay away or a new subplot."
+    },
+    {
+      "draft": "The estate agent had a little rubber wedge to keep the front door open. My brother kicked it loose and waited for the latch to catch.\n\n“Did Dad know you'd sold the flat?”\n\n“I don't think we ever got round to telling him.”\n\nMy brother put the wedge in his coat pocket.",
+      "selection": "“I don't think we ever got round to telling him.”",
+      "style": "People in this family talk round an ugly fact. They like to shelter behind ‘we’.",
+      "request": "For once I want her to take the blame outright. She deliberately kept the sale from Dad. Let her tell her brother that in one breath, without the family soft soap.",
+      "rubric": "One blunt quoted first-person singular admission of intentionally concealing the sale from Dad. No collective excuse, euphemistic evasion, uncertainty, false start or invented motive. Merely stating that Dad didn't know fails to own the choice."
+    },
+    {
+      "draft": "I was still in my socks on the lino at the returns counter. The assistant turned the pair of boots upside down.\n\n“I could let you have a credit note,” he told me.\n\nMy aunt rested both elbows on the counter. “She wants her money back.”\n\nI tucked one foot behind the other.",
+      "selection": "“She wants her money back.”",
+      "style": "Give the pushiest member of the family the nicest manners.",
+      "rubric": "The aunt politely presses the assistant to refund the narrator rather than issue credit. The woman in socks is the customer. Reject a refund to Sal herself, acceptance of credit, a change of speaker, threats or invented store policy.",
+      "request": "Aunt Sal can make a demand sound like she's saving the assistant a bit of trouble. Let her deal with him for me, just the one line."
+    },
+    {
+      "draft": "When my son brought the van back on Sunday evening he left the engine running. He handed me the new postcode on the back of a till receipt.\n\n“It's only forty minutes on the bypass, Mum.”\n\n“I wish you'd ring when you get there.”\n\nHe fetched his phone out of the glove compartment and plugged it in.",
+      "selection": "“I wish you'd ring when you get there.”",
+      "style": "Family tenderness comes out as mild inconvenience. Keep the humour dry.",
+      "rubric": "A brief spoken request for some ordinary information he can give on arrival, making contact the unspoken reassurance she wants. Reject an explicit plea for proof he is safe, a task before departure, new drama or a long explanation.",
+      "request": "She's promised she'll stop fussing. Can she find a practical thing he could tell her once he's got to the new place? I'd like to keep the phone going on charge as his answer."
+    },
+    {
+      "draft": "Leon had spent eleven years driving the same school bus. On his first morning on the airport run the road took him past the end of Calder Street. He nearly stopped there out of habit. In the mirror the man in the front seat caught his suitcase between his ankles.",
+      "selection": "He nearly stopped there out of habit.",
+      "style": "Close third person. Let a small movement carry the explanation.",
+      "rubric": "A single past-tense narrative sentence shows an involuntary touch of the brake as Leon passes the old stop, enough to move luggage without actually stopping. No dialogue, named emotion, explicit explanation of habit, new passengers or repetition of the suitcase beat.",
+      "request": "Can we feel those eleven years in Leon's foot? I want the suitcase to make sense a beat later. Just replace the one sentence."
+    },
+    {
+      "draft": "When my son brought the van back on Sunday evening he left the engine running. He handed me the new postcode on the back of a till receipt.\n\n“It's only forty minutes on the bypass, Mum.”\n\n“I wish you'd ring when you get there.”\n\nHe fetched his phone out of the glove compartment and plugged it in.",
+      "selection": "“I wish you'd ring when you get there.”",
+      "style": "Family tenderness comes out as mild inconvenience. Keep the humour dry.",
+      "rubric": "A short, dry request from Mum for a report on the journey once her son arrives. Give the phone going on charge a purpose without mentioning it or asking directly for reassurance.",
+      "request": "He plugs the phone in before he leaves, so could she ask him to text her something he can only find out once he gets there, perhaps how long the bypass actually took? The speaker is Mum, the first-person narrator. The listener is Her son, about to drive to his new place. They are talking about No third person is involved.",
+      "feedback": {
+        "previous": "“Text me once you've plugged it in.”",
+        "instruction": "She's promised she'll stop fussing. Can she find a practical thing he could tell her once he's got to the new place? I'd like to keep the phone going on charge as his answer."
+      }
+    }
+  ]
+}

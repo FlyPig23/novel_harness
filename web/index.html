@@ -6,11 +6,11 @@
 <title>novel-harness</title>
 <style>
 :root {
-  --bg: #f6f5f1; --surface: #fcfcfb; --sunken: #efeee8; --line: #e1e0d9; --line-strong: #c3c2b7;
-  --text: #1b1b19; --secondary: #52514e; --muted: #898781;
-  --accent: #2a78d6; --accent-soft: #e3eefb; --good: #2f7d4f; --good-soft: #e2f1e7;
+  --bg: #f5f3eb; --surface: #fffef9; --sunken: #efeee8; --line: #dedfd5; --line-strong: #babeb3;
+  --text: #102e3a; --secondary: #405658; --muted: #5e6d6c;
+  --accent: #176d69; --accent-soft: #e4f1e9; --good: #2f7d4f; --good-soft: #e2f1e7;
   --warn: #9a5b00; --warn-soft: #fbefd9; --bad: #b3261e; --bad-soft: #fbe4e2;
-  --prose: "Songti SC", "Noto Serif SC", "Source Han Serif SC", serif;
+  --prose: Georgia, "Songti SC", "Noto Serif SC", "Source Han Serif SC", serif;
   --ui: -apple-system, "PingFang SC", "Noto Sans SC", system-ui, sans-serif;
   color-scheme: light;
 }
@@ -18,19 +18,21 @@
   :root {
     --bg: #141413; --surface: #1c1c1b; --sunken: #232321; --line: #2f2f2c; --line-strong: #45453f;
     --text: #f0efec; --secondary: #c3c2b7; --muted: #898781;
-    --accent: #5b9cf0; --accent-soft: #1c2b3f; --good: #6cc28f; --good-soft: #1a2e22;
+    --accent: #7dd5c9; --accent-soft: #183532; --good: #6cc28f; --good-soft: #1a2e22;
     --warn: #e0a94a; --warn-soft: #34291a; --bad: #f08a80; --bad-soft: #3a1f1d;
     color-scheme: dark;
   }
 }
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
+body { height: 100dvh; }
 body { background: var(--bg); color: var(--text); font: 14px/1.6 var(--ui); display: flex; flex-direction: column; }
 button, textarea, input, select { font: inherit; color: inherit; }
 button { cursor: pointer; border: 1px solid var(--line-strong); background: var(--surface); border-radius: 8px; padding: 6px 12px; }
 button:hover:not(:disabled) { border-color: var(--secondary); }
 button:disabled { opacity: .5; cursor: default; }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+@media (prefers-color-scheme: dark) { button.primary { color: #102e3a; } }
 button.ghost { border-color: transparent; background: transparent; color: var(--secondary); padding: 4px 8px; }
 button.ghost:hover:not(:disabled) { background: var(--sunken); border-color: transparent; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -42,6 +44,8 @@ header h1 { font-size: 16px; margin: 0; font-weight: 600; flex: none; max-width:
 header .meta { color: var(--muted); font-size: 13px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 header .status { margin-left: auto; flex: none; min-width: 0; max-width: 50%; display: flex; align-items: center; gap: 8px; color: var(--secondary); font-size: 13px; }
 .languages { flex: none; display: flex; align-items: center; gap: 8px; color: var(--secondary); font-size: 13px; }
+#workspaceToggle { display: none; color: var(--accent); padding: 4px 8px; }
+#workspaceToggle[aria-expanded="true"] .open-label, #workspaceToggle[aria-expanded="false"] .close-label { display: none; }
 .languages label { display: flex; align-items: center; gap: 6px; }
 .languages select, #uiLanguage { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--line-strong); border-radius: 8px; padding: 4px 8px; }
 #uiLanguage { color: var(--accent); border-color: transparent; }
@@ -100,6 +104,8 @@ main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1
 .assist .foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; font-size: 12px; color: var(--muted); }
 .assist .foot .count { flex: 1; min-width: 120px; }
 .assist .foot .count.over { color: var(--warn); }
+.careful, .paragraph-editor .careful { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--secondary); font-weight: 400; cursor: pointer; }
+.careful input, .assist .careful input { margin: 0; width: auto; }
 .quick button.on { border-color: var(--accent); color: var(--accent); }
 .prose.diff del { color: var(--bad); background: var(--bad-soft); }
 .prose.diff ins { color: var(--good); background: var(--good-soft); text-decoration: none; }
@@ -139,6 +145,13 @@ aside { display: flex; flex-direction: column; min-height: 0; background: var(--
 .plot-item .trail { margin-bottom: 0; }
 #readerStory details { margin-bottom: 16px; color: var(--secondary); font-size: 14px; }
 #readerStory summary { cursor: pointer; }
+#viewpointDialog { width: min(550px, calc(100vw - 24px)); color: var(--text); }
+#viewpointDialog label { display: block; margin: 12px 0 4px; font-weight: 600; }
+#viewpointDialog input, #viewpointDialog select { width: 100%; min-width: 0; padding: 9px; border: 1px solid var(--line); border-radius: 8px; color: var(--text); background: var(--surface); font: inherit; }
+#viewpointDialog .summary { max-height: 24vh; white-space: pre-wrap; overflow: auto; overflow-wrap: anywhere; margin: 6px 0; }
+#viewpointDialog .row { margin-top: 12px; flex-wrap: wrap; }
+#readerStory .view-note { padding: 8px 0; border-top: 1px solid var(--line); font-size: 14px; overflow-wrap: anywhere; }
+#readerStory .view-add { margin: 0 0 12px; }
 #readerActions { display: flex; gap: 5px; flex-wrap: wrap; }
 #reader .head { z-index: 2; }
 .item .row .grow { flex: 1; }
@@ -212,9 +225,49 @@ dialog .summary { color: var(--secondary); font-size: 13px; background: var(--su
 .paragraph-editor label { display: block; font-weight: 600; }
 .paragraph-editor textarea { width: 100%; resize: vertical; border-radius: 6px; border: 1px solid var(--line-strong); background: var(--surface); padding: 8px; }
 .editor-bar { margin-top: 6px; }
+.edit-request { flex: 1 1 180px; min-width: 0; padding: 6px 8px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--surface); color: inherit; }
+.edit-preview { border-left: 3px solid var(--accent); padding: 5px 10px; margin: 10px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+#originalDialog, #voiceDialog { width: min(590px, calc(100vw - 24px)); color: var(--text); }
+#originalDialog select { max-width: 100%; min-width: 0; padding: 6px; color: var(--text); background: var(--surface); }
+#originalDialog .prose { max-height: 38vh; overflow: auto; margin: 10px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+#originalDialog .body, #voiceDialog .body { padding: 12px 18px 18px; }
+#voiceDialog details { border-top: 1px solid var(--line); padding-top: 10px; margin: 10px 0; }
+#voiceDialog summary { cursor: pointer; color: var(--accent); }
+#voiceDialog label { display: block; margin: 8px 0 3px; font-weight: 600; }
+.review-line { display: block; margin: 8px 0; cursor: pointer; }
+.review-line ins, .review-line del { display: block; font: 16px/1.6 var(--prose); white-space: pre-wrap; overflow-wrap: anywhere; }
+.review-line ins { text-decoration: none; color: var(--good); }
+.review-line del { color: var(--secondary); }
+.review-line:has(input:not(:checked)) del { text-decoration: none; }
+.review-line:has(input:checked) del { text-decoration: line-through; }
+.review-line:has(input:not(:checked)) ins { color: var(--secondary); text-decoration: line-through; }
+.review-parts { max-height: 35vh; overflow-y: auto; }
+.review-text { font: 16px/1.7 var(--prose); }
+#voiceDialog textarea, .edit-preview textarea, .review-text { display: block; width: 100%; background: var(--surface); border: 1px solid var(--line-strong); border-radius: 7px; resize: vertical; padding: 7px 9px; }
+.edit-preview textarea { font: 16px/1.65 var(--prose); }
+.edit-preview textarea.edit-request { field-sizing: content; min-height: 2.5em; max-height: 6.5em; font: 15px/1.45 var(--ui); resize: vertical; }
+.edit-preview .put-words { white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
+.edit-preview .read-through { margin: 6px 0; white-space: normal; }
+.read-through summary { width: fit-content; color: var(--accent); cursor: pointer; font: 14px/1.7 var(--ui); }
+.read-through .passage { margin: 4px 0; padding: 10px 12px; border-left: 2px solid var(--accent); background: var(--sunken); font: 17px/1.7 var(--prose); white-space: pre-wrap; overflow-wrap: anywhere; }
+.read-through mark { background: var(--accent-soft); color: var(--text); border-bottom: 1px solid var(--accent); }
+.read-through.show-source mark { background: var(--warn-soft); border-color: var(--warn); }
+.edit-preview del { display: block; color: var(--secondary); margin: 5px 0; }
+.edit-warning { margin: 5px 0; color: var(--warn); font-size: 13px; }
+.edit-preview .editor-bar { white-space: normal; }
+.edit-references { margin-top: 8px; color: var(--secondary); white-space: normal; }
+.edit-references summary { cursor: pointer; width: fit-content; color: var(--accent); }
+.edit-references label { display: block; margin-top: 6px; }
+.edit-references .note-source { margin: 4px 0; max-height: 8em; min-height: 3em; resize: vertical; color: inherit; }
+.edit-roles .role-fields { display: grid; gap: 4px 8px; grid-template-columns: repeat(auto-fit, minmax(min(138px, 100%), 1fr)); }
+.edit-roles input { width: 100%; min-width: 0; border-radius: 6px; padding: 6px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--text); font: 16px var(--ui); display: block; }
+.edit-roles .add-roles { margin-top: 8px; }
+.edit-references .pick-note { max-width: 100%; white-space: normal; }
+.edit-preview .add-correction { max-width: 100%; white-space: normal; overflow-wrap: anywhere; text-align: left; }
 .editor-bar .edit-timing { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 400; color: var(--secondary); }
 .reader-delete { flex: none; border-top: 1px solid var(--line); padding: 8px 20px; }
 .reader-delete button { color: var(--bad); }
+#readerAnnotate { color: var(--accent); margin-right: auto; }
 #readerNote:not(:empty) { padding: 8px 20px; border-top: 1px solid var(--line); }
 
 html[lang="en"] .tabs button { font-size: 13px; padding: 6px 8px; }
@@ -224,18 +277,34 @@ html[lang="en"] .tag { white-space: normal; }
 .composer #input, .chat, aside { min-width: 0; }
 @media (max-width: 575px) {
   header { flex-wrap: wrap; gap: 3px 12px; }
-  header .languages { flex-basis: 100%; justify-content: space-between; }
+  header .languages { flex-basis: 100%; justify-content: space-between; gap: 5px; }
+  header .languages button { white-space: nowrap; }
+  header .languages label span { position: absolute; clip-path: inset(50%); height: 1px; width: 1px; overflow: hidden; }
+  .languages select, #workspaceToggle, #uiLanguage { padding: 4px 6px; }
+  .assist .foot { gap: 6px; }
+  .assist .foot button { padding: 6px 8px; }
+  #log .edit-preview { padding: 3px 6px; }
+  #log .edit-preview textarea { font-size: 16px; }
+  .composer input, .composer textarea { font-size: 16px; }
   header h1, header .status { max-width: 48%; }
   .tabs button, html[lang="en"] .tabs button { padding: 4px 6px; }
-  .composer #input { font-size: 14px; }
+  .composer #input { font-size: 16px; }
   .quick button { font-size: 12px; padding: 3px 8px; }
   .quick select { max-width: 70%; }
   .plot-controls .time-slice { flex-wrap: wrap; }
   .mem-line { flex-wrap: wrap; }
 }
 @media (max-width: 900px) {
-  main { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) 40vh; }
-  main:has(.plot-controls) { grid-template-rows: minmax(0, 1fr) 60%; }
+  main { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr); }
+  #workspaceToggle { display: block; }
+  body:has(#workspaceToggle[aria-expanded="true"]) .chat, body:has(#workspaceToggle[aria-expanded="false"]) aside { display: none; }
+  .composer { max-height: 54dvh; }
+  #log { padding: 12px 0; }
+  .quick { flex-wrap: nowrap; overflow-x: auto; padding: 3px 0; }
+  .quick button { flex: none; }
+  .quick select { flex-shrink: 0; }
+  .assist .foot .count { min-width: 56px; }
+  .composer:has(.assist:not([hidden])) #discussionHint { display: none; }
   .plot-controls { position: static; }
   .chat { border-right: none; border-bottom: 1px solid var(--line); }
   .msg, .composer { padding-left: 16px; padding-right: 16px; }
@@ -243,8 +312,69 @@ html[lang="en"] .tag { white-space: normal; }
   header .meta { display: none; }
   .assist textarea { height: 110px; min-height: 96px; max-height: 24vh; }
   .assist .hint { line-height: 1.45; }
+  /* Leave the follow-up field and its action on the same line on phones. */
+  #log .edit-preview .edit-request { flex: 1 1 100px; font-size: 16px; }
+  #log .edit-preview .candidate:not(:focus) { max-height: 4.6em; }
+  #log .edit-preview .refine { flex: none; }
+  #log .edit-preview .editor-hint { flex-basis: 100%; }
+  #log:has(.edit-preview .refine:not([hidden])) + .composer .assist textarea:not(:focus) { min-height: 68px; height: 76px; }
 }
 @media (max-height: 550px) { .plot-controls { position: static; } }
+#attachment { max-width: 760px; margin: 0 auto 8px; background:var(--accent-soft); border-radius:8px; padding:6px 10px; }
+#attachment:not([hidden]) { display:flex; gap:8px; align-items:baseline; }
+#attachment details { min-width:0; flex:1; }
+#attachment summary, .excerpt summary { cursor:pointer; color:var(--accent); font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#attachment .prose, .excerpt .prose { overflow:auto; max-height:25vh; overflow-wrap:anywhere; }
+#discussionHint { color:var(--secondary); }
+.first-page { padding:clamp(22px,4vw,40px); position:relative; }
+.first-page::before { content:""; position:absolute; right:8%; top:0; width:19px; height:32px; background:#b55539; clip-path:polygon(0 0,100% 0,100% 100%,50% 75%,0 100%); }
+.first-page h2 { font:normal clamp(24px,3.4vw,35px)/1.3 var(--prose); margin:9px 0 13px; }
+.first-page .label { color:var(--accent); font-weight:600; letter-spacing:1.5px; text-transform:uppercase; }
+.first-page .info { font-size:15px; line-height:1.8; }
+.first-page .editor-bar { margin:21px 0 0; gap:10px; }
+.idea { border-top:1px solid var(--line); margin-top:25px; padding-top:21px; }
+.idea button { background:transparent; text-align:left; font:17px/1.65 var(--prose); border:0; padding:2px 0; }
+.idea button:hover { color:var(--accent); text-decoration:underline; text-underline-offset:5px; }
+#log:has(.first-page):not(:has(.msg + .msg)) { padding-top:clamp(14px,9vh,100px); }
+aside .empty { line-height:1.8; padding:36px 18px; }
+.review-line { padding:10px; background:var(--bg); border-radius:7px; }
+.review-line input { accent-color:var(--accent); margin:0 8px 0 0; }
+.review-line .edit-warning:empty { display:none; }
+.card .label { overflow-wrap:anywhere; }
+@media(max-width:720px) {
+ #log:has(.first-page):not(:has(.msg + .msg)) { padding-top:14px; }
+ .first-page .editor-bar { gap:6px; }
+ .first-page .editor-bar button { font-size:13px; padding:7px 9px; }
+ .idea { padding-top:14px; margin-top:15px; }
+ .idea button { font-size:16px; }
+ .first-page .info { font-size:14px; }
+}
+.enlarge-review { margin:8px 0; }
+.review-dialog { width:min(1100px,calc(100vw - 28px)); color:var(--text); max-height:92dvh; }
+.review-content { display:grid; gap:14px; }
+.review-content .review-source,.review-current { min-width:0; }
+.review-content summary { cursor:pointer; color:var(--accent); margin-top:10px; font-size:14px; }
+.review-content .review-text { margin-top:6px; }
+.review-dialog .review-content { padding:0 22px 22px; }
+.review-dialog .review-parts { max-height:none; }
+.review-dialog .review-text { min-height:34vh; font-size:17px; }
+.review-dialog .head { z-index:2; }
+.review-dialog .editor-bar button { padding:6px 10px; font-size:14px; }
+.review-dialog .review-line { padding:13px 15px; margin-bottom:12px; }
+.review-dialog .review-line del, .review-dialog .review-line ins { margin:5px 0; }
+.review-dialog .review-line:has(input:not(:checked)) del { color:var(--text); }
+@media(min-width:840px) {
+ .review-dialog .review-content { grid-template-columns:1fr 1fr; align-items:start; gap:28px; padding-top:18px; }
+ .review-dialog .review-current { position:sticky; top:76px; }
+ .review-dialog .review-text { height:52dvh; }
+}
+@media(max-width:839px) {
+ .review-dialog .review-content { padding:12px; }
+ .review-dialog .head { padding:10px 13px; }
+ .review-dialog .review-line { padding:10px; }
+}
+.preview-progress { position:sticky; bottom:0; padding:8px; border:1px solid var(--line); background:var(--surface); border-radius:7px; z-index:1; }
+.stop-preview { color:var(--bad); }
 </style>
 </head>
 <body>
@@ -261,6 +391,7 @@ html[lang="en"] .tag { white-space: normal; }
         <option value="en" lang="en">English</option>
       </select>
     </label>
+    <button type="button" id="workspaceToggle" aria-expanded="false" aria-controls="workspace"><span class="open-label" data-en="Book &amp; notes">书稿和笔记</span><span class="close-label" data-en="Back to writing">回到写作</span></button>
     <button type="button" id="uiLanguage" lang="en">English</button>
   </div>
 </header>
@@ -270,37 +401,53 @@ html[lang="en"] .tag { white-space: normal; }
     <div id="log" aria-live="polite"></div>
     <div class="composer">
       <div id="assist" class="assist" hidden>
-        <div class="hint" data-en="Paste your scene or outline. Polish edits the prose, Expand develops your outline, and Keep as written preserves the text while updating memory.">把你自己写的这一场贴在这里，或者只写框架（要点，加上已经写好的句子和对话）。润色：只改文字，不改内容。扩写：照框架写开，不加新的情节。原样收下：一个字不改，只记下人物、悬念和事实。</div>
+        <div class="hint" data-en="Try an edit, polish or expand. Only Keep as written saves this draft as a scene.">选段试改、润色、扩写都可以先看结果。点「原样收下」才把草稿存为一场。</div>
         <div id="draftSubmitted" class="submitted" role="status" hidden></div>
         <textarea id="draft" rows="7" aria-label="你写的这一场，或者这一场的框架" data-en-label="Your scene or outline" data-en-placeholder="Paste a scene or outline" placeholder="你写的这一场，或者这一场的框架"></textarea>
-        <input id="assistNote" type="text" aria-label="对这一次润色或扩写的要求" data-en-label="Instructions for this edit" data-en-placeholder="Optional instructions, e.g. Shorten the dialogue" placeholder="对这一次润色或扩写的要求，可以不写。比如“对话再短一点”">
+        <input id="assistNote" type="text" aria-label="对这一次润色或扩写的要求" data-en-label="Instructions for this edit" data-en-placeholder="Select text for a preview, or try “Only edit paragraph 2”" placeholder="选中文字后写下要求，或输入「只改第二段第一句，简短些」">
         <div class="foot">
           <span id="draftCount" class="count">0 字</span>
-          <button type="button" data-assist="polish" data-busy data-en="Polish">润色</button>
-          <button type="button" data-assist="expand" data-busy data-en="Expand">扩写</button>
+          <button type="button" id="originals" class="ghost" aria-haspopup="dialog" data-en="Saved originals">原稿备份</button>
+          <button type="button" id="discussDraft" data-busy data-en="Discuss selection">讨论选段</button>
+          <label class="careful"><input type="checkbox" id="draftCareful"><span data-en="Slower edit">选段慢改</span></label>
+          <button type="button" id="previewDraft" data-busy data-en="Preview edit">先试改</button>
+          <button type="button" data-assist="polish" data-busy data-en="Try polish">试润色</button>
+          <button type="button" data-assist="expand" data-busy data-en="Try expansion">试扩写</button>
           <button type="button" data-assist="keep" data-busy data-en="Keep as written">原样收下</button>
         </div>
       </div>
+      <div id="attachment" hidden>
+        <details><summary id="attachmentSummary"></summary><div id="attachmentText" class="prose"></div></details>
+        <button id="detach" type="button" class="ghost small" data-busy data-en="Remove">移除</button>
+      </div>
+      <div id="attachmentStatus" class="input-note" role="alert" hidden></div>
       <form id="form">
         <textarea id="input" rows="1" aria-label="输入下一场的方向或提问" data-en-label="Describe a scene or ask a question" data-en-placeholder="Next scene or question?" placeholder="这一场的方向，比如“让林晚去灯塔”；以问号结尾是提问"></textarea>
         <button class="primary" id="send" type="submit" data-en="Send">发送</button>
       </form>
       <div id="inputNote" class="input-note" hidden></div>
+      <div id="discussionHint" class="input-note" role="status" hidden data-en="Discussing only. Enter sends a follow-up. To write, enter your chosen direction and click Next scene.">讨论中，回车只追问，不改书稿。决定动笔时，输入选好的方向，点「写下一场」。</div>
       <div class="quick">
-        <button type="button" data-cmd="/next" data-en="Next scene">写下一场</button>
+        <button type="button" id="discussToggle" data-en="Discuss" aria-pressed="false" aria-controls="discussionHint">先讨论</button>
         <button type="button" id="assistToggle" aria-expanded="false" aria-controls="assist" disabled data-en="Write my own">我来写这一场</button>
+        <button type="button" data-cmd="/ask" data-en="Ask the book">查书稿</button>
+        <button type="button" id="voiceToggle" data-en="Book voice">本书写法</button>
         <select id="recoverDraft" aria-label="恢复未提交的草稿" data-en-label="Recover an unsent draft" hidden></select>
+        <button type="button" data-cmd="/next" data-en="Next scene">写下一场</button>
         <button type="button" data-cmd="/rewrite" data-en="Rewrite last scene">重写最后一场</button>
         <button type="button" data-cmd="/undo" data-en="Undo last scene">撤回最后一场</button>
         <button type="button" data-cmd="/help" data-en="Help">帮助</button>
       </div>
     </div>
   </section>
-  <aside>
+  <aside id="workspace">
     <div class="tabs" role="tablist" id="tabs"></div>
     <div class="pane" id="pane"></div>
   </aside>
 </main>
+<dialog id="viewpointDialog" aria-labelledby="viewHeading"></dialog>
+<dialog id="originalDialog" aria-labelledby="originalHeading"></dialog>
+<dialog id="voiceDialog" aria-labelledby="voiceHeading"></dialog>
 <dialog id="reader" aria-labelledby="readerTitle">
   <div class="head"><h2 id="readerTitle"></h2><span class="spacer"></span><span id="readerActions"></span><button type="button" id="readerLanguage" class="ghost small" lang="en">English</button><button class="ghost" id="readerClose" aria-label="关闭" data-en-label="Close" data-en="Close">关闭</button></div>
   <div class="reader-search">
@@ -312,6 +459,7 @@ html[lang="en"] .tag { white-space: normal; }
     <div class="summary" id="readerSummary"></div><div id="readerStory"></div><div id="readerText"></div>
   </div>
   <div class="reader-delete">
+    <button type="button" class="small" id="readerAnnotate" hidden data-en="Note selection">标注选区</button>
     <button type="button" id="readerRemove" data-en="Delete this scene">只删本场</button><button type="button" id="readerTruncate" data-en="Delete through end">从本场删到书末</button>
   </div>
   <div id="readerNote" role="status" aria-live="polite"></div>
@@ -332,11 +480,11 @@ class DraftStore {
     return null;
   }
   backupKey(record) { return this.key + ':' + record.slot; }
-  save(draft, note) {
+  save(draft, note, asCopy = false) {
     if (!draft && !note) { this.clear(this.current); return; }
     const previous = this.current;
     // 复制标签页可能连 sessionStorage 也复制了。对方已改过这份稿时另存一份。
-    const reuse = previous && this.read('localStorage', this.backupKey(previous))?.revision === previous.revision;
+    const reuse = !asCopy && previous && this.read('localStorage', this.backupKey(previous))?.revision === previous.revision;
     this.current = { slot: reuse ? previous.slot : crypto.randomUUID(), revision: crypto.randomUUID(), draft, note };
     const raw = JSON.stringify(this.current);
     try { sessionStorage.setItem(this.key, raw); } catch {}
@@ -364,6 +512,20 @@ class DraftStore {
     } catch {}
     return copies;
   }
+  backedUp(record) {
+    if (!record) return false;
+    const copy = this.read('localStorage', this.backupKey(record));
+    return copy?.revision === record.revision && copy.draft === record.draft && copy.note === record.note;
+  }
+  // Start a different draft while the first scene is being indexed. Its
+  // backup must outlive a disconnect, refresh or failure to extract facts.
+  startNext(snapshot) {
+    if (!snapshot || this.current?.revision !== snapshot.revision || !this.current.submitted ||
+        !this.backedUp(snapshot) || !this.read('localStorage', this.backupKey(snapshot))?.submitted) return false;
+    try { sessionStorage.removeItem(this.key); } catch { return false; }
+    this.current = null;
+    return true;
+  }
   recover(copy) {
     this.current = copy;
     try { sessionStorage.setItem(this.key, JSON.stringify(copy)); } catch {}
@@ -371,7 +533,16 @@ class DraftStore {
   // 在这份记录上记下“已经提交过”（submitted 是 { mode, at }），传 null 是去掉。还是同一份稿，不换 revision；
   // 作者再改稿时 save() 存的是新的一份，记号自然就没了。本地备份被别的标签页换成了别的版本时不去盖它。
   mark(record, submitted) {
-    if (!record || this.current?.revision !== record.revision) return;
+    if (!record) return;
+    if (this.current?.revision !== record.revision) {
+      // A definite rejection belongs to the submitted copy, even when the
+      // author has already started their next scene. Don't touch newer edits.
+      if (!submitted && this.backedUp(record)) {
+        const { submitted: ignored, ...draft } = record;
+        try { localStorage.setItem(this.backupKey(record), JSON.stringify(draft)); } catch {}
+      }
+      return;
+    }
     const { submitted: old, ...rest } = this.current;
     this.current = submitted ? { ...rest, submitted } : rest;
     const raw = JSON.stringify(this.current);
@@ -388,6 +559,45 @@ class DraftStore {
 // through these functions. Prose, quotations, names and user inputs stay verbatim.
 let uiLang = 'zh';
 let uiPreference = null;
+const discussionUI = { active: false, turns: [], excerpt: '' };
+function discussionTarget(source, from, to, bookId) {
+  const slice = from === to ? source : source.slice(from, to);
+  const body = slice.trim();
+  if (!body || /[\r\n]/.test(body)) return;
+  const start = (from === to ? 0 : from) + slice.indexOf(body);
+  return { source, start, end: start + body.length, bookId };
+}
+function attachExcerpt(excerpt = '', target) {
+  discussionUI.excerpt = excerpt;
+  // Keep this snapshot in the tab only. The discussion receives just the excerpt.
+  discussionUI.target = target;
+  $('attachment').hidden = !excerpt;
+  $('attachmentText').textContent = excerpt;
+  $('attachmentStatus').hidden = true;
+  if (excerpt) liveText($('attachmentSummary'), () => ui(
+    `讨论引用 · ${excerpt.length} 字 · ${excerpt.slice(0, 40)}`, `Discussing · ${excerpt.length} chars · ${excerpt.slice(0, 40)}`));
+  else liveText($('attachmentSummary'), () => '');
+}
+function stageOpenQuestion(text) {
+  if (busy || otherBook || !book || !text.trim()) return;
+  const current = docDrafts.focus ?? book.focus ?? '';
+  const note = book.language === 'en' ? 'Unverified question to revisit — ' + text : '待核对的问题　' + text;
+  if (!current.includes(note)) setDocDraft('focus', current ? current + '\n' + note : note);
+  openDocs('focus');
+}
+function showDiscussion(active) {
+  discussionUI.active = active;
+  if (!active) { discussionUI.turns.length = 0; attachExcerpt(); }
+  const toggle = $('discussToggle');
+  $('send').textContent = active ? ui('讨论', 'Discuss') : ui('发送', 'Send');
+  toggle.textContent = active ? ui('结束讨论', 'End discussion') : ui('先讨论', 'Discuss');
+  toggle.classList.toggle('on', active);
+  toggle.setAttribute('aria-pressed', String(active));
+  $('discussionHint').hidden = !active;
+  if (active) input.placeholder = ui('聊聊这场戏，或试写几句…', 'Talk through a scene or try a line…');
+  else input.placeholder = ui(input.dataset.zhPlaceholder, input.dataset.enPlaceholder);
+  lengthNote();
+}
 function ui(zh, en) { return uiLang === 'en' ? en : zh; }
 function initialLanguage() {
   try {
@@ -461,12 +671,14 @@ function notice(data, field = 'error') {
 }
 function responseError(data, fallback) {
   const render = () => notice(data) ?? fallback;
-  return Object.assign(new Error(render()), { render });
+  return Object.assign(new Error(render()), { render, retryQuick: data?.retryQuick === true });
 }
 function uiFailure(zh, en) {
   return Object.assign(new Error(ui(zh, en)), { render: () => ui(zh, en) });
 }
-function failureMessage(e) { return e.render?.() ?? e.message; }
+function failureMessage(e) {
+  return e.name === 'AbortError' ? ui('已停止，原稿未变。', 'Stopped. Your text is unchanged.') : e.render?.() ?? e.message;
+}
 function refreshLabels(root) {
   for (const n of root.querySelectorAll('[data-ui-text]')) {
     const label = liveLabels.get(n);
@@ -500,6 +712,7 @@ function setInterface(language) {
   fullQuery.placeholder = ui('输入书中原句或关键词', 'Exact text or keywords');
   fullQuery.setAttribute('aria-label', ui('搜索全文', 'Search book'));
   fullSearch.querySelector('button').textContent = ui('搜索全文', 'Search book');
+  if (discussionUI.active) showDiscussion(true);
   updateRecovery();
   updateSubmitted();
   countDraft();
@@ -541,6 +754,8 @@ async function changeLanguage(language) {
 }
 const ONLINE_HELP = `Describe the next scene to draft it. End a question with “?” to ask about the book.
 
+/discuss request      Talk through an idea. Follow-ups stay out of the book.
+/end                  End the discussion
 /next [direction]     Write the next scene
 /rewrite [direction]  Rewrite the last scene
 /undo                 Move the last scene to trash/
@@ -1081,7 +1296,7 @@ function drawPane() {
       refreshLabels(fullSearch);
       pane.replaceChildren(fullSearch, sceneList);
     }
-    if (!st.scenes.length) return sceneList.replaceChildren(el('div', { class: 'empty' }, ui('还没有任何一场。输入方向就能写第一场。', 'No scenes yet. Enter a direction to draft your first scene.')));
+    if (!st.scenes.length) return sceneList.replaceChildren(el('div', { class: 'empty' }, ui('你收下的正文会出现在这里。点开一场就能回读、改段落或删掉后文。', 'Saved scenes appear here. Open one to read, edit a paragraph or remove later scenes.')));
     const stats = book.acceptance;
     const adoption = stats?.generated ? [el('details', { class: 'pane-hint' },
       el('summary', {}, ui('作者采纳 ', 'Accepted · ') + stats.accepted + ui(' 场 · 五场后仍保留 ', ' · Kept after five scenes · ') + stats.retained + ui(' 场', '')),
@@ -1124,6 +1339,11 @@ function drawPane() {
   } else if (tab === 'facts') {
     pane.replaceChildren(...[
       recordNoteEl('fact'),
+      ...st.scenes.slice().reverse().flatMap(s => (s.knowledgeChecks ?? []).map(c =>
+        el('div', { class: 'item' },
+          el('div', { class: 'sub' }, ui(`第 ${s.index} 场 · ${c.holder}`, `Scene ${s.index} · ${c.holder}`)),
+          el('div', { class: 'text' }, c.detached ? ui('原文已改，批注暂停使用', 'Passage changed, note paused') : c.note || ui('人物是否已知情？', 'Has this character learned something?')),
+          el('button', { type: 'button', class: 'small ghost', onclick: () => openScene(s.index) }, ui('对照原文', 'Check passage'))))),
       st.entityLinks?.length ? el('details', { class: 'item' },
         el('summary', {}, ui('地点与物件别名 · ', 'Place and object aliases · ') + st.entityLinks.length),
         ...st.entityLinks.map((e) => evidenceLink(e.origin, e.evidence, e.name + ' / ' + e.alias))) : null,
@@ -1132,7 +1352,7 @@ function drawPane() {
         el('div', { class: 'row' }, el('span', { class: 'sub grow' }, ui('第 ', 'Scene ') + f.scene + ui(' 场 · ', ' · ') + factCaption(f, book.factLabels?.[st.facts.length - 1 - i] ?? ui('旧记录', 'Legacy record'))), removeButton('fact', f)),
         el('div', { class: 'text' }, f.text), evidenceLink(f.origin, f.evidence),
         f.until ? evidenceLink(f.until, f.until.evidence, ui('变更', 'Change')) : null))
-        : [el('div', { class: 'empty' }, ui('还没有事实或人物认知记录。', 'No facts or character knowledge yet.'))]),
+        : st.scenes.some(s => s.knowledgeChecks?.length) ? [] : [el('div', { class: 'empty' }, ui('还没有事实或人物认知记录。', 'No facts or character knowledge yet.'))]),
       removedList('fact'),
     ].filter(Boolean));
   } else if (tab === 'relations') {
@@ -1562,11 +1782,17 @@ async function saveDoc(which, ta, note, button, base) {
   }
 }
 
+function showWorkspace(open) {
+  $('workspaceToggle').setAttribute('aria-expanded', String(open));
+}
+$('workspaceToggle').addEventListener('click', () => showWorkspace($('workspaceToggle').getAttribute('aria-expanded') !== 'true'));
+
 function openDocs(which = 'intent', focus = true) {
   tab = 'docs';
   renderTabs();
   renderPane();
   if (!focus) return;
+  showWorkspace(true);
   const ta = $(`doc-${which}`);
   ta.scrollIntoView({ block: 'nearest' });
   ta.focus();
@@ -1574,7 +1800,7 @@ function openDocs(which = 'intent', focus = true) {
 
 window.addEventListener('beforeunload', (e) => {
   if (!book) return;
-  if (readerView?.pending || paragraphDirty() || ['intent', 'genre', 'focus', 'relations', 'lore'].some((w) => docDrafts[w] !== null && docDrafts[w] !== (book[w] ?? ''))) e.preventDefault();
+  if ($('viewpointDialog').open || voiceDirty() || readerView?.pending || paragraphDirty() || ['intent', 'genre', 'focus', 'relations', 'lore'].some((w) => docDrafts[w] !== null && docDrafts[w] !== (book[w] ?? ''))) e.preventDefault();
 });
 
 function sceneTarget(scene) { return { index: scene.index, revision: scene.revision ?? scene.createdAt }; }
@@ -1728,6 +1954,119 @@ function showEvidence(origin) {
   showHit(0);
 }
 
+function inReaderText() {
+  const selection = window.getSelection();
+  return selection && !selection.isCollapsed && $('readerText').contains(selection.anchorNode)
+    && $('readerText').contains(selection.focusNode);
+}
+function updateAnnotationButton() {
+  $('readerAnnotate').hidden = !readerView?.meta.contentHash || !!readerView.edit || !inReaderText();
+}
+document.addEventListener('selectionchange', updateAnnotationButton);
+$('readerAnnotate').onmousedown = e => e.preventDefault();
+$('readerAnnotate').onclick = () => {
+  if (readerView && inReaderText()) viewNoteDialog(readerView);
+};
+
+function viewChoices(view) {
+  const choices = [];
+  const selection = window.getSelection();
+  let matched = false;
+  for (const p of view.paragraphs) {
+    if (selection?.rangeCount && !selection.isCollapsed) {
+      const range = selection.getRangeAt(0);
+      if (p.prose.contains(range.commonAncestorContainer) && range.toString().trim() && range.toString().length <= 280) {
+        const prefix = range.cloneRange();
+        prefix.selectNodeContents(p.prose);
+        prefix.setEnd(range.startContainer, range.startOffset);
+        matched = true;
+        choices.unshift({ start: p.start + prefix.toString().length, evidence: range.toString(), label: ui('当前选区', 'Selected text') });
+      }
+    }
+    let i = 0;
+    while (i < p.original.length) {
+      let end = Math.min(i + 280, p.original.length);
+      if (end < p.original.length && /[\uD800-\uDBFF]/u.test(p.original[end - 1])) end--;
+      const evidence = p.original.slice(i, end);
+      if (evidence.trim()) choices.push({ start: p.start + i, evidence, label: ui(`第 ${p.number} 段`, `¶${p.number}`) });
+      i = end;
+    }
+  }
+  if (inReaderText() && !matched) {
+    readerNote(() => ui('请在同一段内选中最多 280 字。', 'Select up to 280 characters in a single paragraph.'), true);
+    return [];
+  }
+  return choices;
+}
+
+function viewNoteDialog(view, slot) {
+  if (!view || view !== readerView || busy || view.pending || view.edit || otherBook) return;
+  const current = view.meta.knowledgeChecks?.[slot];
+  const choices = current ? [{ start: current.origin.start, evidence: current.evidence }] : viewChoices(view);
+  if (!choices.length) return;
+  const dialog = $('viewpointDialog');
+  const holder = el('input', { id: 'viewHolder', list: 'viewNames', maxlength: 80, autocomplete: 'off',
+    disabled: !!current, value: current?.holder ?? '', placeholder: ui('人物姓名', 'Character name') });
+  const names = el('datalist', { id: 'viewNames' }, book.state.characters.map(c => el('option', { value: c.name })));
+  const select = el('select', { id: 'viewChoice', 'aria-label': ui('原文出处', 'Source passage') },
+    choices.map((p, i) => el('option', { value: i }, (p.label ?? '') + ' · ' + p.evidence.slice(0, 48))));
+  const quote = el('div', { class: 'summary' }, choices[0].evidence);
+  select.onchange = () => { quote.textContent = choices[select.selectedIndex].evidence; };
+  const note = el('input', { id: 'viewNote', maxlength: 180, autocomplete: 'off', value: current?.note ?? '', readOnly: current?.detached,
+    placeholder: ui('例如，知道信已寄出，还不知道收信人是谁。', 'For example, she knows the letter was sent, but not to whom.') });
+  const status = el('div', { class: 'info', role: 'status', 'aria-live': 'polite' });
+  const cancel = el('button', { type: 'button', class: 'ghost small', onclick: () => dialog.close() }, ui('取消', 'Cancel'));
+  const save = el('button', { type: 'button', id: 'viewSave', class: 'primary', onclick: () => commit(note.value.trim()) }, ui('保存批注', 'Save note'));
+  const remove = el('button', { type: 'button', id: 'viewRemove', class: 'ghost small', onclick: () => {
+    if (confirm(ui('清除这条批注？原文不变。', 'Clear this note? The passage stays intact.'))) commit('');
+  } }, ui('清除批注', 'Clear note'));
+  const sync = () => {
+    cancel.disabled = remove.disabled = view.pending;
+    save.disabled = view.pending || !holder.value.trim() || !note.value.trim() || note.value.trim() === current?.note;
+  };
+  async function commit(value) {
+    if (view.pending || busy || view !== readerView || otherBook) return;
+    const { start, evidence } = choices[select.selectedIndex];
+    view.pending = true;
+    holder.disabled = note.disabled = select.disabled = true;
+    sync();
+    updateReaderControls();
+    try {
+      const res = await post('/api/viewpoint', { ...sceneTarget(view.meta), slot, start, evidence, holder: holder.value.trim(),
+        note: value, previous: current?.note ?? null });
+      const data = await res.json();
+      if (!res.ok) throw responseError(data, ui('批注没有保存。', 'Could not save this note.'));
+      view.meta.knowledgeChecks = data.checks;
+      dialog.close();
+      $('readerStory').replaceChildren(...sceneStory(view.meta));
+      readerNote(() => value ? ui('已保存到人物认知，正文未改。', 'Saved to character knowledge. The manuscript is unchanged.') : ui('已清除批注。', 'Note cleared.'));
+      await refresh();
+    } catch (e) {
+      status.textContent = failureMessage(e);
+    } finally {
+      view.pending = false;
+      holder.disabled = !!current;
+      note.disabled = select.disabled = false;
+      sync();
+      updateReaderControls();
+    }
+  }
+  holder.oninput = note.oninput = sync;
+  dialog.oncancel = e => { if (view.pending) e.preventDefault(); };
+  dialog.replaceChildren(el('div', { class: 'head' }, el('h2', { id: 'viewHeading' }, ui(`第 ${view.index} 场 · 人物认知`, `Scene ${view.index} · Character knowledge`)),
+    el('span', { class: 'spacer' }), cancel),
+    el('div', { class: 'body' }, current ? null : select, quote,
+      el('div', { class: 'info' }, current?.detached
+        ? ui('引文已变动，批注已暂停。可复制内容，回到新段落重新标注。', 'The passage changed. This note is paused. Copy it to a new passage to use it again.')
+        : ui('这句批注只说明人物在这场的认知。写后文时可供参考，回看更早的场次时隐藏。', 'This note records one character’s perspective. It can guide later scenes and stays out of earlier ones.')),
+      el('label', { for: 'viewHolder' }, ui('人物', 'Character')), holder, names,
+      el('label', { for: 'viewNote' }, ui('此时知道什么，哪些还不知道？', 'What do they know or still not know?')), note,
+      status, el('div', { class: 'row' }, current?.note ? remove : null, current?.detached ? null : save)));
+  sync();
+  dialog.showModal();
+  (current ? note : holder).focus();
+}
+
 function sceneStory(meta) {
   const lines = [];
   if (meta.turn) {
@@ -1750,7 +2089,18 @@ function sceneStory(meta) {
       correction ? evidenceLink(correction.origin, correction.evidence, ui('推翻', 'Retraction')) : null));
   }
   for (const e of events) lines.push(evidenceLink(e.origin, e.evidence, e.id + ' · ' + eventLabel(e)));
-  return lines.length ? [el('details', {}, el('summary', {}, ui('本场计划与剧情变化', 'Scene plan and plot changes')), lines)] : [];
+  const result = lines.length ? [el('details', {}, el('summary', {}, ui('本场计划与剧情变化', 'Scene plan and plot changes')), lines)] : [];
+  for (const [i, c] of (meta.knowledgeChecks ?? []).entries()) {
+    result.push(el('div', { class: 'view-note' },
+      el('div', {}, el('strong', {}, c.holder + ' · '), c.detached ? ui('原文已改，批注暂停使用', 'Passage changed, note paused')
+        : c.note || ui('到这里，人物知道了什么？', 'What does this character know by now?')),
+      c.detached ? null : evidenceLink(c.origin, c.evidence),
+      el('button', { type: 'button', class: 'ghost small', onclick: () => viewNoteDialog(readerView, i) },
+        c.detached ? ui('查看旧批注', 'Review note') : c.note ? ui('编辑批注', 'Edit note') : ui('补充人物认知', 'Add what they know'))));
+  }
+  if (meta.contentHash) result.push(el('button', { type: 'button', class: 'ghost small view-add', onmousedown: e => e.preventDefault(),
+    onclick: () => viewNoteDialog(readerView) }, ui('＋ 标注人物认知', '+ Add character note')));
+  return result;
 }
 
 async function toggleAcceptance(view) {
@@ -1784,7 +2134,7 @@ function refreshReaderLanguage() {
 }
 
 function showReader(s) {
-  const view = { meta: s.meta, index: s.index, revision: sceneTarget(s.meta).revision, last: s.last, paragraphs: [], hits: [], hit: 0, edit: null, pending: false };
+  const view = { meta: s.meta, index: s.index, rawText: s.rawText, revision: sceneTarget(s.meta).revision, last: s.last, paragraphs: [], hits: [], hit: 0, edit: null, pending: false };
   readerView = view;
   liveText($('readerTitle'), () => ui(`第 ${s.index} 场`, `Scene ${s.index}`) + ' · ' + sceneSize(s));
   $('readerSummary').textContent = s.meta.summary;
@@ -1875,10 +2225,19 @@ function updateReaderControls() {
   $('readerClose').disabled = view.pending;
   if (view.acceptButton) view.acceptButton.disabled = blocked || !!view.edit;
   $('readerRemove').disabled = $('readerTruncate').disabled = blocked;
+  $('readerAnnotate').disabled = blocked;
+  updateAnnotationButton();
   for (const p of view.paragraphs) p.button.disabled = blocked;
+  for (const b of $('readerStory').querySelectorAll('button:not(.mem-link)')) b.disabled = blocked || !!view.edit;
   const edit = view.edit;
   if (!edit) return;
   edit.input.readOnly = view.pending;
+  if (edit.preview) {
+    edit.request.readOnly = view.pending;
+    edit.tryEdit.disabled = blocked || !edit.request.value.trim() || !edit.input.value.trim();
+    edit.tryEdit.textContent = edit.input.selectionStart < edit.input.selectionEnd
+      ? ui('试改选中部分', 'Preview selection') : ui('试改这段', 'Preview paragraph');
+  }
   if (edit.enabled) edit.enabled.disabled = view.pending;
   edit.timing?.sync();
   edit.cancel.disabled = view.pending;
@@ -1886,6 +2245,567 @@ function updateReaderControls() {
   edit.save.disabled = blocked || !paragraphDirty() || invalid;
   edit.hint.textContent = invalid ? ui('这是本场唯一的段落。要移除整场，请使用下方的删除按钮。', 'This scene has only one paragraph. Use the delete button below to remove the scene.')
     : ui('可换行拆段，也可清空以移除这段。保存时会调用模型，重新整理本场和后文的资料。后文正文保留。', 'Add line breaks to split the paragraph or clear it to remove it. Saving rebuilds memory from this point. The text of later scenes stays intact.');
+}
+
+// A comparison stays in this dialog. Only the notes field is saved to style.md.
+let voiceDirty = () => false;
+function openVoice(pair) {
+  if (busy || !book?.bookId || otherBook) return;
+  const modal = $('voiceDialog');
+  let base = book.style ?? '';
+  let pending = false;
+  const limit = book.limits?.style ?? 600;
+  const notes = el('textarea', { id: 'voiceNotes', rows: 5, placeholder: ui('比如：写争执时少用叹号，让人物打断对方。', 'For arguments, use interruptions and go easy on exclamation marks.') });
+  notes.value = base;
+  const count = el('span', { class: 'editor-hint' });
+  const status = el('div', { role: 'status', class: 'info' });
+  const before = el('textarea', { id: 'voiceBefore', rows: 2 });
+  const after = el('textarea', { id: 'voiceAfter', rows: 2 });
+  before.value = pair?.previousEdit ?? '';
+  after.value = pair?.preferred ?? '';
+  const suggestion = el('textarea', { id: 'voiceProposal', rows: 3 });
+  const add = el('button', { type: 'button', id: 'voiceAdd', onclick: () => {
+    const line = suggestion.value.trim();
+    if (!line || pending) return;
+    notes.value = [...new Set([...notes.value.trim().split('\n'), line].filter(Boolean))].join('\n');
+    proposal.hidden = true;
+    notes.focus();
+    sync();
+  } }, ui('加入上方笔记', 'Add to notes'));
+  const proposal = el('div', { hidden: true }, el('label', { for: 'voiceProposal' }, ui('建议写法 · 可改', 'Suggested note · editable')), suggestion, add);
+  const close = el('button', { type: 'button', class: 'ghost', id: 'voiceClose', onclick: dismiss }, ui('取消', 'Cancel'));
+  const save = el('button', { type: 'button', class: 'primary', id: 'voiceSave', onclick: () => submit(true) }, ui('保存本书写法', 'Save notes'));
+  const infer = el('button', { type: 'button', id: 'voiceSuggest', onclick: () => submit(false) }, ui('让模型提炼一条写法', 'Suggest a note'));
+  const conflict = el('div', { class: 'summary', hidden: true });
+  const compare = el('details', { open: !!pair },
+    el('summary', {}, ui('对照两版文字，提炼写法', 'Compare two versions')),
+    el('label', { for: 'voiceBefore' }, ui('改前', 'Before')), before,
+    el('label', { for: 'voiceAfter' }, ui('我喜欢的版本', 'My version')), after,
+    el('div', { class: 'editor-bar' }, infer, el('small', {}, ui('只保存上方的笔记。', 'Only the notes above are saved.'))), proposal);
+  function sync() {
+    const size = notes.value.trim().length;
+    count.textContent = `${size} / ${limit}`;
+    count.classList.toggle('edit-warning', size > limit);
+    notes.readOnly = before.readOnly = after.readOnly = suggestion.readOnly = pending;
+    close.disabled = add.disabled = pending;
+    save.disabled = pending || size > limit || notes.value === base || !conflict.hidden;
+    infer.disabled = pending || !before.value.trim() || !after.value.trim() || before.value.trim() === after.value.trim();
+  }
+  function dismiss() {
+    if (pending || (voiceDirty() && !confirm(ui('舍弃还没保存的写法？', 'Discard the unsaved style notes?')))) return;
+    modal.close();
+  }
+  async function submit(saving) {
+    if (pending || busy || otherBook) return;
+    pending = true;
+    sync();
+    status.textContent = saving ? ui('正在保存…', 'Saving…') : ui('正在比较…', 'Comparing…');
+    setBusy(true, () => status.textContent);
+    const progress = saving ? null : previewProgress(modal.querySelector('.body'));
+    try {
+      const response = saving ? await post('/api/doc', { which: 'style', text: notes.value, base })
+        : await post('/api/style/suggest', { previousEdit: before.value, preferred: after.value }, {}, progress.signal);
+      const data = await response.json();
+      if (data.conflict && typeof data.current === 'string') {
+        conflict.hidden = false;
+        conflict.replaceChildren(el('strong', {}, ui('刚刚在别处保存的写法', 'Newer notes from another editor')),
+          el('div', { class: 'info' }, data.current),
+          el('button', { type: 'button', onclick: () => {
+            base = data.current;
+            notes.value = base;
+            conflict.hidden = true;
+            status.textContent = '';
+            sync();
+          } }, ui('放弃我的修改，载入新版', 'Discard my changes and load these notes')),
+          el('button', { type: 'button', onclick: () => {
+            base = data.current;
+            conflict.hidden = true;
+            status.textContent = ui('已保留输入，点保存会覆盖新版。', 'Your input is intact. Saving will overwrite the newer notes.');
+            sync();
+          } }, ui('保留我的修改', 'Keep editing my version')));
+      }
+      if (!response.ok) throw responseError(data, `HTTP ${response.status}`);
+      status.textContent = '';
+      if (saving) {
+        modal.close();
+        await refresh();
+      } else {
+        suggestion.value = data.suggestion;
+        proposal.hidden = false;
+        suggestion.focus();
+        add.scrollIntoView({ block: 'nearest' });
+      }
+    } catch (e) {
+      status.textContent = failureMessage(e);
+    } finally {
+      progress?.finish();
+      pending = false;
+      setBusy(false);
+      sync();
+    }
+  }
+  voiceDirty = () => modal.open && (pending || notes.value !== base || (!proposal.hidden && suggestion.value.trim()));
+  modal.oncancel = e => { e.preventDefault(); dismiss(); };
+  modal.onclose = () => { voiceDirty = () => false; modal.replaceChildren(); };
+  modal.replaceChildren(el('div', { class: 'head' }, el('h2', { id: 'voiceHeading' }, ui('本书写法', 'Book voice')), el('span', { class: 'spacer' }), close),
+    el('div', { class: 'body' }, el('div', { class: 'info' }, ui('每行一条。写作和改稿时参考，本次要求优先。清空再保存就能忘掉。', 'One preference per line for writing and editing. Your current request takes priority. Clear and save to forget.')),
+      el('label', { for: 'voiceNotes' }, ui('写法笔记', 'Notes')), notes, count, conflict, compare, status, el('div', { class: 'editor-bar' }, save)));
+  modal.oninput = e => {
+    if (e.target === before || e.target === after) proposal.hidden = true;
+    sync();
+  };
+  sync();
+  modal.showModal();
+  (pair ? after : notes).focus();
+}
+$('voiceToggle').addEventListener('click', () => openVoice());
+
+// Both editors keep the source range fixed. A follow-up sees the version the
+// author actually edited, even if they have since moved the cursor elsewhere.
+function reviewHint(h) {
+  switch (h) {
+    case 'frequency': return ui('频率可能变了，请核对。', 'Check the frequency.');
+    case 'numbers': return ui('数字可能变了，请核对。', 'Check the numbers.');
+    case 'negation': return ui('肯定或否定的意思可能变了。', 'Check whether a negative was added or dropped.');
+    case 'day': return ui('请核对事件发生的日期。', 'Check when the event happens.');
+    case 'unit': return ui('计量单位或人数可能变了，请核对。', 'Check the unit of measure or headcount.');
+    case 'markup': return ui('试改稿里出现了格式标记。', 'This edit adds formatting marks.');
+    case 'dialogue': return ui('请核对对白和引号。', 'Check the dialogue and quotation marks.');
+    case 'echo': return ui('试改稿重复了紧邻选区的对白。', 'This edit repeats dialogue next to the selection.');
+    case 'tag': return ui('试改稿把上一句的动作又写了一遍。', 'This edit repeats the action immediately before the line.');
+    case 'address': return ui('请核对新添的称呼。', 'Check the new form of address.');
+    case 'roles': return ui('请核对这句里谁替谁办事。', 'Check who is acting for whom in this line.');
+    case 'questions': return ui('你要一句问话，这里有好几个问号。', 'You asked for one question. There are several question marks.');
+    default: return '';
+  }
+}
+
+// These are editable suggestions, not instructions sent without approval.
+function correctionFor(h, units, en) {
+  const missing = (units ?? []).slice(0, 4).join(en ? ', ' : '、');
+  switch (h) {
+    case 'unit': return en ? `Keep the unit from the original (${missing}).` : `保留原句的计量单位“${missing}”。`;
+    case 'numbers': return en ? 'Keep the same numbers and quantities as in the original.' : '保留原句的数字和数量。';
+    case 'frequency': return en ? 'Keep exactly how often this happens.' : '事情发生的频率和原句保持一致。';
+    case 'day': return en ? 'Keep the day and time from the original.' : '事情发生的日期和时段照原句写。';
+    case 'negation': return en ? 'Keep the meaning of the original, including what did or did not happen.' : '照原句的意思写，别把肯定和否定弄反。';
+    case 'dialogue': return en ? 'Keep all the spoken words inside the dialogue quotes.' : '把说出口的话完整地放在引号里。';
+    case 'echo': return en ? 'Leave out repeated dialogue from the surrounding text.' : '删掉从前后文抄来的对白。';
+    case 'tag': return en ? 'Keep the spoken words and omit the action in the previous sentence.' : '保留台词，去掉上句已经写过的动作。';
+    case 'address': return en ? 'Use a name or neutral description from the scene. Leave gender unspecified.' : '沿用原文里的名字或称呼，没交代性别的地方先别加。';
+    case 'roles': return en ? 'Make clear who is acting for whom in this line.' : '说清是谁在替谁办事。';
+    case 'questions': return en ? 'Use one short question.' : '合成一句短问话。';
+    case 'markup': return en ? 'Use plain text without Markdown formatting.' : '只用纯文本，去掉 Markdown 标记。';
+  }
+}
+function offerQuickRetry(error, host, retry) {
+  if (!error.retryQuick) return;
+  const button = liveNode('button', { type: 'button', class: 'small retry-quick', onclick: () => {
+    if (busy || otherBook) return;
+    button.remove();
+    retry();
+  } }, () => ui('用快速模式重试', 'Retry with a quick edit'));
+  host.append(button);
+}
+// Read the proposed line against the same snapshot it was written for.
+// Selecting an earlier version or typing a change never mutates the draft.
+function readThrough(source, start, end, paragraph) {
+  const left = (paragraph?.before ?? '') + source.slice(Math.max(0, start - 192), start);
+  const right = source.slice(end, end + 192) + (paragraph?.after ?? '');
+  if (!left.trim() && !right.trim()) return;
+  const before = left.slice(-160).replace(/^[\uDC00-\uDFFF]/u, '').trimStart();
+  const after = right.slice(0, 160).replace(/[\uD800-\uDBFF]$/u, '').trimEnd();
+  const original = source.slice(start, end);
+  let latest, showSource = false;
+  const phrase = el('mark');
+  const swap = el('button', { type: 'button', class: 'small swap-reading', onclick: () => {
+    showSource = !showSource;
+    render();
+  } });
+  const panel = el('details', { class: 'read-through' },
+    liveNode('summary', {}, () => ui('连着上下文读', 'Read in context')),
+    el('div', { class: 'passage' }, left.length > 160 ? '…' : '', before, phrase, after, right.length > 160 ? '…' : ''), swap);
+  function render() {
+    phrase.textContent = showSource ? original : latest;
+    panel.classList.toggle('show-source', showSource);
+    liveText(swap, () => showSource ? ui('读改句', 'Read revision') : ui('读原句', 'Read original'));
+    swap.hidden = latest === original;
+  }
+  return { panel, update(value) {
+    if (latest === value) return;
+    latest = value;
+    showSource = false;
+    render();
+  } };
+}
+
+function candidates(panel, field, source, result, firstNote, refine, paragraph = null) {
+  const { start, end } = result;
+  const original = source.slice(start, end);
+  const reading = readThrough(source, start, end, paragraph);
+  const versions = [];
+  let selected, applied, lockedRange;
+  const status = el('div', { role: 'status', class: 'info' });
+  const text = el('textarea', { rows: 3, class: 'candidate', 'aria-label': ui('试改稿，可直接修改', 'Editable suggestion') });
+  const heading = el('strong');
+  const ask = el('textarea', { rows: 2, class: 'edit-request', maxlength: 500 });
+  const feedback = liveNode('button', { type: 'button', class: 'small refine', onclick: () => revise() }, () => ui('继续改这版', 'Refine this version'));
+  const retrySlow = liveNode('button', { type: 'button', class: 'small ghost retry-slow', hidden: true, onclick: () => revise('slow') },
+    () => ui('按原要求慢改一次', 'Compare with a slower edit'));
+  const limit = el('button', { type: 'button', class: 'ghost small limit-edit', hidden: true,
+    onmousedown: e => e.preventDefault(), onclick: () => {
+      if (busy || text.readOnly) return;
+      lockedRange = lockedRange ? undefined : { start: text.selectionStart, end: text.selectionEnd };
+      sync();
+      ask.focus();
+    } });
+  const learn = liveNode('button', { type: 'button', class: 'small learn', onclick: () => {
+    const generated = versions[selected].replacement;
+    openVoice({ previousEdit: text.value === generated ? original : generated, preferred: text.value });
+  } }, () => ui('记住我的改法', 'Save as a preference'));
+  const use = liveNode('button', { type: 'button', class: 'small primary apply', onclick: apply },
+    () => paragraph ? ui('放进编辑框', 'Use in editor') : ui('替换草稿中的选段', 'Apply to draft'));
+  const undo = liveNode('button', { type: 'button', class: 'small undo', hidden: true, onclick: () => {
+    if (busy || otherBook || changed(applied)) return;
+    field.value = source;
+    field.setSelectionRange(start, end);
+    showAssist(true);
+    countDraft();
+    rememberDraft();
+    applied = undefined;
+    liveText(status, () => '');
+    sync();
+  } }, () => ui('撤销替换', 'Undo replacement'));
+  const discard = liveNode('button', { type: 'button', class: 'small ghost', onclick: () => {
+    if (busy) return;
+    if (paragraph) panel.hidden = true;
+    else panel.closest('.msg')?.remove();
+  } }, () => ui('舍弃', 'Discard'));
+  const prev = liveNode('button', { type: 'button', class: 'small prev', onclick: () => show(selected - 1) }, () => ui('上一版', 'Previous'));
+  const next = liveNode('button', { type: 'button', class: 'small next', onclick: () => show(selected + 1) }, () => ui('下一版', 'Next'));
+  const hints = el('div', { class: 'edit-warning' });
+  const currentNote = el('div', { class: 'info' });
+  const checks = el('div', { class: 'editor-bar' });
+  const references = el('details', { class: 'edit-references' });
+  const missing = el('div', { class: 'edit-warning' });
+  const putWords = el('div', { class: 'editor-bar' });
+  // Authors can disambiguate a line without editing book-level character
+  // notes. Put the words in their request first. Only Refine calls the model.
+  const parts = [
+    ['说话人', 'Speaker', '说话人是', 'The speaker is '],
+    ['听话人', 'Listener', '听话人是', 'The listener is '],
+    ['话里提到的人', 'Person mentioned', '提到的是', 'They are talking about '],
+  ];
+  const roles = parts.map((_, i) => el('input', { type: 'text', maxlength: 80, autocomplete: 'off', oninput: () => {
+    const item = versions[selected];
+    (item.people ??= [])[i] = roles[i].value;
+  } }));
+  const people = el('details', { class: 'edit-references edit-roles' },
+    liveNode('summary', {}, () => ui('谁对谁说？', 'Who’s talking to whom?')),
+    el('div', { class: 'role-fields' }, parts.map(([zh, en], i) =>
+      el('label', {}, liveNode('span', {}, () => ui(zh, en)), roles[i]))),
+    liveNode('button', { type: 'button', class: 'ghost small add-roles', onclick: () => {
+      const en = book?.language === 'en';
+      const phrase = roles.map((input, i) => {
+        const name = input.value.trim();
+        return name ? parts[i][en ? 3 : 2] + name + (/[。！？.!?]$/u.test(name) ? '' : en ? '.' : '。') : '';
+      }).filter(Boolean).join(en ? ' ' : '');
+      if (!phrase) { roles[0].focus(); return; }
+      const item = versions[selected];
+      if (appendRequest(phrase, item.roleNote)) item.roleNote = phrase;
+    } }, () => ui('加入追改要求', 'Add to request')));
+  function appendRequest(phrase, replace) {
+    if (busy || otherBook || ask.readOnly || ask.value.includes(phrase)) return;
+    const nextNote = replace && ask.value.includes(replace)
+      ? ask.value.replace(replace, () => phrase) : (ask.value.trim() + ' ' + phrase).trim();
+    if (nextNote.length > ask.maxLength) {
+      liveText(status, () => ui('要求太长，请先删掉一些字。', 'Shorten the request before adding this.'));
+      return;
+    }
+    ask.value = nextNote;
+    ask.dispatchEvent(new Event('input'));
+    liveText(status, () => '');
+    ask.focus();
+    ask.parentElement.scrollIntoView({ block: 'nearest' });
+    return true;
+  }
+  // Leave the author in charge. These only fill in a request in the book's
+  // language, even if the interface is switched while reading a revision.
+  const prompts = el('div', { class: 'editor-bar reading-prompts' });
+  if (reading) {
+    const options = [
+      ['动作不通', 'Impossible action', '按眼前的人和物重做这个动作。先想清楚手能碰到什么、东西在哪儿。只写做得到的那一下。', 'Check where the objects are and what the person can reach. Give them one small action they can actually do with what’s there.'],
+      ['对白太书面', 'Stiff dialogue', '让人一口气说完。把客套和解释拿掉，换成这个人平常当面会说的话。', 'Let the speaker say it in one breath, in their own everyday words. Cut the explanations and formal phrasing.'],
+      ['说得太透', 'Too much explained', '把心里那层意思藏起来。借眼前的一件小事，让读者自己听出来。', 'Leave the feeling unsaid. Let it come through in an ordinary detail already in the scene.'],
+      ['接不上下文', 'Doesn’t fit the next line', '顺着下一句往回想，改到对方接得上。原来的时间和先后顺序要对得上。', 'Work back from the next line. Give the person a reason to respond that way. Keep the timing and order of events straight.'],
+    ];
+    for (const [zh, en, askZh, askEn] of options) {
+      prompts.append(liveNode('button', { type: 'button', class: 'small ghost reading-prompt',
+        title: book?.language === 'en' ? askEn : askZh,
+        onclick: () => appendRequest(book?.language === 'en' ? askEn : askZh) }, () => '+ ' + ui(zh, en)));
+    }
+    reading.panel.append(prompts);
+  }
+  function showReferences(notes = []) {
+    references.replaceChildren();
+    references.open = false;
+    if (!notes.length) return;
+    const names = notes.map(n => n.holder).join(' · ');
+    references.append(liveNode('summary', {}, () => ui('这版参考的批注 · ', 'Notes used for this edit · ') + names),
+      liveNode('div', { class: 'info' }, () => ui('选中人物可以说出口的几个字，加入追改要求。', 'Select the words your character can say, then add them to your request.')));
+    for (const { holder, scene, note } of notes) {
+      const quote = el('textarea', { class: 'note-source', rows: 3, readonly: true });
+      quote.value = note;
+      const caption = liveNode('span', { class: 'info' }, () => ui('第' + scene + '场 · ', 'Scene ' + scene + ' · ') + holder);
+      const pick = liveNode('button', { type: 'button', class: 'small ghost pick-note',
+        onmousedown: e => e.preventDefault(), onclick: () => {
+          if (busy || otherBook || ask.readOnly) return;
+          const part = quote.value.slice(quote.selectionStart, quote.selectionEnd).trim();
+          if (!part || !part.isWellFormed()) {
+            liveText(status, () => ui('请先在批注中选中要用的字。', 'Select words in the note first.'));
+            quote.focus();
+            return;
+          }
+          appendRequest(book?.language === 'en' ? 'Use “' + part + '” verbatim in the dialogue.' : '把“' + part + '”这几个字用进对白。');
+        } }, () => ui('把选中的字加入要求', 'Add selected words to request'));
+      references.append(el('label', {}, caption, quote), pick);
+    }
+  }
+  function changed(expected) {
+    if (field.value === expected) return false;
+    liveText(status, () => ui('原稿已变动。请重新选中要改的文字。', 'The source has changed. Select the text again.'));
+    return true;
+  }
+  function apply() {
+    if (busy || otherBook || use.disabled || changed(source)) return;
+    field.setRangeText(text.value, start, end, 'select');
+    if (paragraph) {
+      panel.hidden = true;
+      updateReaderControls();
+      field.focus();
+      readerNote(() => ui('已放进编辑框，点「保存这段」才会改动书稿。', 'In the editor. Save the paragraph to change the manuscript.'));
+    } else {
+      applied = field.value;
+      showAssist(true);
+      countDraft();
+      rememberDraft();
+      liveText(status, () => ui('已放进草稿，还未入书。', 'Applied to the draft only.'));
+      sync();
+    }
+  }
+  function sync() {
+    const item = versions[selected];
+    const inDraft = applied !== undefined;
+    reading?.update(text.value);
+    prompts.hidden = inDraft || text.value.length > 1200;
+    const valid = text.value.trim() && !/[\r\n]/.test(text.value);
+    use.hidden = discard.hidden = label.hidden = ask.hidden = feedback.hidden = inDraft;
+    undo.hidden = !inDraft;
+    people.hidden = inDraft || !(item.people || item.hints?.includes('roles') ||
+      /[“「"‘].+?[”」"’]|对白|原话|开口|台词|对话|说话人|\b(?:dialogue|speaker|reply|speech)\b/iu.test(original + '\n' + item.replacement + '\n' + firstNote));
+    use.disabled = !valid || text.value === original;
+    learn.disabled = !valid || (text.value === item.replacement && text.value === original);
+    retrySlow.hidden = inDraft || versions.length !== 1 || item.careful !== false || item.direct
+      || text.value !== item.replacement || !!ask.value.trim() || !!lockedRange;
+    feedback.disabled = !valid || !ask.value.trim() || text.value.length > 1200;
+    const range = lockedRange ?? { start: text.selectionStart, end: text.selectionEnd };
+    const part = text.value.slice(range.start, range.end);
+    limit.hidden = inDraft || !valid || !part.trim() || part === text.value;
+    limit.setAttribute('aria-pressed', String(!!lockedRange));
+    if (!limit.hidden) {
+      const sample = part.length > 22 ? part.slice(0, 21) + '…' : part;
+      liveText(limit, () => lockedRange
+        ? ui(`仅改“${sample}” · 取消限制`, `Only “${sample}” · Clear limit`)
+        : ui(`只改“${sample}”`, `Edit only “${sample}”`));
+    }
+    text.readOnly = inDraft;
+    prev.hidden = next.hidden = inDraft || versions.length < 2;
+    prev.disabled = selected === 0;
+    next.disabled = selected === versions.length - 1;
+    checks.hidden = inDraft || !valid || !checks.children.length || text.value !== item.replacement;
+    references.hidden = inDraft || !item.references?.length;
+    const absent = (item.requested ?? []).filter(s => !text.value.includes(s));
+    missing.hidden = inDraft || !absent.length;
+    putWords.hidden = missing.hidden;
+    putWords.replaceChildren();
+    for (const word of absent) {
+      const put = liveNode('button', { type: 'button', class: 'small ghost put-words',
+        onmousedown: e => e.preventDefault(), onclick: () => {
+          if (inDraft || busy || otherBook || text.readOnly || changed(source)) return;
+          const a = text.selectionStart, b = text.selectionEnd;
+          const replacement = text.value.slice(0, a) + word + text.value.slice(b);
+          if (a === b || !replacement.isWellFormed()) {
+            liveText(status, () => ui('请在试改稿中选中要替换的文字。', 'Select words to replace in the suggestion first.'));
+            text.focus();
+            return;
+          }
+          const direction = book?.language === 'en' ? 'Use “' + word + '” verbatim in the dialogue.' : '把“' + word + '”这几个字用进对白。';
+          append({ start, end, replacement, direct: true, requested: item.requested, references: item.references }, direction);
+          text.focus();
+          text.setSelectionRange(a, a + word.length);
+        } }, () => ui('用“' + word + '”替换选中的字', 'Replace selection with “' + word + '”'));
+      putWords.append(put);
+    }
+    if (absent.length) liveText(missing, () => ui('这版还缺你选的字“' + absent.join('”“') + '”。',
+      'Still missing your words “' + absent.join('”, “') + '”.'));
+    liveText(hints, () => !valid ? ui('请保留一段非空文字。', 'Keep one nonempty paragraph.')
+      : text.value === original ? ui('与原文相同，可以追问。', 'Unchanged. Try a follow-up.')
+      : text.value.length > 1200 ? ui('追改前请缩短到 1200 字以内。', 'Trim to 1,200 characters to refine.')
+      : text.value !== item.replacement ? ''
+      : (item.hints ?? []).map(h => h === 'unit' && item.units?.length
+        ? ui(`试改稿里没找到“${item.units.join('、')}”。`, `Missing from the suggestion: ${item.units.join(', ')}.`)
+        : h === 'address' && item.addressForms?.length
+          ? ui(`请核对新增的“${item.addressForms.join('、')}”指的是谁。`, `Who does “${item.addressForms.join(', ')}” refer to?`)
+        : reviewHint(h)).join(' '));
+  }
+  function show(i) {
+    lockedRange = undefined;
+    selected = i;
+    const item = versions[i];
+    text.value = item.edited;
+    currentNote.textContent = item.note;
+    people.open = false;
+    roles.forEach((field, k) => { field.value = item.people?.[k] ?? ''; });
+    showReferences(item.references);
+    checks.replaceChildren();
+    for (const [i, word] of (item.addressForms ?? []).entries()) {
+      function addressIndex() {
+        if (busy || otherBook || text.readOnly || text.value !== item.replacement || changed(source)) return -1;
+        const at = item.addressStarts?.[i];
+        return Number.isInteger(at) && at >= 0 && text.value.startsWith(word, at) ? at : -1;
+      }
+      checks.append(liveNode('button', { type: 'button', class: 'small ghost pick-address', onclick: () => {
+        const at = addressIndex();
+        if (at < 0) return;
+        lockedRange = undefined;
+        text.focus();
+        text.setSelectionRange(at, at + word.length);
+        sync();
+      } }, () => ui(`选中“${word}”`, `Select “${word}”`)));
+      if (item.bystander) checks.append(liveNode('button', { type: 'button', class: 'small ghost use-name', onclick: () => {
+        const at = addressIndex();
+        if (at < 0) return;
+        const replacement = text.value.slice(0, at) + item.bystander + text.value.slice(at + word.length);
+        const note = book?.language === 'en' ? `Use “${item.bystander}” here.` : `这里用“${item.bystander}”。`;
+        append({ start, end, replacement, direct: true, requested: item.requested, references: item.references }, note);
+      } }, () => ui(`改用“${item.bystander}”`, `Use “${item.bystander}”`)));
+    }
+    for (const h of item.hints ?? []) {
+      if (h === 'address' && item.bystander) continue;
+      const phrase = correctionFor(h, item.units, book?.language === 'en');
+      if (!phrase) continue;
+      const add = liveNode('button', { type: 'button', class: 'small ghost add-correction',
+        onclick: () => appendRequest(phrase) }, () => '+ ' + phrase);
+      checks.append(add);
+    }
+    liveText(heading, () => (item.direct ? ui('本地替换', 'Local replacement') : ui('试改稿', 'Suggestion')) + ` · ${i+1} / ${versions.length}`);
+    ask.value = item.pending ?? '';
+    liveText(status, () => '');
+    sync();
+  }
+  function append(item, note) {
+    versions.push({ ...item, note, edited: item.replacement });
+    show(versions.length - 1);
+  }
+  async function revise(mode) {
+    // Only an explicit comparison sends the original request again.
+    // Keep the writer's defaults and the first suggestion intact.
+    const retry = mode === 'slow';
+    if (busy || otherBook || (retry ? retrySlow.hidden : feedback.disabled) || changed(source)) return;
+    panel.querySelector('.retry-quick')?.remove();
+    const note = retry ? firstNote : ask.value.trim();
+    const previous = text.value;
+    const instruction = versions[selected].note;
+    const controls = [prev, next, use, learn, discard, feedback, limit, retrySlow];
+    controls.forEach(b => b.disabled = true);
+    text.readOnly = ask.readOnly = true;
+    liveText(status, () => ui('正在追改…', 'Revising…'));
+    try {
+      const updated = await refine({ note, from: start, to: end, ...(retry ? { careful: true } : {
+        feedback: { previous, instruction, range: lockedRange }, ...(mode === 'quick' ? { careful: false } : {}),
+      }) });
+      if (updated.start !== start || updated.end !== end || changed(source)) throw new Error(ui('选区已变动。', 'The selection changed.'));
+      if (updated.replacement === previous) {
+        liveText(status, () => ui('这次和上一版相同。修改要求还在，可以换个说法，或选中几个字再改。', 'No change from the last version. Your request is still here. Rephrase it or select a smaller part.'));
+      } else append(updated, note);
+    } catch (e) {
+      liveText(status, () => failureMessage(e));
+      if (!retry) offerQuickRetry(e, panel, () => revise('quick'));
+    } finally {
+      controls.forEach(b => b.disabled = false);
+      ask.readOnly = false;
+      sync();
+    }
+  }
+  text.onselect = () => { if (!text.readOnly) sync(); };
+  text.oninput = () => { lockedRange = undefined; versions[selected].edited = text.value; sync(); };
+  ask.oninput = () => { versions[selected].pending = ask.value; sync(); };
+  ask.onkeydown = e => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); void revise(); }
+  };
+  const label = liveNode('label', { class: 'editor-hint' }, () => ui('还想怎么改？', 'What would you change?'));
+  const id = 'refine-' + (++candidateCount);
+  label.htmlFor = ask.id = id;
+  panel.replaceChildren(el('div', { class: 'editor-bar' }, heading, prev, next, retrySlow), currentNote, el('del', {}, original), text, reading?.panel, hints, missing, putWords,
+    el('div', { class: 'editor-bar' }, use, undo, learn, discard),
+    checks, references, people, limit, el('div', { class: 'editor-bar' }, label, ask, feedback), status);
+  append(result, firstNote);
+  panel.hidden = false;
+}
+let candidateCount = 0;
+
+async function tryParagraph(view) {
+  const edit = view.edit;
+  if (busy || view.pending || edit.tryEdit.disabled) return;
+  const { input, paragraph: p, request, preview } = edit;
+  const selected = input.selectionStart < input.selectionEnd;
+  const from = selected ? input.selectionStart : 0;
+  const to = selected ? input.selectionEnd : input.value.length;
+  const replacement = input.value;
+  const note = request.value;
+  edit.form.querySelector(':scope > .retry-quick')?.remove();
+  async function fetchEdit(params) {
+    view.pending = true;
+    setBusy(true, () => ui('试改', 'Previewing an edit'));
+    const careful = params.careful ?? $('paragraphCareful').checked;
+    const progress = previewProgress(edit.form, careful);
+    updateReaderControls();
+    try {
+      const response = await post(`/api/scenes/${view.index}/preview`, {
+        revision: view.revision, start: p.start, end: p.end, original: p.original, replacement, careful, ...params,
+      }, {}, progress.signal);
+      const result = await response.json();
+      if (!response.ok || typeof result.replacement !== 'string') throw responseError(result, `HTTP ${response.status}`);
+      return { ...result, careful };
+    } finally {
+      progress.finish();
+      view.pending = false;
+      setBusy(false);
+      updateReaderControls();
+    }
+  }
+  async function run(quick = false) {
+    if (view !== readerView || view.edit !== edit || view.pending) return;
+    if (input.value !== replacement || request.value !== note) {
+      readerNote(() => ui('文字或要求已变动，请重新试改。', 'Your text or request changed. Start a new preview.'), true);
+      return;
+    }
+    readerNote(() => ui('正在试改，书稿保持原样。', 'Preparing a suggestion. Your manuscript is unchanged.'));
+    try {
+      const result = await fetchEdit({ from, to, note, ...(quick ? { careful: false } : {}) });
+      if (view !== readerView || view.edit !== edit) return;
+      candidates(preview, input, replacement, result, note, fetchEdit, {
+        before: view.rawText.slice(Math.max(0, p.start - 192), p.start),
+        after: view.rawText.slice(p.end, p.end + 192),
+      });
+      preview.scrollIntoView({ block: 'nearest' });
+      readerNote('');
+    } catch (e) {
+      readerNote(() => failureMessage(e), true);
+      offerQuickRetry(e, edit.form, () => run(true));
+    }
+  }
+  await run();
 }
 
 function editParagraph(p) {
@@ -1905,15 +2825,29 @@ function editParagraph(p) {
   input.setAttribute('aria-describedby', 'paragraphHint');
   const enabled = view.acceptButton ? el('input', { type: 'checkbox', id: 'saveEditTime' }) : null;
   const timing = enabled ? editTiming(input, enabled) : null;
+  const actions = el('div', { class: 'editor-bar' }, save, cancel);
   const form = el('form', { class: 'paragraph-editor', onsubmit: (e) => { e.preventDefault(); saveParagraph(); } },
-    liveNode('label', { for: 'paragraphDraft' }, () => ui(`编辑第 ${p.number} 段`, `Edit paragraph ${p.number}`)), input, hint, el('div', { class: 'editor-bar' }, save, cancel));
-  if (enabled) form.querySelector('.editor-bar').append(el('label', { class: 'edit-timing',
+    liveNode('label', { for: 'paragraphDraft' }, () => ui(`编辑第 ${p.number} 段`, `Edit paragraph ${p.number}`)), input);
+  if (enabled) actions.append(el('label', { class: 'edit-timing',
     title: ui('仅把本次在编辑框内的用时计入本书，离开输入框暂停', 'Count only the time spent in this editor. The timer pauses when focus leaves the text box.') }, enabled, liveNode('span', {}, () => ui('保存本次编辑用时', 'Record editing time'))));
-  view.edit = { paragraph: p, form, input, hint, save, cancel, enabled, timing };
+  const request = el('input', { type: 'text', id: 'editRequest', class: 'edit-request', maxlength: 500,
+    oninput: updateReaderControls, onkeydown: e => {
+      if (e.key === 'Enter' && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); tryParagraph(view); }
+    } });
+  const careful = el('input', { type: 'checkbox', id: 'paragraphCareful' });
+  const tryEdit = el('button', { type: 'button', id: 'tryEdit', onclick: () => tryParagraph(view) });
+  const preview = el('div', { id: 'editPreview', class: 'edit-preview', hidden: true, 'aria-live': 'polite' });
+  input.addEventListener('select', updateReaderControls);
+  input.addEventListener('input', () => { preview.hidden = true; });
+  form.append(liveNode('label', { for: 'editRequest' }, () => ui('想怎么改？可在上方选中一句，默认试改整段。', 'Describe the edit. Select text above to limit it to a passage.')),
+    el('div', { class: 'editor-bar' }, request,
+      el('label', { class: 'careful' }, careful, liveNode('span', {}, () => ui('慢速推敲', 'Think longer'))), tryEdit), preview, hint, actions);
+  view.edit = { paragraph: p, form, input, hint, save, cancel, enabled, timing, request, tryEdit, preview };
   p.row.append(form);
   readerNote('');
   updateReaderControls();
   input.focus();
+  form.scrollIntoView({ block: 'nearest' });
 }
 
 async function postScene(view, op, body) {
@@ -2084,6 +3018,7 @@ async function refresh(why = {}) {
       showBusy();
     }
     pageBookId ??= next.bookId;
+    if (book && book.language !== next.language) { discussionUI.turns.length = 0; attachExcerpt(); }
     if (searchedTerm && book) {
       const old = book.state.scenes;
       const changed = old.length !== next.state.scenes.length || old.some((s, i) =>
@@ -2184,6 +3119,10 @@ function addUser(text, render) {
   log.append(el('div', { class: 'msg user' }, bubble));
   scrollDown(true);
 }
+function revealPreview(card) {
+  const top = card.getBoundingClientRect().top - log.getBoundingClientRect().top;
+  log.scrollTop += top - 14;
+}
 function addCard(label) {
   const card = el('div', { class: 'card' }, el('div', { class: 'label' }, label));
   log.append(el('div', { class: 'msg' }, card));
@@ -2210,8 +3149,29 @@ async function api(url, init = {}) {
   return new Response(JSON.stringify({ error: otherBookText(), otherBook: true, i18n: { zh: { error: otherBookText('zh') }, en: { error: otherBookText('en') } } }), { status: 409, headers: { 'content-type': 'application/json' } });
 }
 
-function post(url, body, headers = {}) {
-  return api(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+function previewProgress(host, slow = false) {
+  const controller = new AbortController();
+  const start = performance.now();
+  const indicator = el('span', { class: 'info' });
+  const cancel = liveNode('button', { type: 'button', class: 'small stop-preview', onclick: () => {
+    cancel.disabled = true;
+    controller.abort();
+  } }, () => ui('停止试改', 'Stop preview'));
+  const bar = el('div', { class: 'editor-bar preview-progress' }, indicator, cancel);
+  const render = () => {
+    const secs = Math.floor((performance.now() - start) / 1000);
+    indicator.textContent = (slow ? ui('慢速推敲可能需要一两分钟', 'Thinking can take a minute or two')
+      : ui('正在试改', 'Preparing preview')) + ui(` · ${secs} 秒`, ` · ${secs}s`);
+  };
+  render();
+  const timer = setInterval(render, 1000);
+  host.append(bar);
+  bar.scrollIntoView({ block: 'nearest' });
+  return { signal: controller.signal, finish: () => { clearInterval(timer); bar.remove(); } };
+}
+
+function post(url, body, headers = {}, signal) {
+  return api(url, { method: 'POST', ...(signal ? { signal } : {}), headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
 }
 
 async function* jsonLines(response) {
@@ -2267,15 +3227,25 @@ async function act(input, expectedScene, assist) {
     }
   }
   const note = assist ? input.replace(/^\S+\s*/, '') : '';
+  const excerpt = !assist && discussionUI.active && discussionUI.excerpt
+    && (!/^[/／]/.test(input.trim()) || /^[/／]\s*(?:discuss|brainstorm|讨论|聊)\s/iu.test(input.trim()))
+    ? discussionUI.excerpt : undefined;
   const userLabel = () => assist ? ui(`${ASSIST_LABEL[assist.mode]}（${num(countChars(assist.draft))} 字）${note ? `\n要求：${note}` : ''}`, `${ASSIST_LABEL[assist.mode]} (${num(countChars(assist.draft))} chars)${note ? ui(`\n要求：${note}`, `\nRequest · ${note}`) : ''}`) : input;
   addUser(userLabel(), assist ? userLabel : null);
+  if (excerpt) {
+    const details = el('details', { class: 'excerpt' },
+      liveNode('summary', {}, () => ui('引用的草稿', 'Attached draft')), el('div', { class: 'prose' }, excerpt));
+    log.lastElementChild.querySelector('.bubble').append(details);
+  }
   let r;
+  const target = excerpt ? discussionUI.target : undefined;
+  const controller = new AbortController();
   // 一进来就置忙，不等服务端的 action 事件：撤回十几毫秒就做完，等的话按钮来不及变灰
   setBusy(true, () => assist ? ASSIST_LABEL[assist.mode] : input);
   // 交出去之前在这份草稿上记一笔。页面这时被刷新、连接断了，服务端照样会把它写完；回来以后原稿还在框里，靠这个记号提示“这份已经交过”
   if (assist) assist.store.mark(assist.snapshot, { mode: assist.mode, at: Date.now() });
   try {
-    r = await post('/api/act', { input, expectedScene, ...(book?.language ? { language: book.language } : {}), ...(assist ? { draft: assist.draft, bookId: assist.bookId } : {}) });
+    r = await post('/api/act', { input, expectedScene, ...(book?.language ? { language: book.language } : {}), ...(!assist && discussionUI.active && !/^[/／](?:ask|问)(?:\s|$)/iu.test(input.trim()) ? { discussion: discussionUI.turns, excerpt } : {}), ...(assist ? { draft: assist.draft, bookId: assist.bookId } : {}) }, {}, controller.signal);
   } catch (e) {
     setBusy(false);
     if (assist) notSubmitted(assist);
@@ -2292,6 +3262,8 @@ async function act(input, expectedScene, assist) {
     return false;
   }
   const view = new Turn(assist);
+  view.target = target;
+  let stop;
   // 服务端明说出错、而且书稿还没动过：这份草稿确定没有存成
   let stored = false;
   let refused = false;
@@ -2300,22 +3272,33 @@ async function act(input, expectedScene, assist) {
       if (event.type === 'state' || event.type === 'scene') stored = true;
       else if (event.type === 'error') refused = !stored;
       await view.handle(event);
+      if (event.type === 'action' && ['ask', 'discuss'].includes(event.action.type)) {
+        // Only the server knows whether this request is read-only.
+        stop = liveNode('button', { type: 'button', class: 'small stop-answer',
+          onclick: () => { stop.disabled = true; controller.abort(); } }, () => ui('停止回答', 'Stop answer'));
+        view.card.append(stop);
+      }
+      if (['answer', 'done', 'error'].includes(event.type)) stop?.remove();
     }
   } catch (e) {
-    view.fail(() => ui(`连接断开：${e.message}。服务端不会因此停下：正在写的一场写成了就会保存，没写成就没有。刷新页面，看“各场”里有没有多出来。`, `Connection lost. ${e.message}. The server may still save this scene. Refresh and check Scenes before trying again.`));
+    if (controller.signal.aborted) view.step(() => ui('已停止。这段回答不会带入下次讨论。', 'Stopped. This answer will not be used in the next discussion.'));
+    else if (stop) view.fail(() => ui('回答中断了，可以重新提问。', 'Answer interrupted. Try asking again.'));
+    else view.fail(() => ui(`连接断开：${e.message}。服务端不会因此停下：正在写的一场写成了就会保存，没写成就没有。刷新页面，看“各场”里有没有多出来。`, `Connection lost. ${e.message}. The server may still save this scene. Refresh and check Scenes before trying again.`));
   }
+  stop?.remove();
   view.finish();
   if (assist && view.done && !view.failed) {
     assist.store.clear(assist.snapshot);
-    if (draftStore === assist.store && !draftStore.current) displayDraft();
-  } else if (assist && draftStore === assist.store) showAssist(true);
+    if (draftStore === assist.store && !draftStore.current && !assist.writingNext) displayDraft();
+  } else if (assist && draftStore === assist.store && !assist.writingNext) showAssist(true);
+  if (assist?.writingNext) updateRecovery();
   // 没等到结果的（连接断了）记号留着；原稿不因为猜测被清掉
   if (assist && refused) notSubmitted(assist);
   else if (assist) updateSubmitted();
   await refresh();
   // 带着场次的撤回、重写，服务端什么都没动就报了错（多半是页面过期，这时右边已经读到最新的场次）：
   // 和没发出去一样算“没有执行”，手打的“/重写 方向”由 submitInput 放回输入框
-  if (refused && expectedScene) return false;
+  if (controller.signal.aborted || (refused && expectedScene)) return false;
 }
 
 /** 这份草稿确定没有存成：去掉“已经提交过”的记号 */
@@ -2371,7 +3354,9 @@ class Turn {
         this.action = e.action;
         liveText(this.card.firstChild, () => notice(e, 'label'));
         setBusy(true, () => notice(e, 'label'));
-        if (e.action.type === 'ask') { this.answer = el('div', { class: 'answer' }); this.card.append(this.answer); }
+        if (e.action.type === 'discuss') showDiscussion(true);
+        if (e.action.type === 'end') showDiscussion(false);
+        if (e.action.type === 'ask' || e.action.type === 'discuss') { this.answer = el('div', { class: 'answer' }); this.card.append(this.answer); }
         if (this.assist) {
           // 作者自己的稿子收在卡片里，默认折起来
           const box = el('div', { class: 'draft discarded' },
@@ -2379,17 +3364,65 @@ class Turn {
               liveNode('button', { class: 'ghost', type: 'button', onclick: () => box.classList.toggle('open') }, () => ui('展开 / 收起', 'Expand / collapse'))),
             el('div', { class: 'prose' }, this.assist.draft));
           this.card.append(box);
+          const submitted = this.assist;
+          if (submitted.mode === 'keep' && submitted.snapshot) {
+            const message = el('div', { class: 'info', role: 'status' });
+            this.nextDraft = liveNode('button', { type: 'button', class: 'small start-next-draft', onclick: () => {
+              if (this.done || this.failed || otherBook || draftStore !== submitted.store) return;
+              if (draftBox.value !== submitted.draft || assistNote.value !== submitted.snapshot.note
+                  || !draftStore.startNext(submitted.snapshot)) {
+                liveText(message, () => ui('草稿已变动或本地备份不可用，当前文字已保留。', 'The draft changed or its local backup is unavailable. Your text is still here.'));
+                return;
+              }
+              submitted.writingNext = true;
+              this.nextDraft.remove();
+              displayDraft();
+              showAssist(true);
+              liveText(message, () => ui('已打开新草稿。上一场的保存结果会显示在这里。', 'New draft ready. The previous scene’s save result will appear here.'));
+            } }, () => ui('整理记忆时，先写下一场', 'Start a new draft while this saves'));
+            this.card.append(this.nextDraft, message);
+          }
         }
         break;
+      case 'original': {
+        const saved = el('div', { role: 'status', class: 'info saved-original' });
+        this.card.append(saved);
+        this.showOriginal = () => liveText(saved, () => {
+          const location = `drafts/${e.file}`;
+          if (this.done) return ui(`原稿备份在 ${location}`, `Original saved to ${location}`);
+          if (this.failed) return ui(`原稿仍在 ${location}，可从「原稿备份」找回。`, `Your draft is safe in ${location}. Open Saved originals to retrieve it.`);
+          return ui('原稿已备份。正在核对人物和剧情，完成后入书。', 'Original saved. Checking characters and plot before adding the scene.');
+        });
+        this.showOriginal();
+        setBusy(true, () => ui('原稿已备份，正在整理记忆', 'Original saved, checking story records'));
+        scrollDown(true);
+        break;
+      }
       case 'step':
         if (!/^(写作|重写|润色$|扩写$|重新润色|重新扩写)/.test(e.i18n?.zh?.text ?? e.text)) this.step(() => notice(e, 'text'));
         break;
       case 'draft': {
         const head = el('div', { class: 'draft-head' }, liveNode('span', {}, () => ui(`第 ${e.attempt} 版`, `Draft ${e.attempt}`)));
         const prose = el('div', { class: 'prose' });
+        const copy = liveNode('button', { type: 'button', class: 'ghost small', onclick: async () => {
+          try {
+            await navigator.clipboard.writeText(prose.textContent);
+            liveText(copy, () => ui('已复制', 'Copied'));
+          } catch {
+            box.classList.add('open');
+            const range = document.createRange();
+            range.selectNodeContents(prose);
+            const selection = window.getSelection();
+            selection.removeAllRanges();
+            selection.addRange(range);
+            liveText(copy, () => ui('已选中，请复制', 'Selected for copying'));
+          }
+        } }, () => ui('复制本版', 'Copy draft'));
         const box = el('div', { class: 'draft' }, head, prose);
+        head.append(copy);
         this.card.append(box);
-        this.current = { box, head, prose };
+        copy.disabled = true;
+        this.current = { box, head, prose, copy };
         this.drafts.set(e.attempt, this.current);
         break;
       }
@@ -2400,6 +3433,8 @@ class Turn {
         break;
       case 'attempt': {
         const d = this.drafts.get(e.attempt);
+        if (d && typeof e.revisedText === 'string') d.prose.textContent = e.revisedText;
+        if (d?.copy) d.copy.disabled = false;
         const ok = e.problems.length === 0;
         d?.head.append(liveNode('span', { class: `tag ${ok ? '' : 'bad'}` }, () => ui(`${num(e.chars)} 字 · 内部重复 ${pct(e.rep.selfRepeat)} · 和前文重合 ${pct(e.rep.overlapPrev)}`, `${num(e.chars)} chars · Repetition ${pct(e.rep.selfRepeat)} · Previous text overlap ${pct(e.rep.overlapPrev)}`)
           + (e.kept === undefined ? '' : e.mode === 'expand' ? ui(` · 框架里的字用上了 ${pct(e.kept)}`, ` · Outline retained ${pct(e.kept)}`) : ui(` · ${pct(e.kept)} 的字是原稿的`, ` · Original text ${pct(e.kept)}`))));
@@ -2421,6 +3456,11 @@ class Turn {
           const reason = item?.reason ?? wireText(e.item.reason);
           return ui(`没有记下${kind}「${text}」：${reason}`, `Skipped ${kind} “${text}” · ${reason}`);
         }, 'sub');
+        if ((e.i18n?.zh?.item ?? e.item).kind === '新悬念') {
+          const text = e.item.text;
+          this.card.append(liveNode('button', { type: 'button', class: 'ghost small', 'data-busy': true, disabled: true,
+            onclick: () => stageOpenQuestion(text) }, () => ui(`放入重点草稿，待核对 · ${text}`, `Review in focus draft · ${text}`)));
+        }
         break;
       case 'info': {
         // Keep each status report as a snapshot. A later language switch must
@@ -2439,8 +3479,53 @@ class Turn {
       }
       case 'answer':
         if (this.answer) this.answer.textContent = e.text;
+        if (this.action?.type === 'ask' && e.source?.origin && e.source.quote) {
+          const proof = evidenceLink(e.source.origin, e.source.quote);
+          this.card.append(liveText(proof, () => ui(`核对第 ${e.source.origin.scene} 场原文`,
+            `Check the source in scene ${e.source.origin.scene}`)));
+        } else if (this.action?.type === 'ask' && e.quoteNotLocated) {
+          this.card.append(liveNode('div', { class: 'info' }, () => ui(
+            '没能在原文中唯一定位这段引语。可在「各场」搜索几个关键词再核对。',
+            'I couldn’t locate a unique match for the quote. Search for a few words in Scenes to check it.')));
+        }
+        if (this.action?.type === 'discuss') {
+          discussionUI.turns.push({ request: this.action.request, reply: e.text.slice(0, 16000) });
+          if (discussionUI.turns.length > 4) discussionUI.turns.shift();
+          const target = this.target;
+          const hint = el('div', { class: 'info', role: 'status' });
+          if (target) liveText(hint, () => ui('在回答里选中想用的那句话，可以先和原句对照。', 'Select a line in the answer to compare it with your draft.'));
+          this.card.append(hint, liveNode('button', { type: 'button', class: 'ghost small reply-to-draft', 'data-busy': true,
+            onclick: () => {
+              if (!draftStore || busy || otherBook) return;
+              const selection = window.getSelection();
+              const picked = selection && this.answer.contains(selection.anchorNode) && this.answer.contains(selection.focusNode)
+                ? selection.toString().trim() : '';
+              const sample = picked || e.text.trim();
+              if (!sample) return;
+              if (target) {
+                if (draftBookId !== target.bookId || draftBox.value !== target.source) {
+                  liveText(hint, () => ui('原稿已变动。请重新选中要改的文字。', 'The draft has changed. Select the passage again.'));
+                  return;
+                }
+                if (/[\r\n]/.test(sample)) {
+                  liveText(hint, () => ui('请从回答里选一段，不要跨段。', 'Select a single paragraph in the answer.'));
+                  return;
+                }
+                const request = this.action.request.slice(0, 500);
+                void showDraftSuggestion(target.source, target.start, target.end, request, sample);
+                return;
+              }
+              if (draftBox.value.trim() && !confirm(ui('把这段追加到现有草稿末尾？', 'Append this passage to your existing draft?'))) return;
+              draftBox.value += (draftBox.value ? '\n\n' : '') + sample;
+              showAssist(true);
+              countDraft();
+              rememberDraft();
+            } }, () => target ? ui('和原句对照', 'Compare with draft') : ui('放进草稿，继续改', 'Edit in draft')));
+        }
         break;
       case 'scene':
+        discussionUI.turns.length = 0;
+        if (discussionUI.excerpt) attachExcerpt();
         this.showScene(e.scene);
         break;
       case 'state':
@@ -2487,7 +3572,12 @@ class Turn {
       saved ? compareButton(saved.prose, diff, what) : null));
   }
   fail(message) { this.failed = true; this.card.append(liveNode('div', { class: 'error' }, () => ui('出错：', 'Error · ') + message())); }
-  finish() { setBusy(false); scrollDown(); }
+  finish() {
+    this.nextDraft?.remove();
+    this.showOriginal?.();
+    setBusy(false);
+    if (!this.assist?.writingNext) scrollDown();
+  }
 }
 
 // ---------- 输入 ----------
@@ -2504,15 +3594,18 @@ function lengthNote() {
   // 斜杠后面可以有空格，和 session.ts 的 parseInput 一样
   const cmd = /^[/／]\s*(\S*)\s*/.exec(text);
   const body = cmd ? text.slice(cmd[0].length) : text;
+  const isDiscussion = cmd ? /^(discuss|brainstorm|讨论|聊)$/i.test(cmd[1]) : discussionUI.active;
   const isFocus = cmd && /^(focus|重点|当前重点)$/i.test(cmd[1]);
   const isDirection = !isFocus && (!cmd || /^(next|rewrite|下一场|重写)$/i.test(cmd[1])) && !/[?？]$/.test(text);
   // 提问的认法也和 parseInput 一样：/ask、/问 后面的，或者不是命令、以问号结尾的整句。旧版服务端不给这个上限，就不提示
   const isQuestion = cmd ? /^(ask|问)$/i.test(cmd[1]) : /[?？]$/.test(text);
-  const limit = isFocus ? (book?.limits?.focus ?? 400) : isDirection ? (book?.limits?.direction ?? 500) : isQuestion ? (book?.limits?.question ?? Infinity) : Infinity;
+  const limit = isDiscussion ? (book?.limits?.request ?? 6000) : isFocus ? (book?.limits?.focus ?? 400) : isDirection ? (book?.limits?.direction ?? 500) : isQuestion ? (book?.limits?.question ?? Infinity) : Infinity;
   const over = body.length > limit;
   note.hidden = !over;
   if (over) {
-    note.textContent = isFocus
+    note.textContent = isDiscussion
+      ? ui(`每条讨论消息最多 ${limit} 字，请分开发送。`, `Please split messages longer than ${limit} characters.`)
+      : isFocus
       ? ui(`当前重点有 ${num(body.length)} 字，超过 ${limit} 字：会原样保存，但规划放不下全部，先去掉已经做到的行，还不够就截掉末尾。`, `Focus length is ${num(body.length)} characters. The full text will be saved. Planning uses ${limit} characters, omitting completed items first and trimming the end if necessary.`)
       : isQuestion ? ui(`提问有 ${num(body.length)} 字：提问只会用到前 ${limit} 个字，要问的话放在最前面。`, `Question length is ${num(body.length)} characters. Put your question within the first ${limit}.`)
         : ui(`方向有 ${num(body.length)} 字，超过 ${limit} 字：规划只看得到前面的部分。要紧的话放在前面；要一直记住的，写进作者意图或当前重点。`, `Direction length is ${num(body.length)} characters. Planning uses the first ${limit}. Save lasting instructions in Intent or Current focus.`);
@@ -2525,7 +3618,11 @@ input.addEventListener('keydown', (e) => {
   // 不然打到一半的方向会被发出去，开始写一整场
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); $('form').requestSubmit(); }
 });
-async function submitInput(e) {
+$('discussToggle').addEventListener('click', () => {
+  showDiscussion(!discussionUI.active);
+  input.focus();
+});
+async function submitInput(e, command = '') {
   e.preventDefault();
   const text = input.value.trim();
   if (!text || busy) return;
@@ -2533,7 +3630,7 @@ async function submitInput(e) {
   autosize();
   lengthNote();
   // 没有执行：把原文放回去，不用从上面的气泡里再抄一遍。等的时候作者又打了新字就不动
-  if (await act(text) === false && !input.value) {
+  if (await act(command ? command + ' ' + text : text) === false && !input.value) {
     input.value = text;
     autosize();
     lengthNote();
@@ -2547,7 +3644,19 @@ async function quickAct(cmd, e) {
   if (e.detail > 1 || performance.now() < quickQuietUntil) return;
   quickQuietUntil = Infinity;
   try {
-    await act(cmd);
+    if (cmd === '/ask' && !input.value.trim()) {
+      input.value = ui('/问 ', '/ask ');
+      input.focus();
+      autosize();
+      lengthNote();
+    } else if (cmd === '/next' && discussionUI.active && !input.value.trim()) {
+      input.focus();
+      input.placeholder = ui('先输入选定的写作方向，再点「写下一场」', 'Enter the chosen direction, then click Next scene');
+    } else if ((cmd === '/next' || cmd === '/rewrite' || cmd === '/ask') && input.value.trim()) {
+      if (cmd === '/ask' && /^[/／](?:ask|问)\s+\S/iu.test(input.value.trim())) await submitInput(e);
+      else if (!/^[/／]/.test(input.value.trim())) await submitInput(e, cmd);
+      else input.focus();
+    } else await act(cmd);
   } finally {
     quickQuietUntil = performance.now() + 600;
   }
@@ -2578,25 +3687,145 @@ function displayDraft() {
 function updateSubmitted() {
   const submitted = draftStore?.current?.submitted;
   const note = $('draftSubmitted');
+  if (draftStore?.current && !draftStore.backedUp(draftStore.current)) {
+    note.hidden = false;
+    note.textContent = ui('浏览器未能备份当前草稿。离开前请复制文字。', 'This browser could not back up your draft. Copy it before leaving.');
+    return;
+  }
   note.hidden = !submitted;
+  if (submitted?.mode === 'restored') {
+    note.textContent = ui('这是交过的原稿副本。请先检查「各场」，以免重复入书。', 'This copy was submitted before. Check Scenes to avoid adding it twice.');
+    return;
+  }
   if (submitted) note.textContent = ui(`这份草稿${submitted.at < performance.timeOrigin ? '在刷新前' : ''}已经提交过，这一页没有等到结果。先看右边“各场”里是不是多了一场：服务端没有停的话会把它写完，多出来的一场就是它，这时原稿可以自己清空，再提交一次会多出重复的一场。状态栏回到“空闲”以后“各场”里还是没有多，就是没有存成，可以再提交。原稿留在这里没有动。`, `This draft was submitted${submitted.at < performance.timeOrigin ? ui('在刷新前', ' before the page refreshed') : ''} but the result is unknown. Once the server is idle, check Scenes. If you see a new scene, clear this draft. Otherwise try again.`);
 }
 const legacyKey = () => 'nh-draft:' + book.title;
 function legacyDraft() {
   try { return localStorage.getItem(legacyKey()); } catch { return null; }
 }
+// Originals are read from this book. Opening a copy never appends a scene
+// and must not reuse the current draft's local backup slot.
+$('originals').addEventListener('click', () => {
+  if (!draftStore || otherBook) return;
+  const store = draftStore;
+  const dialog = $('originalDialog');
+  const select = el('select', { id: 'originalList', 'aria-label': ui('备份时间', 'Time saved') });
+  const older = el('button', { type: 'button', hidden: true }, ui('更早的备份', 'Load older'));
+  const preview = el('div', { class: 'prose', tabindex: '0' });
+  const status = el('div', { class: 'info', role: 'status' });
+  const backup = el('button', { type: 'button', class: 'small save-now', hidden: !draftBox.value.trim(), disabled: true },
+    ui('备份当前草稿', 'Back up current draft'));
+  const restore = el('button', { type: 'button', class: 'primary', disabled: true }, ui('作为新草稿打开', 'Open as new draft'));
+  const close = el('button', { type: 'button', class: 'ghost', onclick: () => dialog.close() }, ui('关闭', 'Close'));
+  const valid = () => dialog.open && dialog.contains(select) && store === draftStore && !otherBook;
+  let seq = 0, text, justSaved;
+  async function load(path) {
+    const res = await api('/api/originals' + path);
+    const data = await res.json();
+    if (!res.ok) throw responseError(data, `HTTP ${res.status}`);
+    return data;
+  }
+  async function show() {
+    const n = ++seq;
+    preview.textContent = '';
+    restore.disabled = true;
+    status.textContent = ui('正在读取原稿…', 'Loading draft…');
+    try {
+      const result = await load('/' + encodeURIComponent(select.value));
+      if (!valid() || n !== seq) return;
+      text = result.draft;
+      preview.textContent = text;
+      preview.scrollTop = 0;
+      status.textContent = select.value === justSaved
+        ? ui('当前草稿已备份到书里的 drafts 文件夹，未入书。', 'Draft saved in the book’s drafts folder. The manuscript is unchanged.')
+        : select.value.startsWith('draft-') ? ui('草稿备份。打开副本会保留当前草稿。', 'Opening a copy keeps your current draft.')
+        : ui('只打开副本。入书前请检查「各场」，避免重复。', 'Opens a copy. Check Scenes before saving it to avoid duplicates.');
+      restore.disabled = !text;
+    } catch (e) { if (n === seq) status.textContent = failureMessage(e); }
+  }
+  async function list() {
+    const before = select.lastElementChild?.value;
+    older.disabled = select.disabled = backup.disabled = restore.disabled = true;
+    try {
+      const page = await load(before ? '?before=' + encodeURIComponent(before) : '');
+      if (!valid()) return;
+      older.hidden = !page.more;
+      for (const { name, at } of page.originals) {
+        const when = new Date(at).toLocaleString(ui('zh-CN', 'en-US'));
+        const kind = name.startsWith('keep-') ? ui('交稿', 'Submitted') : ui('草稿', 'Draft');
+        select.append(el('option', { value: name }, `${when} · ${kind}`));
+      }
+      if (page.originals.length) {
+        select.hidden = false;
+        select.value = page.originals.find(item => item.name === justSaved)?.name ?? page.originals[0].name;
+        await show();
+      } else if (!before) {
+        select.hidden = true;
+        status.textContent = ui('可随时备份草稿，点「原样收下」也会自动备份。', 'Back up a draft at any time. Keep as written also saves a copy.');
+      }
+    } catch (e) { status.textContent = failureMessage(e); }
+    finally { older.disabled = select.disabled = false; backup.disabled = !!justSaved; }
+  }
+  backup.onclick = async () => {
+    if (!valid() || backup.disabled) return;
+    ++seq;
+    backup.disabled = restore.disabled = select.disabled = older.disabled = true;
+    try {
+      const r = await post('/api/originals', { draft: draftBox.value });
+      const result = await r.json();
+      if (!r.ok) throw responseError(result, `HTTP ${r.status}`);
+      if (!valid()) return;
+      justSaved = result.file;
+      select.replaceChildren();
+      await list();
+    } catch (e) {
+      backup.disabled = select.disabled = older.disabled = false;
+      status.textContent = failureMessage(e);
+    }
+  };
+  select.onchange = show;
+  older.onclick = list;
+  restore.onclick = () => {
+    if (!valid() || !text || restore.disabled) return;
+    if (busy) {
+      status.textContent = ui('请等当前操作完成后再打开副本。', 'Wait for the current action to finish, then open the copy.');
+      return;
+    }
+    if (draftBox.value !== (store.current?.draft ?? '') || assistNote.value !== (store.current?.note ?? '')
+        || (store.current && !store.backedUp(store.current))) {
+      status.textContent = ui('当前草稿还没有备份，请先复制保存。', 'Your current draft has no backup. Copy it first.');
+      return;
+    }
+    store.save(text.replace(/\r\n?/g, '\n'), '', true);
+    if (select.value.startsWith('keep-')) store.mark(store.current, { mode: 'restored', at: Date.now() });
+    displayDraft();
+    dialog.close();
+    draftBox.focus();
+  };
+  dialog.replaceChildren(el('div', { class: 'head' }, el('h2', { id: 'originalHeading' }, ui('原稿备份', 'Saved originals')), el('span', { class: 'spacer' }), close),
+    el('div', { class: 'body' }, el('div', { class: 'editor-bar' }, select, older), preview, status, el('div', { class: 'editor-bar' }, backup, restore)));
+  dialog.showModal();
+  void list();
+});
 function updateRecovery() {
   recovery.hidden = true;
-  if (!draftStore || draftStore.current) return;
-  recovery.replaceChildren(el('option', { value: '' }, ui('恢复未提交的草稿…', 'Recover a draft…')));
+  if (!draftStore) return;
+  recovery.replaceChildren(el('option', { value: '' }, draftStore.current
+    ? ui('切换草稿…', 'Switch drafts…') : ui('恢复未提交的草稿…', 'Recover a draft…')));
   for (const copy of draftStore.backups()) {
+    if (copy.revision === draftStore.current?.revision || (busy && copy.submitted)) continue;
     recovery.append(el('option', { value: copy.slot }, (copy.draft.trim() || copy.note || ui('空白草稿', 'Blank draft')).slice(0, 40)));
   }
-  if (legacyDraft()) recovery.append(el('option', { value: 'legacy' }, ui(`将旧版《${book.title}》的草稿恢复到本书`, `Restore the old draft for “${book.title}” into this book`)));
+  if (!draftStore.current && legacyDraft()) recovery.append(el('option', { value: 'legacy' }, ui(`将旧版《${book.title}》的草稿恢复到本书`, `Restore the old draft for “${book.title}” into this book`)));
   recovery.hidden = recovery.options.length < 2;
 }
 recovery.addEventListener('change', () => {
-  if (!draftStore || draftStore.current) return;
+  if (!draftStore || busy || otherBook) { recovery.value = ''; return; }
+  if (draftStore.current && !draftStore.backedUp(draftStore.current)) {
+    recovery.value = '';
+    updateSubmitted();
+    return;
+  }
   if (recovery.value === 'legacy') {
     const draft = legacyDraft();
     if (draft) {
@@ -2617,8 +3846,9 @@ window.addEventListener('storage', (event) => {
   if (draftStore && (!event.key || event.key === legacyKey() || event.key.startsWith(draftStore.key + ':'))) updateRecovery();
 });
 function rememberDraft() {
+  const slot = draftStore?.current?.slot;
   draftStore?.save(draftBox.value, assistNote.value);
-  updateRecovery();
+  if (slot !== draftStore?.current?.slot) updateRecovery();
   updateSubmitted();
 }
 function countDraft() {
@@ -2632,11 +3862,72 @@ function showAssist(on) {
   $('assist').hidden = !on;
   $('assistToggle').classList.toggle('on', on);
   $('assistToggle').setAttribute('aria-expanded', String(on));
-  if (on) draftBox.focus();
+  if (on) { if (discussionUI.excerpt) attachExcerpt(); draftBox.focus(); }
 }
 $('assistToggle').addEventListener('click', () => showAssist($('assist').hidden));
+$('detach').addEventListener('click', () => { attachExcerpt(); input.focus(); });
+$('discussDraft').addEventListener('click', () => {
+  if (busy || otherBook || !draftStore) return;
+  const from = draftBox.selectionStart, to = draftBox.selectionEnd;
+  const excerpt = from < to ? draftBox.value.slice(from, to) : draftBox.value;
+  const max = book?.limits?.excerpt ?? 3000;
+  if (!excerpt.trim() || excerpt.length > max) {
+    attachExcerpt();
+    const status = $('attachmentStatus');
+    liveText(status, () => ui(`请先贴上草稿，选中要讨论的文字（最多 ${max} 字）。`,
+      `Paste your draft and select up to ${max} characters to discuss.`));
+    status.hidden = false;
+    draftBox.focus();
+    return;
+  }
+  attachExcerpt(excerpt, discussionTarget(draftBox.value, from, to, draftBookId));
+  showDiscussion(true);
+  showAssist(false);
+  input.placeholder = ui('这段哪里不对？先说理由，别重写。', 'What feels off here? Give me feedback before rewriting.');
+  input.focus();
+});
 draftBox.addEventListener('input', () => { countDraft(); rememberDraft(); });
 assistNote.addEventListener('input', rememberDraft);
+$('previewDraft').addEventListener('click', async () => {
+  if (busy || !draftStore || otherBook) return;
+  const draft = draftBox.value;
+  const note = assistNote.value.trim();
+  if (!draft.trim()) return draftBox.focus();
+  if (!note) return assistNote.focus();
+  const from = draftBox.selectionStart;
+  const to = draftBox.selectionEnd;
+  await showDraftSuggestion(draft, from, to, note);
+});
+async function showDraftSuggestion(draft, from, to, note, sample, quick = false) {
+  const card = liveCard(() => ui('试改草稿 · 未入书', 'Draft suggestion · not saved to the book'));
+  async function fetchEdit(params) {
+    setBusy(true, () => ui('试改草稿', 'Previewing a draft edit'));
+    const careful = params.careful ?? $('draftCareful').checked;
+    const progress = previewProgress(card, careful);
+    try {
+      const r = await post('/api/draft/preview', { draft, careful, ...params }, {}, progress.signal);
+      const data = await r.json();
+      if (!r.ok) throw responseError(data, `HTTP ${r.status}`);
+      return { ...data, careful };
+    } finally { progress.finish(); setBusy(false); }
+  }
+  try {
+    const data = sample ? { start: from, end: to, replacement: sample }
+      : await fetchEdit({ note, from, to, ...(quick ? { careful: false } : {}) });
+    const panel = el('div', { class: 'edit-preview' });
+    card.append(panel);
+    candidates(panel, draftBox, draft, data, note, fetchEdit);
+  } catch (e) {
+    card.append(el('div', { class: 'info' }, note), liveNode('div', { class: 'error' }, () => failureMessage(e)));
+    offerQuickRetry(e, card, () => {
+      if (draftBox.value !== draft || assistNote.value.trim() !== note) {
+        card.append(liveNode('div', { class: 'info' }, () => ui('草稿或要求已变动，请重新试改。', 'Your draft or request changed. Start a new preview.')));
+        return;
+      }
+      void showDraftSuggestion(draft, from, to, note, undefined, true);
+    });
+  } finally { revealPreview(card); }
+}
 function submitAssist(mode) {
   const draft = draftBox.value;
   if (busy || !draftStore) return;
@@ -2648,17 +3939,215 @@ function submitAssist(mode) {
   if (draftStore.current?.submitted && !confirm(ui('这份草稿已经提交过，服务端很可能已经把它存成了一场：先看看右边“各场”里是不是多了一场。\n\n再提交一次会多出重复的一场，还要提交吗？', 'You submitted this draft already. Check Scenes first to avoid a duplicate.\n\nSubmit again?'))) return;
   act(`/${mode}${note ? ` ${note}` : ''}`, undefined, { mode, draft, bookId: draftBookId, store: draftStore, snapshot: draftStore.current });
 }
-for (const b of document.querySelectorAll('button[data-assist]')) b.addEventListener('click', () => submitAssist(b.dataset.assist));
+// Keep the original draft until the author chooses paragraphs. When a
+// paragraph was split or joined, compare the entire passage instead of guessing.
+function reviewPass(card, draft, result, mode) {
+  const dialog = el('dialog', { class: 'review-dialog', 'aria-label': ui('对照原稿', 'Compare with original') });
+  const wrap = el('div', { class: 'review-content' });
+  const enlarge = liveNode('button', { type: 'button', class: 'small enlarge-review', onclick: expandReview },
+    () => ui('放大对照', 'Full comparison'));
+  const close = liveNode('button', { type: 'button', class: 'ghost small', onclick: () => dialog.close() },
+    () => ui('返回编辑器', 'Back to editor'));
+  function expandReview() {
+    if (dialog.open) return;
+    card.append(dialog);
+    dialog.replaceChildren(el('div', { class: 'head' },
+      liveNode('h2', {}, () => ui('对照原稿', 'Compare with original')),
+      el('span', { class: 'spacer' }), close), wrap);
+    dialog.showModal();
+    dialog.scrollTop = 0;
+  }
+  dialog.onclose = () => { card.append(wrap); dialog.remove(); };
+  const original = [...draft.matchAll(/[^\r\n]+/g)].filter(m => m[0].trim());
+  const after = result.text.split(/\r?\n/).filter(s => s.trim());
+  const groups = [];
+  const compare = el('div', { class: 'review-parts' });
+  const editor = el('textarea', { class: 'review-text', rows: 6, 'aria-label': ui('编辑准备采用的版本', 'Edit the version to use') });
+  const info = el('div', { class: 'info', role: 'status' });
+  const use = liveNode('button', { type: 'button', class: 'small primary review-use', onclick: () => {
+    if (busy || otherBook || !editor.value.trim()) return;
+    if (draftBox.value !== draft) return stale();
+    const from = editor.selectionStart, to = editor.selectionEnd;
+    if (dialog.open) dialog.close();
+    draftBox.value = editor.value;
+    showAssist(true);
+    if (to > from) draftBox.setSelectionRange(from, to);
+    countDraft();
+    rememberDraft();
+    applied = draftBox.value;
+    liveText(info, () => ui('已放入草稿，仍未入书。', 'In your draft. The manuscript is unchanged.'));
+    sync();
+  } }, () => ui('放进草稿', 'Use in draft'));
+  const undo = liveNode('button', { type: 'button', class: 'small review-undo', hidden: true, onclick: () => {
+    if (busy || otherBook) return;
+    if (applied !== draftBox.value) return stale();
+    draftBox.value = draft;
+    showAssist(true);
+    countDraft();
+    rememberDraft();
+    applied = undefined;
+    liveText(info, () => '');
+    sync();
+  } }, () => ui('恢复原稿', 'Restore original'));
+  const dismiss = liveNode('button', { type: 'button', class: 'small ghost', onclick: () => {
+    if (dialog.open) dialog.close();
+    card.closest('.msg')?.remove();
+  } }, () => ui('舍弃这版', 'Discard version'));
+  let applied;
+  const chosenText = () => {
+    if (!groups.length) return result.text;
+    let text = draft;
+    for (const { check, start, end, replacement } of [...groups].reverse()) {
+      if (check.checked) text = text.slice(0, start) + replacement + text.slice(end);
+    }
+    return text;
+  };
+  function stale() {
+    liveText(info, () => ui('草稿已变动，保留了你刚写的内容。', 'Your draft changed. Your latest text is intact.'));
+  }
+  function sync() {
+    const used = applied !== undefined;
+    editor.readOnly = used;
+    use.hidden = dismiss.hidden = used;
+    use.disabled = draft === editor.value || !editor.value.trim();
+    undo.hidden = !used;
+    for (const group of groups) group.check.disabled = used;
+    all.hidden = none.hidden = used || !groups.length;
+    if (groups.length) liveText(tally, () => ui(
+      `已选 ${groups.filter(g => g.check.checked).length} / ${groups.length} 处改动`,
+      `${groups.filter(g => g.check.checked).length} of ${groups.length} changes selected`));
+  }
+  const tally = el('span', { class: 'info' });
+  function chooseAll(checked) {
+    if (applied !== undefined) return;
+    if (editor.value !== chosenText() && !confirm(ui('重选会替换下方手改的版本，继续吗？', 'Replace your manual edits with this selection?'))) return;
+    for (const g of groups) g.check.checked = checked;
+    editor.value = chosenText();
+    sync();
+  }
+  const all = liveNode('button', { type: 'button', class: 'small review-all', onclick: () => chooseAll(true) }, () => ui('全选', 'Select all'));
+  const none = liveNode('button', { type: 'button', class: 'small review-none', onclick: () => chooseAll(false) }, () => ui('全不选', 'Select none'));
+  let cautious = false;
+  // Only polish promises paragraph alignment. Expansion can move material
+  // across paragraphs even when the final count happens to match.
+  if (mode === 'polish' && after.length === original.length && after.length > 1) {
+    original.forEach((m, i) => {
+      const source = m[0], replacement = after[i];
+      if (source === replacement) return;
+      const hold = result.rowHints?.[i]?.some(h => h !== 'unchanged');
+      if (hold) cautious = true;
+      const check = el('input', { type: 'checkbox', checked: !hold });
+      const id = i + 1;
+      const item = { start: m.index, end: m.index + source.length, replacement, check };
+      groups.push(item);
+      check.onchange = () => {
+        check.checked = !check.checked;
+        if (editor.value !== chosenText() && !confirm(ui('重选段落会替换下方手改的版本，继续吗？', 'Rebuild from the selected paragraphs and replace your manual edits below?'))) return;
+        check.checked = !check.checked;
+        editor.value = chosenText();
+        sync();
+      };
+      compare.append(el('label', { class: 'review-line' }, check, liveNode('strong', {}, () => ui(`采用第 ${id} 段改法`, `Use paragraph ${id}`)),
+        el('del', {}, source), el('ins', {}, replacement),
+        liveNode('div', { class: 'edit-warning' }, () => (result.rowHints?.[i] ?? []).map(reviewHint).join(' '))));
+    });
+  }
+  if (!groups.length) compare.append(el('div', { class: 'prose diff' }, ...diffNodes(result.diff)));
+  editor.value = chosenText();
+  editor.oninput = sync;
+  const warnings = liveNode('div', { class: 'edit-warning' }, () => [...(result.i18n?.[uiLang]?.warnings ?? result.warnings),
+    ...(groups.length ? [] : [...new Set(result.rowHints?.flat() ?? [])].filter(h => h !== 'numbers').map(reviewHint))].join('\n'));
+  const details = el('details', { open: groups.length > 0 },
+    liveNode('summary', {}, () => ui('对照原稿', 'Compare with original')), compare);
+  const compareTools = el('div', { class: 'editor-bar' }, tally, all, none);
+  const review = el('div', { class: 'review-source' }, warnings,
+    cautious ? liveNode('div', { class: 'edit-warning' }, () => ui(
+      '有提示的段落先保留原文，核对后再勾选。', 'Flagged paragraphs start with the original text. Select a change after reviewing it.')) : null,
+    compareTools, details);
+  const revised = el('div', { class: 'review-current' },
+    liveNode('div', { class: 'info' }, () => ui('可直接改。选中文字，放进草稿后就能接着改那一句。',
+      'Edit freely. Select a line here to keep it selected in your draft.')), editor,
+    el('div', { class: 'editor-bar' }, use, undo, dismiss), info);
+  wrap.append(review, revised);
+  card.append(enlarge, wrap);
+  if (draft === result.text) liveText(info, () => ui('这版和原文相同。', 'Identical to the original.'));
+  sync();
+  if (groups.length && !document.querySelector('dialog[open]') && draft === draftBox.value) expandReview();
+}
+
+async function tryAssist(mode) {
+  if (busy || otherBook || !draftStore) return;
+  const draft = draftBox.value;
+  if (!draft.trim()) return draftBox.focus();
+  const note = assistNote.value.trim();
+  const label = () => mode === 'polish' ? ui('润色预览 · 未入书', 'Polish preview · unsaved') : ui('扩写预览 · 未入书', 'Expansion preview · unsaved');
+  const card = liveCard(label);
+  const output = el('div', { class: 'prose' });
+  card.append(el('div', { class: 'info' }, note), output);
+  setBusy(true, label);
+  const progress = previewProgress(card);
+  try {
+    const res = await post('/api/draft/assist', { draft, note, mode, language: book.language }, { accept: 'application/x-ndjson' }, progress.signal);
+    if (!res.ok) throw responseError(await res.json(), `HTTP ${res.status}`);
+    let result;
+    for await (const event of jsonLines(res)) {
+      if (event.type === 'error') throw new Error(notice(event, 'message'));
+      if (event.type === 'delta') {
+        const follow = nearBottom();
+        output.append(event.text);
+        if (follow) scrollDown(true);
+      }
+      if (event.type === 'proposal') result = event;
+    }
+    if (!result) throw new Error(ui('预览中断，草稿仍是原样。', 'Preview interrupted. Your draft is unchanged.'));
+    output.remove();
+    reviewPass(card, draft, result, mode);
+  } catch (e) {
+    output.remove();
+    card.append(liveNode('div', { class: 'error' }, () => failureMessage(e)));
+  } finally { progress.finish(); setBusy(false); revealPreview(card); }
+}
+for (const b of document.querySelectorAll('button[data-assist]')) {
+  b.addEventListener('click', () => b.dataset.assist === 'keep' ? submitAssist('keep') : tryAssist(b.dataset.assist));
+}
 
 function writeWelcome(card) {
   const last = book.state.scenes.at(-1);
-  card.replaceChildren(el('div', { class: 'label' }, ui('欢迎', 'Welcome')));
+  card.classList.toggle('first-page', !last);
+  card.replaceChildren(el('div', { class: 'label' }, last ? ui('欢迎', 'Welcome') : ui('你的写作台', 'Your writing desk')));
+  if (!last) card.append(el('h2', {}, ui('从你写的一句话开始。', 'Start with your own words.')));
   card.append(el('div', { class: 'info' },
-    ui(`《${book.title}》目前 ${book.state.scenes.length} 场、${manuscriptSize(book)}。\n`, `“${book.title}” · ${book.state.scenes.length} scene${book.state.scenes.length === 1 ? '' : 's'} · ${manuscriptSize(book)}\n`)
-    + ui('直接输入这一场的方向就能写下一场；以问号结尾是提问，程序只根据人物、悬念、事实和摘要回答。输入 /help 查看全部命令。', 'Describe the next scene to write it. End with a question mark to ask about your book. Type /help for all commands.')
+    (last ? ui(`《${book.title}》目前 ${book.state.scenes.length} 场、${manuscriptSize(book)}。\n`, `“${book.title}” · ${book.state.scenes.length} scene${book.state.scenes.length === 1 ? '' : 's'} · ${manuscriptSize(book)}\n`) : '')
+    + (!last ? ui('选中一句对白，聊聊人物，或者试两种改法。等你点「原样收下」再存进书里。', 'Select a line, talk through a character or try a revision. Choose Keep as written to save your draft as a scene.') : ui('点「先讨论」聊想法、试写几句，书稿不会变。有了自己的稿子，可以点「我来写这一场」。直接输入方向会写下一场，以问号结尾可以查前文。', 'Choose Discuss to try ideas without changing your book. Choose Write my own to work on your draft. A direction writes the next scene. A question mark asks about earlier scenes.'))
     + (last ? ui(`\n\n上一场（第 ${last.index} 场）：${last.summary}`, `\n\nLast scene (${last.index}) · ${last.summary}`) : '')
     + (book.orphans.length ? ui(`\n\n注意：scenes/ 里有中断留下的文件：${book.orphans.join('、')}，确认没用后删掉才能继续写。`, `\n\nInterrupted files in scenes/ · ${book.orphans.join(ui('、', ', '))}. Review and remove unused files before continuing.`) : '')));
-  if (!book.intent) {
+  if (!last) {
+    card.append(el('div', { class: 'editor-bar' },
+      el('button', { type: 'button', class: 'primary', onclick: () => showAssist(true) }, ui('贴上我的草稿', 'Paste my draft')),
+      el('button', { type: 'button', id: 'sampleEdit', 'data-busy': true, disabled: busy, onclick: () => {
+        if (!draftStore || busy || otherBook) return;
+        if (draftBox.value.trim() || assistNote.value.trim()) { showAssist(true); return; }
+        const en = book.language === 'en';
+        draftBox.value = en ? '“Keep it,” she said. She put the key in my hand.\nThe lock had been changed in May.' : '“留着吧。”她把钥匙放在我手心。\n五月的时候，锁就换过了。';
+        assistNote.value = en ? 'Replace “put” with “pressed”' : '把“放在”换成“按在”';
+        showAssist(true);
+        countDraft();
+        rememberDraft();
+        draftBox.setSelectionRange(0, draftBox.value.indexOf('\n'));
+        $('previewDraft').click();
+      } }, ui('试改一句 · 无需模型', 'Try a local edit')),
+      el('button', { type: 'button', class: 'ghost', onclick: () => openDocs('intent') }, ui('写作者意图', 'Set author’s intent'))));
+    const idea = book.language === 'en'
+      ? 'He gives her a key, knowing the lock has been changed. Give me two reasons he might do it. Leave the scene to me.'
+      : '他明知道锁已经换了，为什么还把钥匙交给她？给我两个可能的理由，正文我自己写。';
+    card.append(el('div', { class: 'idea' }, el('div', { class: 'label' }, ui('还没有稿子？先聊个想法', 'Starting from an idea?')),
+      el('button', { type: 'button', 'data-busy': true, disabled: busy, onclick: () => {
+        if (busy || otherBook) return;
+        showDiscussion(true);
+        if (!input.value.trim()) input.value = idea;
+        autosize(); lengthNote(); input.focus();
+      } }, idea)));
+  } else if (!book.intent) {
     card.append(el('div', { class: 'nudge' },
       el('span', {}, ui('还没写作者意图。建议先写几句：这本书的题材、基调、主线和结局方向，规划会更贴近你的想法。', 'Tell the model about the genre, tone, plot and ending before your first scene.')),
       el('button', { type: 'button', onclick: () => openDocs('intent') }, ui('写作者意图', 'Set author’s intent'))));
@@ -2674,11 +4163,8 @@ $('bookLanguage').addEventListener('change', (event) => changeLanguage(event.tar
   if (!book) return;
   const card = addCard('');
   card.id = 'welcome';
+  if (!book.state.scenes.length) showDiscussion(true);
   writeWelcome(card);
-  if (!book.intent) {
-    // 新书还没写过一场时，直接把右边切到意图与重点；窄屏上面板在对话下面，只切标签，不把页面滚过去
-    if (!draftStore?.current && !book.state.scenes.some((s) => s.source === 'generated')) return openDocs('intent', matchMedia('(min-width: 901px)').matches);
-  }
   if (!draftStore?.current) input.focus();
 })();
 </script>

@@ -1,0 +1,7 @@
+# Retain the evaluation inputs and snapshots used by recall-check and story-check.
+# Full historical model traces and undo history remain available in a Git clone.
+eval/runs/**/runs export-ignore
+eval/runs/**/history export-ignore
+eval/runs/**/*.log export-ignore
+eval/runs/audit export-ignore
+eval/runs/memory-long/probes/results.jsonl export-ignore

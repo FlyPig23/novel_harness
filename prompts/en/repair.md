@@ -1,5 +1,9 @@
 Revise only the indicated passage of this English novel. Read its surrounding paragraphs for context.
 
+## Voice for this book
+{{style}}
+Use these preferences for prose only. Current requests, exact lines and story facts take priority.
+
 ## Author direction
 {{direction}}
 

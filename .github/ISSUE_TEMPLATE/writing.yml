@@ -1,0 +1,43 @@
+name: Writing feedback / 写作反馈
+description: Tell us where the writing flow broke down. 说说你写到哪一步卡住了。
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue will be public. Please use a short made-up example. Leave out your manuscript, keys, logs and personal details.
+
+        这里的反馈会公开。请用虚构的小例子，别贴未发表的书稿、密钥、日志或个人信息。
+  - type: dropdown
+    id: step
+    attributes:
+      label: Where did you get stuck? / 卡在哪一步？
+      options:
+        - Online demo / 在线演示
+        - Getting started / 安装和启动
+        - Discussing a draft / 讨论草稿
+        - Editing one passage / 选段试改
+        - Reviewing a scene / 逐段审稿
+        - Voice and preferences / 本书写法
+        - Character knowledge or plot / 人物认知或剧情
+        - Other / 其他
+    validations:
+      required: true
+  - type: textarea
+    id: experience
+    attributes:
+      label: What did you want to do? What happened? / 想怎么写？实际发生了什么？
+      placeholder: |
+        I wanted to shorten a line. The speaker switched from “we” to “I”.
+        我只想让这句短一点，改完以后“我们”变成了“我”。
+    validations:
+      required: true
+  - type: textarea
+    id: preferred
+    attributes:
+      label: What would you keep or change? / 哪些字想留，哪些想改？
+      description: One invented line is enough. 可以举一句虚构的例子。
+  - type: input
+    id: environment
+    attributes:
+      label: Model and device, if relevant / 相关的模型和设备
+      placeholder: Qwen, macOS, Chrome

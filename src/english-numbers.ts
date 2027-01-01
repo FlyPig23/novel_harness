@@ -60,6 +60,6 @@ export function englishNumerals(text: string, loose: boolean) {
 }
 
 export function englishNumberLabel(key: string) {
-  return key.replace(/^(\d+)年(?=$|\d)/, '$1-').replace(/(\d+)月(?=$|\d)/, (_, m) => months[Number(m) - 1] + ' ')
+  return key.replace(/^(\d+)年(?=$|\d)/, '$1-').replace(/(\d+)月(?=$|\d)/, (_, m) => (months[Number(m) - 1] ?? m) + ' ')
     .replace(/(\d+)日$/, '$1').replace(/[- ]$/, '');
 }

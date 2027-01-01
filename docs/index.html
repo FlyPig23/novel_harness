@@ -5,6 +5,12 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="description" content="Explore three recorded novel-harness examples in English and Chinese. 切换场次，查看人物知情、剧情因果和悬念的原文依据。">
 <meta name="color-scheme" content="light">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Story memory · novel-harness">
+<meta property="og:description" content="Check what each character knew at a given moment. Trace a plot thread back to the lines that started it.">
+<meta property="og:image" content="https://flypig23.github.io/novel_harness/assets/editor.png">
+<meta property="og:image:alt" content="A line of manuscript highlighted in the novel-harness editor.">
+<meta name="twitter:card" content="summary_large_image">
 <title>船库的口令 · novel-harness</title>
 <style>
 :root{--ink:#102e3a;--sea:#227b76;--red:#ad4937;--coral:#ffa486;--mute:#586c6f;--rule:#d7dad2;--paper:#fffcf5;--book:Georgia,"Songti SC","Noto Serif CJK SC","STSong","SimSun",serif}
@@ -65,11 +71,12 @@ main{width:min(96%,570px)}header{padding:16px 4px 14px;gap:8px}.word{font-size:2
 .details{padding-top:7px}.key{min-height:32px;padding:1px 0}.key strong{font-size:14px}.key span:first-child{font-size:13px}
 footer{margin:14px 6px;font-size:12px;align-items:start}#linehint{font-size:11px}.passage{padding:8px 0}#text{margin-top:6px}}
 @media(max-width:370px){.num{display:none}nav{gap:8px}.word{font-size:19px}#back:before{display:none}.paging{padding:12px}#back,#advance{padding:8px 5px}#upto{font-size:12px}}
+@media(max-width:560px){header{flex-wrap:wrap}nav{margin-left:auto}nav a:last-child{display:none}}
 </style>
 </head>
 <body>
 <main>
-<header><div class="word"><svg viewBox="0 0 36 32" fill="none" aria-hidden="true"><path d="M2 6Q10 4 18 10Q26 4 34 6V27Q27 25 18 30Q9 25 2 27Z M18 10V30" stroke="currentColor" stroke-width="2"/><path d="M24 2h5v16l-2.5-3-2.5 3Z" fill="#bc563e"/></svg>novel-harness</div><nav><button id="lang">English</button><a href="https://github.com/FlyPig23/novel_harness" target="_blank" rel="noopener noreferrer">GitHub ↗</a></nav></header>
+<header><div class="word"><svg viewBox="0 0 36 32" fill="none" aria-hidden="true"><path d="M2 6Q10 4 18 10Q26 4 34 6V27Q27 25 18 30Q9 25 2 27Z M18 10V30" stroke="currentColor" stroke-width="2"/><path d="M24 2h5v16l-2.5-3-2.5 3Z" fill="#bc563e"/></svg>novel-harness</div><nav><a id="workshop" href="./workshop.html"></a><button id="lang">English</button><a href="https://github.com/FlyPig23/novel_harness" target="_blank" rel="noopener noreferrer">GitHub ↗</a></nav></header>
 <div id="tabs" role="group"></div>
 <section aria-labelledby="title">
 <div class="cover">
@@ -171,6 +178,8 @@ function render(keepCitation=false){
  if(!keepCitation)selected=book===1?refs.length-1:0;
  document.documentElement.lang=t('zh-CN','en');document.title=names[book]+' · novel-harness';
  $('lang').textContent=t('English','简体中文');
+ $('workshop').textContent=t('试改一句','Try an edit');
+ $('workshop').href='./workshop.html?lang='+(en?'en':'zh');
  $('tabs').setAttribute('aria-label',t('选择故事','Select a story'));
  $('ticks').setAttribute('aria-label',t('读到哪一场','Read through scene'));
  $('tabs').replaceChildren();labels.forEach((v,i)=>{const b=document.createElement('button');b.innerHTML='<span class="num">'+num(i+1)+'</span>'+v;b.setAttribute('aria-pressed',book===i);b.onclick=()=>{book=i;n=start[i];render();$('tabs').children[i].focus({preventScroll:true})};$('tabs').append(b)});

@@ -6,7 +6,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { authoredLines } from '../src/relations.js';
 import { parseInput } from '../src/session.js';
 
@@ -107,6 +107,133 @@ function findAll(node: Loose, test: (n: Loose) => boolean, out: Loose[] = []): L
 }
 const buttonNamed = (tree: Loose, label: string) => findAll(tree, (n) => n.tag === 'button' && textOf(n) === label)[0];
 const byId = (tree: Loose, id: string) => findAll(tree, (n) => n.attrs.id === id)[0];
+
+describe('reading a suggestion in context', () => {
+  const reader = () => load(['readThrough'], { el }).readThrough;
+
+  it('switches just the selected occurrence, and reflects manual edits and version changes immediately', () => {
+    const input = 'Rain. Rain. Rain.';
+    const preview = reader()(input, 6, 11);
+    const passage = findAll(preview.panel, n => n.attrs.class === 'passage')[0];
+    preview.update('Fog.');
+    expect(textOf(passage)).toBe('Rain. Fog. Rain.');
+    buttonNamed(preview.panel, '读原句').click();
+    expect(textOf(passage)).toBe(input);
+    preview.update('Fog.');
+    expect(textOf(passage)).toBe(input);
+    buttonNamed(preview.panel, '读改句').click();
+    expect(textOf(passage)).toBe('Rain. Fog. Rain.');
+    buttonNamed(preview.panel, '读原句').click();
+    preview.update('<new>');
+    expect(textOf(passage)).toBe('Rain. <new> Rain.');
+    expect(findAll(passage, n => n.tag === 'mark')).toHaveLength(1);
+    preview.update('Rain.');
+    expect(buttonNamed(preview.panel, '读原句').hidden).toBe(true);
+  });
+
+  it('keeps reading feedback editable and in the manuscript language, with one copy per version', () => {
+    const ctx = load(['readThrough', 'candidates', 'correctionFor', 'reviewHint'], {
+      el, candidateCount: 0, busy: false, otherBook: false, book: { language: 'en' }, Event: class {},
+    });
+    const panel = el('div'), field = { value: 'She put it down. She turned.' }, refine = vi.fn();
+    ctx.candidates(panel, field, field.value, { start: 0, end: 16, replacement: 'She dropped it.' }, 'A small movement.', refine);
+    const ask = findAll(panel, n => n.attrs.class === 'edit-request')[0];
+    ask.dispatchEvent = () => ask.oninput();
+    ask.parentElement = { scrollIntoView: () => {} };
+    ask.maxLength = 500;
+    ask.value = 'Use her sleeve.';
+    const action = buttonNamed(panel, '+ 动作不通');
+    action.click();
+    action.click();
+    expect(ask.value).toMatch(/^Use her sleeve\. Check where/);
+    expect(ask.value.match(/Check where/g)).toHaveLength(1);
+    expect(field.value).toBe('She put it down. She turned.');
+    expect(refine).not.toHaveBeenCalled();
+  });
+
+  it('keeps optional dialogue roles in the editable request until the author chooses to refine', () => {
+    const ctx = load(['readThrough', 'candidates', 'correctionFor', 'reviewHint'], {
+      el, candidateCount: 0, busy: false, otherBook: false, book: { language: 'zh' }, Event: class {},
+    });
+    const panel = el('div'), field = { value: '她低声问。' }, refine = vi.fn();
+    ctx.candidates(panel, field, field.value, { start: 0, end: 5, replacement: '“是他吗？”' }, '说句对白', refine);
+    const inputs = findAll(panel, n => n.tag === 'input');
+    const ask = findAll(panel, n => n.attrs.class === 'edit-request')[0];
+    ask.dispatchEvent = () => ask.oninput();
+    ask.parentElement = { scrollIntoView: () => {} };
+    ask.maxLength = 500;
+    ask.value = '声音低一点。';
+    inputs[0].value = '阿芸'; inputs[1].value = '小丁'; inputs[2].value = '老马。';
+    buttonNamed(panel, '加入追改要求').click();
+    expect(ask.value).toBe('声音低一点。 说话人是阿芸。听话人是小丁。提到的是老马。');
+    inputs[1].value = '小明';
+    buttonNamed(panel, '加入追改要求').click();
+    expect(ask.value).toBe('声音低一点。 说话人是阿芸。听话人是小明。提到的是老马。');
+    expect(field.value).toBe('她低声问。');
+    expect(refine).not.toHaveBeenCalled();
+  });
+
+  it('only retries an unchanged suggestion on request and uses the original range, note and draft', async () => {
+    const ctx = load(['readThrough', 'candidates', 'correctionFor', 'reviewHint'], {
+      el, candidateCount: 0, busy: false, otherBook: false, book: { language: 'zh' },
+    });
+    const panel = el('div');
+    panel.querySelector = () => null;
+    const field = { value: '他说：“得走了。”' };
+    const source = field.value;
+    const calls: unknown[] = [];
+    const refine = async (body: unknown) => { calls.push(body); return { start: 3, end: 9, replacement: '“到点了。”' }; };
+    const first = { start: 3, end: 9, replacement: '“得走了。”', hints: ['unchanged'], careful: false };
+    ctx.candidates(panel, field, source, first, '换个说法', refine);
+    const slow = buttonNamed(panel, '按原要求慢改一次');
+    expect(slow.hidden).toBe(false);
+    const ask = findAll(panel, n => n.attrs.class === 'edit-request')[0];
+    ask.value = '改成问句';
+    ask.oninput();
+    expect(slow.hidden).toBe(true);
+    await slow.click();
+    ask.value = '';
+    ask.oninput();
+    field.value = '作者已经改了。';
+    await slow.click();
+    expect(calls).toEqual([]);
+    field.value = source;
+    await slow.click();
+    expect(calls).toEqual([{ from: 3, to: 9, note: '换个说法', careful: true }]);
+    expect(slow.hidden).toBe(true);
+    expect(field.value).toBe(source);
+    expect(findAll(panel, n => n.attrs.class === 'candidate')[0].value).toBe('“到点了。”');
+    ctx.candidates(panel, field, source, { ...first, replacement: '“咱走吧。”', hints: [] }, '换个说法', refine);
+    expect(buttonNamed(panel, '按原要求慢改一次').hidden).toBe(false);
+    const suggestion = findAll(panel, n => n.attrs.class === 'candidate')[0];
+    suggestion.value = '“走。”';
+    suggestion.oninput();
+    expect(buttonNamed(panel, '按原要求慢改一次').hidden).toBe(true);
+    ctx.candidates(panel, field, source, { ...first, direct: true }, '换个说法', refine);
+    expect(buttonNamed(panel, '按原要求慢改一次').hidden).toBe(true);
+    ctx.candidates(panel, field, source, { ...first, careful: true }, '换个说法', refine);
+    expect(buttonNamed(panel, '按原要求慢改一次').hidden).toBe(true);
+  });
+
+  it('shows neighboring paragraphs around a whole paragraph edit and omits a redundant preview', () => {
+    const read = reader();
+    expect(read('原句。', 0, 3)).toBeUndefined();
+    const preview = read('原句。', 0, 3, { before: '上文。\r\n', after: '\r\n下文。' });
+    preview.update('改过了。');
+    expect(textOf(preview.panel)).toContain('上文。\r\n改过了。\r\n下文。');
+  });
+
+  it('clips a long passage without cutting an emoji or dropping a space next to the selection', () => {
+    const left = '边'.repeat(1000) + '🌙' + 'a'.repeat(158) + ' ';
+    const right = ' ' + 'b'.repeat(158) + '🌙' + '边'.repeat(1000);
+    const preview = reader()(left + 'x' + right, left.length, left.length + 1);
+    preview.update('y');
+    const excerpt = textOf(preview.panel);
+    expect(excerpt).toContain('a y b');
+    expect(excerpt).not.toMatch(/[\uD800-\uDFFF]|边/u);
+    expect(excerpt.length).toBeLessThan(370);
+  });
+});
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const DOCS = ['intent', 'genre', 'focus', 'relations', 'lore'] as const;
@@ -801,7 +928,7 @@ function actPage(serving: () => Loose, answer: (body: Loose) => Response | Promi
     acts.push(body);
     return answer(body);
   }, {
-    addUser: (text: string) => { said.push(text); }, scrollDown: () => {}, TextDecoder, performance: { now: () => clock.now }, Date,
+    addUser: (text: string) => { said.push(text); }, scrollDown: () => {}, TextDecoder, AbortController, performance: { now: () => clock.now }, Date,
     quickQuietUntil: 0, draftStore: null, displayDraft: () => {}, showAssist: () => {}, updateSubmitted: () => {}, confirm: () => true,
     pct: (x: number) => `${x}`, sceneActions: () => null, readScene: async () => ({}), compareButton: () => null,
     input: fakeNode(), autosize: () => { sized.n++; }, lengthNote: () => {},
@@ -815,6 +942,59 @@ function actPage(serving: () => Loose, answer: (body: Loose) => Response | Promi
 }
 const scenes = (...xs: [number, string][]) => xs.map(([index, revision]) => ({ index, revision, chars: 100, summary: `第 ${index} 场`, source: 'generated' }));
 const withScenes = (...xs: [number, string][]) => bookInfo({ state: { scenes: scenes(...xs), characters: [], hooks: [], facts: [], relations: [] } });
+
+describe('讨论与明确动笔', () => {
+  it('offers corrections in the book language, including the missing unit', () => {
+    const p = load(['correctionFor'], {});
+    expect(p.correctionFor('unit', ['寸'], false)).toContain('寸');
+    expect(p.correctionFor('unit', ['inches'], true)).toContain('inches');
+    expect(p.correctionFor('dialogue', [], true)).toContain('quotes');
+    expect(p.correctionFor('unchanged', [], false)).toBeUndefined();
+  });
+
+  it('anchors a reply to the exact occurrence, keeping indentation, line breaks and repeated lines', () => {
+    const p = load(['discussionTarget'], { });
+    const source = '  开门。  \n  开门。  \n';
+    expect(p.discussionTarget(source, 8, 16, 'book')).toEqual({ source, start: 10, end: 13, bookId: 'book' });
+    expect(p.discussionTarget(source, 1, 1, 'book')).toBeUndefined();
+    expect(p.discussionTarget('  试试。\n', 3, 3, 'book')).toMatchObject({ start: 2, end: 5 });
+  });
+
+  it('retains the last four turns in this tab and stops passing them after /end', async () => {
+    const p = actPage(() => withScenes([1, 'r1']), ({input}) => input === '/end'
+      ? stream({type:'action', action:{type:'end'}, label:'结束讨论'}, {type:'done'})
+      : stream({type:'action', action:{type:'discuss', request:input}, label:'讨论'},
+        {type:'answer', text:'建议' + input}, {type:'done'}));
+    p.ctx.input.dataset = { zhPlaceholder: '下一场', enPlaceholder: 'Next' };
+    await p.ctx.refresh();
+    for (const message of ['先聊聊', '1', '2', '3', '4', '5']) await p.submit(message);
+    expect(p.acts.at(-1).discussion).toHaveLength(4);
+    expect(p.acts.at(-1).discussion[0]).toEqual({ request:'1', reply:'建议1' });
+    await p.submit('/end');
+    await p.submit('新方向');
+    expect(p.acts.at(-1)).not.toHaveProperty('discussion');
+  });
+
+  it('stages a skipped question for author review without updating the book or replacing pending notes', () => {
+    const book = { language: 'en', focus: 'Saved focus' };
+    const docDrafts = { focus: 'Notes still being edited' };
+    const ctx = load([], { book, docDrafts, busy: false, otherBook: null, openDocs: () => {},
+      setDocDraft: (_: string, text: string) => { docDrafts.focus = text; } });
+    ctx.stageOpenQuestion('Who rang?');
+    ctx.stageOpenQuestion('Who rang?');
+    expect(book.focus).toBe('Saved focus');
+    expect(docDrafts.focus).toBe('Notes still being edited\nUnverified question to revisit — Who rang?');
+  });
+
+  it('passes what the author typed when they click Next scene', async () => {
+    const p = actPage(() => withScenes([1, 'r1']));
+    await p.ctx.refresh();
+    p.ctx.input.value = '她决定放下手机。';
+    await p.ctx.quickAct('/next', { detail: 1, preventDefault() {} });
+    expect(p.acts.at(-1).input).toBe('/next 她决定放下手机。');
+    expect(p.ctx.input.value).toBe('');
+  });
+});
 
 describe('撤回和重写针对页面看到的最后一场，快捷栏不能连点（#3、#10）', () => {
   it('撤回、重写（快捷栏和手打的一样）带上页面看到的最后一场；别的输入不带', async () => {
@@ -1416,6 +1596,53 @@ const plain = (x: unknown) => JSON.parse(JSON.stringify(x ?? null));
 describe('辅助创作交出去以后刷新页面：看得出这份草稿已经交过（#14）', () => {
   const SUBMITTED = { mode: 'polish', at: 1_700_000_000_000 };
 
+  it('opening a saved original creates a separate recoverable copy', () => {
+    const session = new MemoryStorage(), local = new MemoryStorage();
+    const store = openStore('book', session, local);
+    store.save('写到一半的新稿', '保留这句');
+    const prior = store.current;
+    store.save('先前交过的原稿', '', true);
+    expect(store.current.slot).not.toBe(prior.slot);
+    expect(store.backedUp(prior)).toBe(true);
+    expect(plain(openStore('book', session, local).backups())).toContainEqual(plain(prior));
+    store.clear(store.current);
+    expect(plain(store.backups())).toEqual([plain(prior)]);
+  });
+
+  it('keeps the pending draft recoverable while the next draft is written, including on failure', () => {
+    const session = new MemoryStorage(), local = new MemoryStorage();
+    const store = openStore('book', session, local);
+    store.save('交稿前的文字', '给我看原文');
+    const original = store.current;
+    expect(store.startNext(original)).toBe(false);
+    store.mark(original, SUBMITTED);
+    expect(store.startNext(original)).toBe(true);
+    expect(openStore('book', session, local).current).toBeNull();
+    store.save('下一场的新稿', '');
+    const second = store.current;
+    expect(second.slot).not.toEqual(original.slot);
+    expect(store.backups()).toHaveLength(2);
+    store.mark(original, null);
+    expect(plain(store.backups())).toContainEqual(plain(original));
+    expect(plain(openStore('book', session, local).current)).toEqual(plain(second));
+    store.clear(original);
+    expect(plain(store.backups())).toEqual([plain(second)]);
+    expect(store.current).toBe(second);
+  });
+
+  it('never blanks an editor when its pending backup has been lost or replaced', () => {
+    const session = new MemoryStorage(), local = new MemoryStorage();
+    const store = openStore('book', session, local);
+    store.save('还在处理的稿', '');
+    const original = store.current;
+    store.mark(original, SUBMITTED);
+    local.removeItem(store.backupKey(original));
+    expect(store.backedUp(original)).toBe(false);
+    expect(store.startNext(original)).toBe(false);
+    expect(store.current.draft).toBe('还在处理的稿');
+    expect(openStore('book', session, local).current.draft).toBe('还在处理的稿');
+  });
+
   it('DraftStore：记号写进本标签页的副本和本地备份，不换 revision；作者再改就是新的一份，记号没了', () => {
     const session = new MemoryStorage(), local = new MemoryStorage();
     const store = openStore('book', session, local);
@@ -1639,7 +1866,7 @@ describe('辅助创作交出去以后刷新页面：看得出这份草稿已经�
   it('提示放在原稿面板里；加载草稿、动作结束时都会更新', () => {
     expect(page).toMatch(/<div id="assist" class="assist" hidden>[\s\S]*?<div id="draftSubmitted"[^>]* hidden><\/div>[\s\S]*?<textarea id="draft"/);
     expect(source('displayDraft')).toContain('updateSubmitted();');
-    expect(page).toContain("for (const b of document.querySelectorAll('button[data-assist]')) b.addEventListener('click', () => submitAssist(b.dataset.assist));");
+    expect(page).toContain("b.dataset.assist === 'keep' ? submitAssist('keep') : tryAssist(b.dataset.assist)");
   });
 });
 

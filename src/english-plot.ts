@@ -224,7 +224,13 @@ export function englishCausality(source: Source, cause: Proof, effect: Proof, ea
   const joined = (earlier ? a + '\n' + beforeB + b : prefix(left) + left.evidence + gap + right.evidence);
   // Will and May are also names. A modal cannot govern a past-tense verb.
   const action = joined.replace(/\b(?:May|Will)(?=\s+(?:(?:therefore|thus|then|consequently|finally)\s+)?(?:[a-z]+ed|was|did|knew|hid|held|kept|had|gave|took|saw|left|went|came|fell|broke|lost|stole|wrote|bought|heard|told|said)\b)/g, 'she');
-  if (prospective.test(action) || prospectiveResult.test(action) || deniedLink.test(joined)
+  // The modal in “Afraid it would rain, ...” belongs to the fear.
+  // It cannot qualify a separate, completed “waited until” action.
+  const waited = !earlier && !reversed && !beforeA.trim() && /^,\s*$/u.test(gap)
+    && /^(?:Afraid|Worried|Fearing) [^,;.!?]{4,}$/iu.test(a)
+    && /^(?:[A-Z][\p{L}'’-]*|he|she|they|we) waited until [^,;.!?]{4,}[.!]?$/u.test(b)
+    && !denial.test(joined) && !/\b(?:instead|despite|although|because)\b/iu.test(b);
+  if (prospective.test(action) || prospectiveResult.test(waited ? b : action) || deniedLink.test(joined)
     || /\b(?:if|unless|maybe|perhaps|probably|possibly|supposedly|allegedly)\b/i.test(joined)) return false;
   if (omittedDenial.test(beforeA) || omittedDenial.test(beforeB)) return false;
   // Do not bridge another independent event to steal its "therefore".
@@ -248,6 +254,7 @@ export function englishCausality(source: Source, cause: Proof, effect: Proof, ea
   if (first !== 'world' || last !== 'world') return false;
   const result = (between + ' ' + b).trimStart();
   if (otherReason(source, a, effect, earlier ? beforeB : '')) return false;
+  if (waited) return true;
   if (reference.test(result)) return true;
   if (startsWithReason.test(result)) {
     // For a distant scene the provided effect may repeat the cause first.

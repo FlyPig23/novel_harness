@@ -286,6 +286,52 @@ function predictedEnd(left: string, action: string) {
 }
 const disclaim = /(?:没|没有|还没|未|并未|不曾|不敢|不会|不要|不许|不能|想|要|别|差点|差一点|险些|正要|等他|如果|上次|昨天|才没有|拒绝|阻止|以为)(?:就|去|再|把|真|立刻|直接|让他|让她|听到|听见|传来|响起|等到|任何|一声){0,4}$/;
 
+// A sound in the background does not identify the person who caused
+// it. Check both narrative claims and the premise of a motive question.
+// Leave “who”, “whether” and reactions to the sound open.
+export function unassignedSound(claim: string, evidence: string, kind: 'motive' | 'statement') {
+  if (english(claim)) {
+    const event = kind === 'motive' ? /\bwhy (?:did|does|would|had) ([^,?.!]{1,70})/iu.exec(claim)?.[1] : claim;
+    if (!event || /\b(?:think|believe|suspect|hear|say|ask|see|claim|wonder|make|not|never|whether|who|might|maybe)\b/iu.test(event)) return;
+    const whistle = /\b(?:bl(?:ow|ew) (?:\w+ ){0,3}whistles?|whistled)\b/iu.exec(event)
+      ?? (kind === 'motive' && /^(?:[\p{L}’'-]+ ){1,4}(?<!\b(?:a|the|that|his|her) )whistle\b/iu.exec(event));
+    if (whistle && /\bwhistles?\b/iu.test(evidence)
+      && !/\b(?:whistled|whistling|blow|blowing|blew|blown|gave|let out|sounded (?:the|a|one|two|three))\b/iu.test(evidence)) return whistle[0];
+    const knock = /\bknock(?:ed)? (?:at|on)\b/iu.exec(event);
+    if (knock && /\bknocks?\b/iu.test(evidence) && !/\b(?:knocked|knocking|rapped|beat|struck|gave)\b/iu.test(evidence)) return knock[0];
+    return;
+  }
+  const event = kind === 'motive' ? /(?:为何|为什么|怎么会)([^，。？！、]{1,32})/u.exec(claim)?.[1] : claim;
+  if (!event) return;
+  const action = /吹[^的，。]{0,6}哨|敲[^的，。]{0,6}门(?!声)/u.exec(event);
+  if (!action || /以为|猜|觉得|听|说|怀疑|问|看|认为|谁|没|不|让|是否|有人|似乎|可能/u.test(event.slice(0, action.index).split(/[。！？]/u).at(-1)!)) return;
+  if (action[0].startsWith('吹')) {
+    if (/(?:响|传来|听见|听到).{0,10}哨/u.test(evidence) && !/(?:吹|打|发出|弄响).{0,8}哨/u.test(evidence)) return action[0];
+  } else if (/(?:响|传来|听见|听到).{0,10}敲门声|门.{0,3}响/u.test(evidence)
+    && !/敲.{0,6}门(?!声)|叩门|拍门/u.test(evidence)) return action[0];
+}
+
+/** 拿出、递出了一份文件并不能说明收件人已经看过。只处理明确声称读过的情况，
+ * 保留“她看了吗”“准备查阅”等仍开放的可能性。 */
+export function unsupportedReading(claim: string, scene: string): string | undefined {
+  if (english(claim)) {
+    if (!/\b(?:found|produced|fetched|handed|pulled out|took out|brought|retrieved)\b/i.test(scene)
+      || /\b(?:read|reads|reading|saw|seen|looked|look[s]? at|check(?:s|ed|ing)?|scan(?:s|ned|ning)?|inspect(?:s|ed|ing)?|studied|review(?:s|ed|ing)?|glanced|examined|skimmed)\b/i.test(scene)) return;
+    const m = /\b(?:read|reads|looked at|checked|reviewed|examined|studied|inspected)\s+(?:[\w’'-]+\s+){0,4}(?:bill|invoice|report|receipt|letter|note|file|message|statement|document|contract|record|email)\b/i.exec(claim);
+    if (!m) return;
+    const lead = claim.slice(0, m.index).split(/[.!?;\n]/).at(-1)!;
+    if (!/\b(?:did|does|do|whether|if|not|never|to|will|can|could|would|has|had|might|may|before)\b/i.test(lead) && !englishNegation.test(lead)) return m[0];
+    return;
+  }
+  if (!/找出|拿出|拿来|递[给出过]|掏出|取出|翻出|找[了到]|找.{1,5}出来/u.test(scene)
+    || /看|读|瞧|扫[了过一]|过目|查阅|翻阅|审阅|浏览|核对|细查|审查|盯|瞥/u.test(scene)) return;
+  const m = /(?:查看|翻阅|查阅|阅读|读完|看过|看完|审阅|浏览)[^，。？！\n]{0,8}(?:单子|账单|费单|发票|收据|报告|合同|文件|信件|纸条|邮件|短信|记录|材料)/u.exec(claim);
+  if (!m) return;
+  const lead = claim.slice(0, m.index).split(/[，。！？；\n]/).at(-1)!;
+  if (!/没|未|不|能否|是否|有没有|若|如果|要求|打算|准备|想|计划|打听|询问|可能|也许|让|等/u.test(lead)
+    && !/^(?:[了过]?[吗么？?]|之前|前|与否)/u.test(claim.slice(m.index + m[0].length))) return m[0];
+}
+
 /** 摘要可能把“我先挂了”写成通话已结束，把一句命令写成对方已经照做。
  * 这类会改变下一场起点的结果需要在叙述里另有依据。证据不足时交回原文。 */
 export function unsupportedOutcome(summary: string, source: Source, cast: string[][]) {
@@ -527,7 +573,7 @@ export function topicChecks(direction: string, text: string, topics: z.infer<typ
   });
 }
 
-function quotedRequirements(direction: string) {
+export function quotedRequirements(direction: string) {
   return [...quoteMarks(direction).matchAll(quoted)].map((m) => {
     const before = direction.slice(0, m.index).split(/[，,。？！；;\n]/).at(-1)!.trim();
     const after = direction.slice(m.index + m[0].length).trimStart();
@@ -581,7 +627,7 @@ export function stopAtEnding(direction: string, text: string): string {
 /** 对逐字末句和停笔位置，已经逐字通过的结果优先于模型关于位置的判断。 */
 export function mistakenEndingCheck(direction: string, text: string, check: Check) {
   if (!direction.includes(check.fact.trim())) return false;
-  const position = /停笔|句后.{0,6}(?:仍|还|又|继续|出现|有)|后面还有|未逐字|没有逐字|(?:最后一句|结尾|末句).{0,6}(?:不符|不一致|不同|改成|变成)|\b(?:does not end|continues? after|not verbatim|extra (?:words|text) after|final (?:sentence|line) (?:differs|is missing|does not match)|missing (?:a |the )?(?:period|question mark|exclamation mark))\b/i.test(check.reason);
+  const position = /停笔|未(?:严格)?停在对话结束处|句后.{0,6}(?:仍|还|又|继续|出现|有)|后面还有|未逐字|没有逐字|(?:最后一句|结尾|末句).{0,6}(?:不符|不一致|不同|改成|变成)|\b(?:does not end|continues? after|not verbatim|extra (?:words|text) after|final (?:sentence|line) (?:differs|is missing|does not match)|missing (?:a |the )?(?:period|question mark|exclamation mark))\b/i.test(check.reason);
   const claim = check.reason.replace(/[，,](?:与|和)(?:原文|作者)?要求(?:逐字一致)?(?:不符|不一致|不同)[。！]?$/u, '');
   const missing = claim.match(/^[^，,；;。！？\n]*(?:缺少|缺失|没有|漏掉|少了|漏了)(?:了|末尾的|句末的)?(句号|问号|感叹号|叹号)[。！]?$/u)?.[1];
   const mark = missing === '句号' ? '。' : missing === '问号' ? '？' : missing ? '！' : '';
@@ -589,7 +635,7 @@ export function mistakenEndingCheck(direction: string, text: string, check: Chec
     if (!ending || negative || !endsWithSentence(text, phrase) || text.indexOf(phrase) !== text.lastIndexOf(phrase)) return false;
     // 核对者有时在 evidence 里抄出了作者要求的标点，却说它缺失。其他语义判断仍交给校对。
     if (mark && phrase.endsWith(mark) && check.fact.includes(phrase) && check.evidence.trim() === phrase) return true;
-    return position && (check.fact.includes(phrase) || /最后一句|末句|停笔|结尾/.test(check.fact));
+    return position && (check.fact.includes(phrase) || /最后一[句问]|末句|停笔|结尾|\b(?:last|final) (?:line|question|sentence)\b/i.test(check.fact));
   });
 }
 
@@ -638,6 +684,12 @@ export function directionViolations(direction: string, text: string, names: stri
     if (at !== undefined) blocked.push({ reason: '作者要求“' + order.line + '”。不能让本人调出档案或宣读新查到的记录', at });
   }
   for (const { phrase, before, ending, negative } of quotedRequirements(direction)) {
+    if (/(?:别|不要|不用|避免)重复\s*$|\b(?:do not|don['’]t|avoid) repeat(?:ing)?\s*$/i.test(before)) {
+      const first = text.indexOf(phrase);
+      const second = first < 0 ? -1 : text.indexOf(phrase, first + phrase.length);
+      if (second >= 0) blocked.push({ reason: english(before) ? `Use "${phrase}" at most once.` : `“${phrase}”最多出现一次。`, at: second });
+      continue;
+    }
     if (ending) {
       if (negative) continue;
       if (english(before)) {

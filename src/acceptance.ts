@@ -4,6 +4,9 @@ import type { SceneMeta, SceneTarget, State } from './book.js';
 /** 采纳是作者对某一版正文的选择。它可以晚于已保存的历史快照。 */
 export function syncAcceptance(snapshot: SceneMeta, current?: SceneMeta): void {
   if (!current || snapshot.index !== current.index || (snapshot.revision ?? snapshot.createdAt) !== (current.revision ?? current.createdAt)) return;
+  // These annotations, like acceptance, may be newer than the undo snapshot.
+  if (current.knowledgeChecks) snapshot.knowledgeChecks = structuredClone(current.knowledgeChecks);
+  else delete snapshot.knowledgeChecks;
   if (current.acceptedAt) snapshot.acceptedAt = current.acceptedAt;
   else delete snapshot.acceptedAt;
 }

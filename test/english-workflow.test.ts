@@ -135,7 +135,8 @@ describe('Story-time retrieval', () => {
     const now = await askBook(book, fake(), 'Does Mara know the boathouse passphrase?', (d) => received.push(d));
     expect(now).toMatch(/^Yes, .*Scene 2/s);
     expect(received.join('')).toBe(now);
-    for (const q of ['In scene 1, did Mara know the boathouse passphrase?', 'Did Mara know the boathouse passphrase before scene 2?',
+    for (const q of ['By the end of the first scene, did Mara know the boathouse passphrase?',
+      'At the start of the 2nd scene, did Mara know the boathouse passphrase?', 'In scene 1, did Mara know the boathouse passphrase?', 'Did Mara know the boathouse passphrase before scene 2?',
       'Did Mara know the boathouse passphrase by scene one?', 'Before the start of scene 2, did Mara know the boathouse passphrase?', 'At the start of scene 2, did Mara know the boathouse passphrase?', 'Did Mara know the boathouse passphrase right after scene 1?']) {
       const then = await askBook(book, fake(), q);
       expect(then).toMatch(/^No, .*Scene 1/s);

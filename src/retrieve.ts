@@ -5,10 +5,14 @@
  * 每一段的字数上限不变，所以单次调用的输入仍然有固定上限；变的只是“上限以内放什么”：
  * 以前只放最新的，放满为止；现在先放必须有的和最新的几条，剩下的名额给和这一场有关的旧内容。
  */
-import { ChangedScene, sameSceneText, sceneRevision, type Book, type Change, type Character, type Hook, type Origin, type State } from './book.js';
+import { createHash } from 'node:crypto';
+import { lstat } from 'node:fs/promises';
+import { join } from 'node:path';
+import { ensureInsideBook, type Config, ChangedScene, sameSceneText, sceneRevision, type Book, type Change, type Character, type Hook, type Origin, type State } from './book.js';
 import { authoredLines, formsOf, relationItems, relationPins, type RelationItem } from './relations.js';
 import { englishTerms, hasName } from './english-evidence.js';
 import { aliasGroups, withAliases } from './entities.js';
+import { viewpoints } from './viewpoint.js';
 import { currentWorld, factLabel, replacedFacts } from './world.js';
 import { continuationNotes, questionOnlyExcerpt, unansweredExcerpt } from './narration.js';
 import { progressText, storyCorrections, type Correction } from './threads.js';
@@ -110,43 +114,55 @@ export interface Candidate {
 
 /** 一组候选内容的索引：分词和词频只算一次，之后每个查询都能复用。 */
 export class Index {
-  private readonly tfs: Map<string, number>[];
-  private readonly lens: number[];
-  private readonly df = new Map<string, number>();
+  // Alternating item index and frequency. Queries only visit the lists
+  // for words they contain, in the original query order for stable ties.
+  private readonly postings = new Map<string, number[]>();
+  private readonly lens: number[] = [];
   private readonly avg: number;
 
   constructor(readonly items: Candidate[], keep?: ReadonlySet<string>) {
-    this.lens = [];
-    this.tfs = items.map((c) => {
+    for (const [i, c] of items.entries()) {
       const tf = new Map<string, number>();
-      for (const g of searchTerms(c.text, keep)) tf.set(g, (tf.get(g) ?? 0) + 1);
-      this.lens.push([...tf.values()].reduce((a, b) => a + b, 0));
-      // 旧用语按别名打分，反复搬家不增加当前条目的长度或同一个词的频次。
+      const terms = searchTerms(c.text, keep);
+      this.lens.push(terms.length);
+      for (const g of terms) tf.set(g, (tf.get(g) ?? 0) + 1);
       for (const text of c.history ?? []) for (const g of searchTerms(text, keep)) if (!tf.has(g)) tf.set(g, 1);
-      for (const g of tf.keys()) this.df.set(g, (this.df.get(g) ?? 0) + 1);
-      return tf;
-    });
+      for (const [g, f] of tf) {
+        let list = this.postings.get(g);
+        if (!list) this.postings.set(g, list = []);
+        list.push(i, f);
+      }
+    }
     this.avg = this.lens.reduce((a, b) => a + b, 0) / Math.max(items.length, 1) || 1;
   }
 
-  /** 每条候选的 BM25 分数，以及贡献最大的几个片段（写进运行记录，方便查看为什么选中）。 */
+  frequency(term: string) { return (this.postings.get(term)?.length ?? 0) / 2; }
+
+  /** Every candidate retains its original index, including zero scores. */
   score(q: Query): { score: number; terms: string[] }[] {
     const N = this.items.length;
-    return this.tfs.map((tf, i) => {
-      let score = 0;
-      const hits: [string, number][] = [];
-      for (const [g, w] of q) {
-        const f = tf.get(g);
-        if (!f) continue;
-        const n = this.df.get(g)!;
-        const idf = Math.log(1 + (N - n + 0.5) / (n + 0.5));
+    const results = this.items.map(() => ({ score: 0, terms: [] as string[] }));
+    const top: number[][] = [];
+    for (const [g, w] of q) {
+      const list = this.postings.get(g);
+      if (!list) continue;
+      const n = list.length / 2;
+      const idf = Math.log(1 + (N - n + 0.5) / (n + 0.5));
+      for (let j = 0; j < list.length; j += 2) {
+        const i = list[j]!, f = list[j + 1]!;
         const s = w * idf * (f * (K1 + 1)) / (f + K1 * (1 - B + B * this.lens[i]! / this.avg));
-        score += s;
-        hits.push([g, s]);
+        const row = results[i]!;
+        row.score += s;
+        const weights = top[i] ??= [];
+        let at = weights.length;
+        while (at > 0 && weights[at - 1]! < s) at--;
+        if (at >= 4) continue;
+        weights.splice(at, 0, s);
+        row.terms.splice(at, 0, g);
+        if (weights.length > 4) { weights.pop(); row.terms.pop(); }
       }
-      hits.sort((a, b) => b[1] - a[1]);
-      return { score, terms: hits.slice(0, 4).map(([g]) => g) };
-    });
+    }
+    return results;
   }
 }
 
@@ -173,6 +189,8 @@ export interface PickOptions {
   pinned?: string[];
   /** 只在作者明确指定了检索内容时提供，检索命中的原文优先于一般的情节词匹配。 */
   passageHints?: Pick[];
+  /** Weak associations only fill space after stronger sources and the top lexical hit. */
+  relatedPassages?: Pick[];
   /** 在高相关的几条中找一条可以沿引文双向追查的因果。 */
   followChanges?: boolean;
   /** 上限里留给最新内容的比例，保证最近的事不会被挤掉 */
@@ -187,18 +205,20 @@ export interface PickOptions {
   display?: 'newest' | 'oldest';
 }
 
+/** A link requires the same text in the same revision at the same offsets. */
+export function connectsChanges(a: Change, b: Change) {
+  const x = a.effectAt, y = b.causeAt;
+  return x.scene === y.scene && x.revision === y.revision && x.start === y.start && x.end === y.end && a.effect === b.cause;
+}
+
 /** 分别沿前因和后果查，不在中途掉头。共用一个原因的其他事件不是彼此的后果。 */
 function followChanges(items: Candidate[], anchor: Change, take: (c: Candidate, p: Pick) => boolean) {
-  const connects = (a: Change, b: Change) => {
-    const x = a.effectAt, y = b.causeAt;
-    return x.scene === y.scene && x.revision === y.revision && x.start === y.start && x.end === y.end && a.effect === b.cause;
-  };
   const queue = [{ change: anchor, forward: false }, { change: anchor, forward: true }];
   const seen = new Set([anchor]);
   for (const { change, forward } of queue) {
     for (const c of items) {
       const next = c.change;
-      if (!next || seen.has(next) || !(forward ? connects(change, next) : connects(next, change))) continue;
+      if (!next || seen.has(next) || !(forward ? connectsChanges(change, next) : connectsChanges(next, change))) continue;
       seen.add(next);
       if (!take(c, { key: c.key, why: forward ? 'effect' : 'cause' })) continue;
       queue.push({ change: next, forward });
@@ -242,7 +262,7 @@ export function pick(index: Index, o: PickOptions): { lines: string[]; picks: Pi
   for (const h of hints) if (h.why !== 'legacy') takeHint(h);
   // 旧事实没有独立引文。与正文逐字相符时可以补入，但在已核实的原句及其下文之后排队。
   const priority = hints.some((h) => chosen.has(h.key));
-  if (!priority) legacy.forEach(takeHint);
+  if (!priority && !o.relatedPassages?.length) legacy.forEach(takeHint);
 
   // 取完字面命中和事实出处，再尝试带上首条后面的转折或更正。
   // 按相邻的块号找，不能跨场，也不能越过已经在最近原文里展示的块。
@@ -256,6 +276,11 @@ export function pick(index: Index, o: PickOptions): { lines: string[]; picks: Pi
   const ranked = scores ? items.map((c, i) => ({ c, ...scores[i]! })).filter((x) => x.score > 0).sort((a, b) => b.score - a.score) : [];
   const relevant = (x: typeof ranked[number]) =>
     take(x.c, { key: x.c.key, why: 'relevant', score: Math.round(x.score * 100) / 100, terms: x.terms });
+  if (o.relatedPassages?.length) {
+    if (ranked[0]) relevant(ranked[0]);
+    o.relatedPassages.forEach(takeHint);
+    if (!priority) legacy.forEach(takeHint);
+  }
   if (o.followChanges && ranked[0]?.c.change) relevant(ranked[0]);
 
   const newest = [...items].sort((a, b) => b.order - a.order);
@@ -264,6 +289,9 @@ export function pick(index: Index, o: PickOptions): { lines: string[]; picks: Pi
   for (const c of newest) {
     if (newestUsed >= share) break;
     if (chosen.has(c.key)) continue;
+    // Reserve one recent update, then respect the share. A second long
+    // update can otherwise displace the first link of a retrieved chain.
+    if (o.followChanges && newestUsed > 0 && newestUsed + c.line.length + 1 > share) break;
     if (!take(c, { key: c.key, why: 'newest' })) break;
     newestUsed += c.line.length + 1;
   }
@@ -422,6 +450,27 @@ function rareDetail(state: State, items: Candidate[], question: string) {
   return ranked[0]?.score && ranked[0].score !== ranked[1]?.score ? ranked[0].item : undefined;
 }
 
+// Talking about a scene and then revising it alternate between two prompt
+// layouts. Retain at most those two views of the same manuscript in memory.
+// Atomic replacements, restored mtimes, permissions and notes must invalidate.
+const openIndexes = new WeakMap<object, { key: string; files: string; views: Map<string, Memory> }>();
+async function sceneStamp(book: Book, state: State, before?: number) {
+  const folder = join(book.dir, 'scenes');
+  await ensureInsideBook(book.dir, folder);
+  if (!(await lstat(folder)).isDirectory()) return;
+  const stamp = createHash('sha256');
+  const rows = state.scenes.filter(s => before === undefined || s.index < before);
+  for (let i = 0; i < rows.length; i += 64) {
+    const stats = await Promise.all(rows.slice(i, i + 64).map(s => lstat(book.scenePath(s.index), { bigint: true })));
+    for (const f of stats) {
+      // Follow symlinks only through the regular verified book reader.
+      if (!f.isFile()) return;
+      stamp.update(`${f.dev}:${f.ino}:${f.size}:${f.mode}:${f.mtimeNs}:${f.ctimeNs};`);
+    }
+  }
+  return stamp.digest('hex');
+}
+
 /** 一本书在某个时刻可以被检索的全部内容。 */
 export class Memory {
   private constructor(
@@ -496,6 +545,76 @@ export class Memory {
     return new Map([...q].filter(([g]) => this.plotTerms.has(g)));
   }
 
+  /** When a question names someone but rephrases a detail, a page full of
+   * near-identical references to that name is rarely helpful. Include a
+   * small number of distinctive, source-backed facts about the subject.
+   * This only ranks context. It never turns a guess into a recorded fact. */
+  relatedPassages(question: string): Pick[] {
+    if (!this.retrieval || !this.passages.items.length || this.facts.items.length < 12 || !question.trim()) return [];
+    const owners = new Map<string, string[]>();
+    for (const person of this.state.characters) for (const name of new Set(formsOf(person))) {
+      if (name.length < 2) continue;
+      const names = owners.get(name) ?? [];
+      names.push(person.name);
+      owners.set(name, names);
+    }
+    const named = new Set([...owners].filter(([n, xs]) => xs.length === 1 && hasName(question, n)).map(([, xs]) => xs[0]));
+    // Surname + a form of address is only a search cue when unique.
+    for (const match of question.matchAll(/(\p{Script=Han})(?:女士|先生|老师|警官|教授|师傅|医生|大夫|主任|经理|队长|将军)/gu)) {
+      const same = this.state.characters.filter(c => c.name.startsWith(match[1]!));
+      if (same.length === 1) named.add(same[0]!.name);
+    }
+    const names = [...owners].filter(([, xs]) => xs.length === 1 && named.has(xs[0])).map(([n]) => n);
+    if (!names.length) return [];
+    const keyTerms = new Set(searchTerms(question, this.keep).filter(t => !this.keep.has(t)));
+    const letters = new Set(question.match(/\p{Script=Han}/gu));
+    for (const name of names) for (const ch of name) letters.delete(ch);
+    for (const ch of FUNCTION_CHARS) letters.delete(ch);
+    if (letters.size < 2 && ![...keyTerms].some(term => /[a-z]/i.test(term))) return [];
+    const bySubject = this.facts.items.filter(item => {
+      const line = this.state.facts[item.order]!.text;
+      return names.some(n => hasName(line, n));
+    });
+    if (bySubject.length < 3) return [];
+    const ranked: { item: Candidate; score: number }[] = [];
+    for (const item of bySubject) {
+      const fact = this.state.facts[item.order]!;
+      const terms = [...new Set(searchTerms(fact.text, this.keep))].filter(t => !this.keep.has(t));
+      const rare = terms.filter(t => this.facts.frequency(t) <= Math.max(2, this.facts.items.length / 250));
+      if (!rare.length) continue;
+      const match = rare.filter(t => keyTerms.has(t)).length;
+      const shared = new Set(rare.flatMap(t => [...t].filter(ch => letters.has(ch))));
+      const density = rare.length / terms.length;
+      const anchored = names.some(n => fact.text.startsWith(n));
+      if (!match && !shared.size && (!anchored || density < 0.6)) continue;
+      const score = match * 4 + shared.size + density + (anchored ? 0.5 : 0);
+      ranked.push({ item, score });
+    }
+    const picks: Pick[] = [];
+    for (const { item } of ranked.sort((a, b) => b.score - a.score || b.item.order - a.item.order).slice(0, 3)) {
+      const links = this.quoteLinks.get(item.order);
+      // Do not reinterpret a failed or omitted citation as a legacy card.
+      if (!links?.length && this.state.facts[item.order]!.evidence) continue;
+      const keys = links?.length ? links : [this.matchingChunk(item)?.key].filter((key): key is string => !!key);
+      if (!keys.length || keys.some(key => !this.passages.items.some(p => p.key === key))) continue;
+      for (const key of keys) if (!picks.some(p => p.key === key)) {
+        picks.push({ key, why: 'relevant', ...(keys.length > 1 && { together: keys }) });
+      }
+      if (picks.length >= 2) break;
+    }
+    return picks;
+  }
+
+  private matchingChunk(item: Candidate) {
+    const fact = this.state.facts[item.order]!;
+    const chunks = this.passages.items.filter(c => c.key.startsWith('P' + fact.scene + '-'));
+    // Old books may have no quotes. Never select a passage just for a name.
+    const scores = new Index(chunks, this.keep).score(this.query([{ text: item.text, weight: 1 }]));
+    return chunks.map((chunk, i) => ({ chunk, ...scores[i]! }))
+      .filter(x => x.terms.length >= 2 && x.terms.some(t => !this.keep.has(t)))
+      .sort((a, b) => b.score - a.score)[0]?.chunk;
+  }
+
   /**
    * 作者明确提到的物件可能只在正文里。保留一处强匹配，其他原文仍按情节词打分。
    * 再从已选的事实里挑至多两条，把它们的引文定到原场次。引文不唯一就不猜。
@@ -552,11 +671,7 @@ export class Memory {
         link(item.order);
         continue;
       }
-      const chunks = this.passages.items.filter((c) => c.key.startsWith('P' + fact.scene + '-'));
-      // 旧书没有引文，按事实内容在同一场内找最接近的一段。只有名字相同不够。
-      const scores = new Index(chunks, this.keep).score(this.query([{ text: item.text, weight: 1 }]));
-      const passage = chunks.map((chunk, i) => ({ chunk, ...scores[i]! })).filter((x) => x.terms.length >= 2)
-        .sort((a, b) => b.score - a.score)[0]?.chunk;
+      const passage = this.matchingChunk(item);
       if (passage && !hints.some((h) => h.key === passage.key)) hints.push({ key: passage.key, why: 'evidence' });
     }
     // 只查本次选中的旧卡，整条记录在本场只能出现一次。把段落交给读者，不回填出处或修改事实。
@@ -574,6 +689,34 @@ export class Memory {
 
   static async load(book: Book, state: State, o: MemoryOptions = {}): Promise<Memory> {
     const cfg = await book.config();
+    const relations = cfg.relations && !o.omitAuthored ? await book.controlDoc('relations') : '';
+    if (!o.passages || state.scenes.length < 32) return Memory.build(book, state, o, cfg, relations);
+    return book.readConsistent(async () => {
+      const key = createHash('sha256').update(JSON.stringify([book.dir, cfg, relations, state, o.passagesBefore])).digest('hex');
+      const view = JSON.stringify(o);
+      const files = await sceneStamp(book, state, o.passagesBefore);
+      if (!files) return Memory.build(book, state, o, cfg, relations);
+      const prior = openIndexes.get(book.indexOwner);
+      const views = prior?.key === key && prior.files === files ? prior.views : new Map<string, Memory>();
+      const hit = views.get(view);
+      if (hit) {
+        views.delete(view);
+        views.set(view, hit);
+        return hit;
+      }
+      // The caller may update the live State after extraction. Never let
+      // these later changes leak into a previously indexed snapshot.
+      const memory = await Memory.build(book, structuredClone(state), o, cfg, relations);
+      if (files === await sceneStamp(book, state, o.passagesBefore)) {
+        views.set(view, memory);
+        if (views.size > 2) views.delete(views.keys().next().value!);
+        openIndexes.set(book.indexOwner, { key, files, views });
+      }
+      return memory;
+    });
+  }
+
+  private static async build(book: Book, state: State, o: MemoryOptions, cfg: Config, relationText: string): Promise<Memory> {
     const lang = cfg.language ?? 'zh';
     const en = lang === 'en';
     const sceneLabel = (n: number) => en ? 'Scene ' + n + ': ' : '第' + n + '场：';
@@ -593,6 +736,9 @@ export class Memory {
     const facts: Candidate[] = [];
     const perspectives: Candidate[] = [];
     const previous: Candidate[] = [];
+    const checks = viewpoints(state);
+    const latest = new Map<string, number>();
+    for (const c of checks) latest.set(c.holder, Math.max(c.origin.scene, latest.get(c.holder) ?? 0));
     const replacements = replacedFacts(state);
     const revisions = new Map(state.scenes.map((s) => [s.index, s.revision ?? s.createdAt]));
     for (const [i, f] of state.facts.entries()) {
@@ -602,10 +748,21 @@ export class Memory {
       const label = en ? ' (scene ' + f.scene + ')' : '（第 ' + f.scene + ' 场）';
       const old = replacements.get(i);
       const item = { key, text, order: i, ...(old ? { history: old.map((v) => v.text) } : {}) };
+      const later = f.holder && (f.kind === 'unaware' || f.kind === 'knows') ? latest.get(f.holder) : undefined;
+      const caution = later && !f.until && later >= f.scene
+        ? en ? ' (at that point only, check scene ' + later + ')' : '（仅限当时，另核对第' + later + '场）' : '';
       const note = en && old ? ' (replaces scene ' + old.slice(0, 3).map((v) => v.scene).reverse().join(', ') + ')' : old ? '（替代第' + old.slice(0, 3).map((v) => v.scene).reverse().join('、') + '场旧记录）' : '';
       if (currentWorld(f)) facts.push({ ...item, line: '- ' + f.text + (o.factScenes ? label : '') + note });
-      else if (!f.until || o.factScenes) perspectives.push({ ...item, line: '- ' + factLabel(f, lang) + (en ? ': ' : '：') + f.text + label + note });
-      if (!f.until) previous.push({ ...item, line: key + (en ? ' Scene ' + f.scene + ' ' : ' 第' + f.scene + '场 ') + factLabel(f, lang) + (en ? ': ' : '：') + f.text });
+      else if (!f.until || o.factScenes) perspectives.push({ ...item, line: '- ' + factLabel(f, lang) + (en ? ': ' : '：') + f.text + label + note + caution });
+      if (!f.until) previous.push({ ...item, line: key + (en ? ' Scene ' + f.scene + ' ' : ' 第' + f.scene + '场 ') + factLabel(f, lang) + (en ? ': ' : '：') + f.text + caution });
+    }
+    for (const [i, c] of checks.entries()) {
+      const source = c.origin.scene;
+      const prefix = c.note ? en ? 'Author on character knowledge' : '作者标注的人物认知'
+        : en ? 'Check this passage, change of knowledge unconfirmed' : '知情变化待核对，仅引原文';
+      const line = '- ' + prefix + (en ? ' (scene ' + source + ') ' : '（第' + source + '场）') + c.holder
+        + (en ? ': ' : '：') + (c.note ?? c.evidence);
+      perspectives.push({ key: 'V' + i, text: [c.holder, c.note, c.evidence].join(' '), line, order: state.facts.length + i });
     }
     // 被推翻的答案和过期状态可能还出现在旧摘要、旧因果里，不能再次当成无条件有效的资料。
     const { expired, withdrawn, corrections } = storyCorrections(state);
@@ -638,30 +795,34 @@ export class Memory {
       }
       // 切块会整理段间空白。保留标点和数字，以免把意思不同的两段也当成重复。
       const skips = [o.skipText ?? []].flat().map((s) => s.replace(/\s+/gu, ''));
-      for (const s of state.scenes) {
-        if (o.passagesBefore !== undefined && s.index >= o.passagesBefore) break;
-        const raw = await book.sceneText(s.index);
-        if (!sameSceneText(s, raw)) throw new ChangedScene(s.index);
-        // 旧书也按本次读到的正文复查，避免错误摘要又把提问变成了已经确认的消息。
-        const excerpt = unansweredExcerpt(raw, s.summary, cast);
-        if (excerpt) excerpts.set(s.index, excerpt);
-        const question = questionOnlyExcerpt(raw, s.summary);
-        if (question) questions.set(s.index, question);
-        const chunks = chunkParagraphs(raw.trim());
-        const continued = continuationNotes(raw, chunks);
-        const rows = byScene.get(s.index);
-        const updates = corrections.get(s.index);
-        const warnings = rows || updates
-          ? indexQuotes(state, rows ?? [], s.index, s.revision ?? s.createdAt, raw, chunks, quoteLinks, updates ?? []) : undefined;
-        chunks.forEach((chunk, k) => {
-          const passage = chunk.replace(/\s+/gu, '');
-          if (skips.some((shown) => shown.includes(passage))) return;
-          // 每一块都不超过 PASSAGE_MAX（见 chunkParagraphs），整块放进提示词：按整块打分，就不能只给模型看前半截
-          const key = 'P' + s.index + '-' + (k + 1);
-          const update = warnings?.get(key);
-          const note = en && update ? '(record ' + (update.retracted ? 'retracted' : 'changed') + ' in scene ' + update.at + ') ' : update ? '（本段有记录在第' + update.at + '场' + (update.retracted ? '被推翻' : '已变更') + '）' : '';
-          passages.push({ key, line: (en ? sceneLabel(s.index) : '第 ' + s.index + ' 场：') + note + (continued[k] ?? '') + chunk, text: chunk, order: s.index * 10_000 + k });
-        });
+      const scenes = state.scenes.filter(s => o.passagesBefore === undefined || s.index < o.passagesBefore);
+      for (let offset = 0; offset < scenes.length; offset += 24) {
+        const batch = scenes.slice(offset, offset + 24);
+        const texts = await Promise.all(batch.map(s => book.sceneText(s.index)));
+        for (const [i, s] of batch.entries()) {
+          const raw = texts[i]!;
+          if (!sameSceneText(s, raw)) throw new ChangedScene(s.index);
+          // 旧书也按本次读到的正文复查，避免错误摘要又把提问变成了已经确认的消息。
+          const excerpt = unansweredExcerpt(raw, s.summary, cast);
+          if (excerpt) excerpts.set(s.index, excerpt);
+          const question = questionOnlyExcerpt(raw, s.summary);
+          if (question) questions.set(s.index, question);
+          const chunks = chunkParagraphs(raw.trim());
+          const continued = continuationNotes(raw, chunks);
+          const rows = byScene.get(s.index);
+          const updates = corrections.get(s.index);
+          const warnings = rows || updates
+            ? indexQuotes(state, rows ?? [], s.index, s.revision ?? s.createdAt, raw, chunks, quoteLinks, updates ?? []) : undefined;
+          chunks.forEach((chunk, k) => {
+            const passage = chunk.replace(/\s+/gu, '');
+            if (skips.some((shown) => shown.includes(passage))) return;
+            // 每一块都不超过 PASSAGE_MAX（见 chunkParagraphs），整块放进提示词：按整块打分，就不能只给模型看前半截
+            const key = 'P' + s.index + '-' + (k + 1);
+            const update = warnings?.get(key);
+            const note = en && update ? '(record ' + (update.retracted ? 'retracted' : 'changed') + ' in scene ' + update.at + ') ' : update ? '（本段有记录在第' + update.at + '场' + (update.retracted ? '被推翻' : '已变更') + '）' : '';
+            passages.push({ key, line: (en ? sceneLabel(s.index) : '第 ' + s.index + ' 场：') + note + (continued[k] ?? '') + chunk, text: chunk, order: s.index * 10_000 + k });
+          });
+        }
       }
     }
     const aliases = aliasGroups(state);
@@ -679,7 +840,7 @@ export class Memory {
         ...(pending && { unanswered: pending }) };
     });
     const plotTerms = new Set([...characters, ...hooks, ...facts, ...entities, ...summaries].flatMap((c) => searchTerms(c.text, keep)));
-    const relations = cfg.relations ? relationItems(state, o.omitAuthored ? [] : authoredLines(await book.controlDoc('relations')), en) : [];
+    const relations = cfg.relations ? relationItems(state, o.omitAuthored ? [] : authoredLines(relationText), en) : [];
     const index = (items: Candidate[]) => new Index(items, keep);
     const changes = outcomes.filter((c) => c.key.startsWith('C')).map((c) => ({ ...c, line: c.key + ' ' + c.line }));
     return new Memory(

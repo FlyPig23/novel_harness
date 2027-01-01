@@ -89,6 +89,7 @@ it.each(['镇卫生院为什么断药？', '洪水冲断了桥柱，后来怎样
   await writeNextScene(book, llm, { direction, sceneChars: 500 });
   for (const step of ['ask', 'plan', 'write-1']) {
     const prompt = llm.calls.find((c) => c.step === step)!.prompt;
+    if (step === 'ask') expect(prompt).not.toContain('本题仅输出 JSON');
     const lines = prompt.split('【已发生的因果和已解悬念】')[1]!.split('【')[0]!.trim();
     expect(lines.length).toBeLessThanOrEqual(LIMITS.outcomes);
     expect(lines, step).toContain('第1场：' + chain[0] + ' → ' + chain[1]);

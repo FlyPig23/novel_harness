@@ -8,39 +8,40 @@
 </p>
 
 <p align="center">
-  <a href="./README.md">English</a> · <b>简体中文</b> / <a href="https://flypig23.github.io/novel_harness/?lang=zh"><b>在线体验</b></a> · <a href="#怎么用">怎么用</a>
+  <a href="./README.md">English</a> · <b>简体中文</b>　/　<a href="https://flypig23.github.io/novel_harness/workshop.html?lang=zh"><b>试改一句</b></a> · <a href="https://flypig23.github.io/novel_harness/?lang=zh">体验长篇记忆</a> · <a href="#怎么用">怎么用</a>
 </p>
 
-**novel-harness** 用本地模型写中文或英文长篇小说。你说下一场要发生什么，程序翻出相关前文，列好情节，写完再核对人物和剧情。每本书都保存在本地的独立文件夹里。
+**novel-harness** 是中英文小说写作助手。贴上自己的稿子，挑一句拿不准的对白，和本地模型来回改几轮。喜欢哪一版就留下哪一版，也可以只挑一段，接着自己写。每本书都保存在本地。
 
-> [**在线体验**](https://flypig23.github.io/novel_harness/?lang=zh) · 林晚知道船库的口令吗？从第 3 场切到第 4 场，点引文看她听清口令的那句话。演示用的是预录样例，无需安装模型。
+> 师傅明明要把饭盒装进袋子，千问却把袋子塞进了饭盒。[试着改好这一句](https://flypig23.github.io/novel_harness/workshop.html?lang=zh)。演示用的是千问实测的两版稿子，打开就能改。
 
 ## 这套写作流程的优势
 
-- **长篇记忆**　写到第 200 场，林晚又要找灯塔钥匙。程序能翻出她藏钥匙的原文，连下一段里钥匙被人拿走的转折也能找回来。
-- **人物认知**　回头改第 30 场时，把“剧情”里的截止场次设成 30，就能查林晚当时知道什么、相信什么、还有什么没听说。点引文可回到原稿。
-- **剧情因果**　货车为什么掉头？顺着前因能查到洪水冲垮了桥。谁寄的信，为什么寄？查明寄信人后，动机仍然待解。
+- **逐段挑改法**　圈出几个字继续改。对白里的人称乱了，可以告诉模型谁在跟谁说话。[试试让爸爸替孩子买车票](https://flypig23.github.io/novel_harness/workshop.html?lang=zh&example=dialogue)。常用的写法，记在「本书写法」里。
+- **查人物知道什么**　输入“到第 30 场结束，林晚知道码头口令吗？”点「查书稿」核对原句。可以在原文旁标上“她只听清了第一个字”。回看第 29 场时，这条批注不会提前出现。
+- **追剧情的前因后果**　送药车为什么掉头？沿着原文能追到洪水冲断桥柱。查清了谁寄的信，寄信的动机还可以留作悬念。
 
 ## 怎么用
 
-准备 Node.js 22.19 或更高版本，启动本机 Ollama。把 `YOUR_MODEL` 换成 `ollama list` 里已有的模型名。如果你[下载了源码 ZIP](https://github.com/FlyPig23/novel_harness/archive/refs/heads/main.zip)，在解压后的目录里打开终端，从 `npm ci` 开始。
+装好 [Node.js 22.19 或更高版本](https://nodejs.org/en/download)，启动 [Ollama](https://ollama.com/download)，准备一个本地写作模型。下载了源码 ZIP 的话，直接打开 `docs/workshop.html` 就能试改。要启用本地模型，在解压后的目录里从 `npm ci` 开始。
 
 ```sh
 git clone https://github.com/FlyPig23/novel_harness.git
 cd novel_harness
 npm ci
-bin/nh init ./my-book --language zh --title "灯塔" --model YOUR_MODEL
-bin/nh serve ./my-book
+npm start -- --language zh
 ```
 
-打开终端打印的网址，输入“让林晚在父亲的外套口袋里找到一张照片”，试写第一场。想查前文，可以问“林晚是在哪儿找到照片的？”
+打开终端打印的网址，点 **贴上我的草稿**，选中一句，点 **讨论选段**，问“她是从哪几个字开始露馅的？”回答里有喜欢的句子，选中它，点 **和原句对照**。点 **连着上下文读** 对照两版。台词生硬就点 **+ 对白太书面**，补上自己的要求，点 **继续改这版**，满意再替换进草稿。整场定稿后点 **原样收下**。
 
-顶栏的 **English / 简体中文** 切换界面语言，进度和报错也会跟着切换。**书稿语言** 决定后续写作、记忆整理和问答用哪种语言，已有正文原样保留。新建英文小说时，把 `--language zh` 换成 `--language en`。
+点 **原样收下** 后，程序先把原文存进 `drafts/`，再整理剧情记忆。写到一半也可以在 **原稿备份** 里手动备份，或把旧稿作为单独的草稿打开。
+
+下次运行 `npm start` 会打开同一本 `./my-book`。有多个模型时，用 `ollama list` 查看名称，再运行 `npm start -- --language zh --model 模型名`。想另开一本英文书，用 `npm start -- ./my-en-book --language en`。顶栏可以单独切换界面语言。
 
 <details>
 <summary>导入旧稿或让旧版英文书用上英文记忆</summary>
 
-导入文本时，在上面的 `init` 命令后加 `--from 旧稿.txt`。默认读 UTF-8，GBK 文件加 `--encoding gb18030`。
+用 `bin/nh init ./imported --title "灯塔" --language zh --model 模型名 --from 旧稿.txt` 把旧稿导入另一本书。默认读 UTF-8，GBK 文件加 `--encoding gb18030`。用 `bin/nh serve ./imported` 打开。
 
 旧版建的书默认沿用中文。已有英文书可以这样切到英文，让模型逐场重读原文。旧记忆和撤回快照会备份到 `trash/`。
 
@@ -56,7 +57,9 @@ bin/nh rebuild-memory ./my-book
 
 在“剧情”里搜人名，展开“追溯前因”或“查看后果”。在“悬念”里选“加入主线”或“暂不揭晓”，再保存“当前重点”。
 
-在“各场”搜索原句，点结果修改对应段落。也可以删除一场或从这里删到书末。原稿留在 `trash/`，程序会重新核对保留下来的剧情证据。
+在“各场”搜索原句，点结果修改对应段落。如果试改稿下方有“这版参考的批注”，展开它，选中要保留的字，点“把选中的字加入要求”。
+
+也可以删除一场或从这里删到书末。原稿留在 `trash/`，程序会重新核对保留下来的剧情证据。
 
 ```sh
 bin/nh next ./my-book -d "让林晚去码头找拍照的人"
@@ -74,7 +77,7 @@ bin/nh export ./my-book -o 灯塔.txt
 
 想用 32K 上下文，可以在启动 Ollama 前设置 `OLLAMA_CONTEXT_LENGTH=32768`。直接改过 `scenes/` 里的正文后，运行 `bin/nh rebuild-memory ./my-book` 更新记忆。
 
-在 `book.json` 里把 `retrievalModel` 设成模型名，可以让另一个模型帮忙找旧线索。把 `extractionCache` 设为 `false` 可以关闭改稿缓存。
+本机装了 `qwen3.5:4b`，可以试试 `npm start -- --selector qwen3.5:4b`，让它帮忙找旧线索。只对这次启动生效。想让这本书一直用它，在 `book.json` 里把 `retrievalModel` 设成模型名。把 `extractionCache` 设为 `false` 可以关闭改稿缓存。[重跑作者试写测试](./eval/author-workshop.md)。
 
 连接远程模型时，在 `book.json` 里设置服务地址 `baseUrl` 和密钥环境变量名 `apiKeyEnv`。只放行你信任的服务。比如，`export NH_ALLOW_REMOTE="https://api.example.com=EXAMPLE_API_KEY"` 允许程序把 `EXAMPLE_API_KEY` 里的密钥发给这个地址。
 

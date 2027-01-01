@@ -1,9 +1,11 @@
 {
   "name": "novel-harness",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "Write fiction in English or Chinese with a local model. Review line edits, track character knowledge and trace plot threads to the original prose.",
+  "homepage": "https://flypig23.github.io/novel_harness/workshop.html",
+  "repository": { "type": "git", "url": "git+https://github.com/FlyPig23/novel_harness.git" },
   "scripts": {
+    "start": "tsx src/cli.ts start",
     "test": "vitest run",
     "nh": "tsx src/cli.ts",
     "typecheck": "tsc --noEmit",
@@ -11,17 +13,19 @@
     "judge-check": "tsx scripts/judge-check.ts",
     "check-check": "tsx scripts/check-check.ts",
     "recall-check": "tsx scripts/recall-check.ts",
+    "workshop-check": "tsx scripts/workshop-check.ts",
+    "author-check": "tsx scripts/author-check.ts",
     "story-check": "tsx scripts/story-check.ts",
     "memory-eval": "tsx scripts/memory-eval.ts",
     "genre-scan": "tsx scripts/genre-scan.ts",
     "relation-scan": "tsx scripts/relation-scan.ts",
     "address-scan": "tsx scripts/address-scan.ts"
   },
-  "keywords": [],
+  "keywords": ["creative-writing", "fiction", "ollama", "qwen", "writing-assistant", "storytelling", "local-first"],
   "author": "",
   "license": "ISC",
   "type": "module",
-  "private": "true",
+  "private": true,
   "dependencies": {
     "@earendil-works/pi-ai": "^1.6.0",
     "zod": "^4.6.7"

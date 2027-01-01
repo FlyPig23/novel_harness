@@ -4,3 +4,7 @@ scratch/
 .nh-write.lock
 .nh-cache/
 .nh-rebuild-*/
+/my-book/
+/my-cn-book/
+/my-en-book/
+/imported/

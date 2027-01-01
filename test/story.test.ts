@@ -4,7 +4,7 @@ import { Book, emptyState, sceneRevision, StateSchema, type Hook, type State } f
 import { applyExtract, extractSceneState, focusProgress, keepText, type Extract } from '../src/pipeline.js';
 import { Memory } from '../src/retrieve.js';
 import { splitAtSentences } from '../src/text.js';
-import { activeAnswers, completedAnswer, focusTargets, hookQuestions, storyCorrections, threadFocus } from '../src/threads.js';
+import { activeAnswers, completedAnswer, focusTargets, hookQuestions, recordChanges, storyCorrections, threadFocus } from '../src/threads.js';
 import { checkFact, claimProof, currentWorld, locate, modality, supersede } from '../src/world.js';
 import { putBackFact, putBackHook, reanchorRemoved, removeFact, removeHook } from '../src/removed.js';
 import { editParagraph, removeScene } from '../src/manuscript.js';
@@ -18,6 +18,59 @@ const approve = (answer: string, evidence: string, key = 'H0') =>
   ({ key, verdict: 'confirmed', answer, evidence, missing: '' });
 const open: Hook = { id: 'H1', text: '昨晚谁把匿名信投进信箱，又为什么这么做？', opened: 1, status: 'open' };
 const origin = (text: string) => ({ text, offset: 0, revision: 'r1', index: 1 });
+describe('a name in the cast is not proof of an unidentified person’s role', () => {
+  it.each([
+    ['小满', '小满坐在后舱。', '穿雨衣的姑娘把盒子放在桌上。', '小满送来的盒子里放了什么？', '送盒子的姑娘是不是小满？'],
+    ['Mae', 'Mae was in the cabin. ', 'A girl in yellow left a box.', 'What was inside the box Mae brought?', 'Was it Mae who left the box?'],
+    ['Ari', 'Ari watched the door. ', 'A man in a coat hid the bag.', 'Why did Ari hide the bag?', 'Did Ari hide the bag?'],
+  ])('keeps the identity of %s open', (name, intro, evidence, invented, real) => {
+    const initial = emptyState();
+    initial.characters.push({ name, firstScene: 1, lastScene: 1, traits: '', status: '' });
+    const first = extract({ newHooks: [invented, real].map(text => ({ text, evidence })) });
+    const { next } = applyExtract(initial, first, intro + evidence, 2, 'imported');
+    expect(next.hooks.map(h => h.text)).toEqual([real]);
+    const explicit = name + ' ' + evidence;
+    expect(applyExtract(initial, extract({ newHooks: [{ text: invented, evidence: explicit }] }),
+      explicit, 2, 'imported').next.hooks[0]?.text).toBe(invented);
+  });
+});
+
+describe('questions about a sound with an unknown origin', () => {
+  it.each([
+    ['屋里响了三声短哨。林晚合上了书。', '林晚为什么吹三声短哨并合上书？', '谁吹了三声短哨？'],
+    ['楼道里传来敲门声。小雨抬头了。', '小雨为何敲门？', '小雨为何听见敲门声就抬头？'],
+    ['Three whistles sounded. Dev put the bag away.', 'Why did Dev whistle and hide the bag?', 'Who gave the three whistles?'],
+    ['There was a knock at the door. Mara froze.', 'Why did Mara knock at the door?', 'Why did Mara freeze at the knock?'],
+  ])('rejects an invented act but keeps the open question for %s', (evidence, invented, real) => {
+    const { next, rejected } = applyExtract(emptyState(), extract({
+      newHooks: [invented, real].map(text => ({ text, evidence })),
+    }), evidence, 1, 'imported');
+    expect(next.hooks.map(h => h.text)).toEqual([real]);
+    expect(rejected).toContainEqual(expect.objectContaining({ text: invented }));
+  });
+
+  it.each([
+    ['小莫关了灯。暗里响了几声短哨。', '小莫关灯，吹了几声短哨。'],
+    ['Dev switched the light off. A whistle sounded.', 'Dev switched the light off and whistled.'],
+    ['There was a knock at the door. Lee waited.', 'Lee knocked at the door and waited.'],
+  ])('falls back to the passage instead of assigning the sound to the nearest person in %s', (scene, summary) => {
+    const { next, rejected } = applyExtract(emptyState(), extract({ summary }), scene, 1, 'imported');
+    expect(next.scenes[0]?.summary).toContain(scene);
+    expect(rejected).toContainEqual(expect.objectContaining({ kind: '摘要', text: summary }));
+  });
+
+  it.each([
+    ['起先响了一声短哨，林晚又吹了一声短哨。', '林晚为什么吹哨？'],
+    ['有人听到林晚在敲门。', '林晚为何敲门？'],
+    ['The whistle sounded. Mara whistled back.', 'Why did Mara whistle back?'],
+    ['The whistle sounded. Mara froze.', 'Why did Mara freeze at the whistle?'],
+    ['There was a knock. Dev knocked on the door again.', 'Why did Dev knock on the door again?'],
+  ])('accepts an explicit action or a reaction in %s', (evidence, text) => {
+    const { next } = applyExtract(emptyState(), extract({ newHooks: [{ text, evidence }] }), evidence, 1, 'imported');
+    expect(next.hooks[0]?.text).toBe(text);
+  });
+});
+
 const seed = async () => {
   const book = await Book.create(await tempDir(), '匿名信');
   await book.setControlDoc('genre', '写实。');
@@ -69,6 +122,81 @@ describe('记忆的原文、人物视角和有效期', () => {
         expect(!!record, text).toBe(group.includes(holder));
       }
     }
+  });
+
+  it('an explicit name in a relative clause can identify a different actor from a leading pronoun', () => {
+    const s = emptyState();
+    s.characters = ['林晚', '吴楚'].map(name => ({ name, traits: '', status: '', firstScene: 1, lastScene: 1 }));
+    const proof = '她替丢了钥匙的林晚开门';
+    const read = (evidence: string, text = '林晚丢了钥匙', verify = true, replaces?: string) =>
+      checkFact(s, origin(evidence), { kind: 'world', text, evidence, replaces }, [], verify);
+    expect(read(proof)).toMatchObject({ evidence: proof, text: '林晚丢了钥匙', origin: { start: 0, end: proof.length } });
+    expect(read('他给摔伤了膝盖的吴楚找药', '吴楚摔伤了膝盖')).toMatchObject({ kind: 'world' });
+    expect(read(proof, undefined, false)).toBeUndefined();
+    expect(read(proof, undefined, true, 'F2')).toBeUndefined();
+    expect(read(proof, '吴楚丢了钥匙')).toBeUndefined();
+    expect(read(proof, '林晚开门')).toBeUndefined();
+    for (const line of ['她说林晚丢了钥匙', '她替丢了钥匙的林晚的朋友开门', '她替差点丢了钥匙的林晚开门',
+      '她替没丢了钥匙的林晚开门', '她给林晚开了门才丢了钥匙', '她替丢了钥匙的吴楚开门']) {
+      expect(read(line)?.kind, line).not.toBe('world');
+    }
+  });
+
+  it('checks a named English relative clause independently of a pronoun in the main clause', () => {
+    const state = emptyState();
+    state.characters = ['Dev', 'Mae'].map(name => ({ name, traits: '', status: '', firstScene: 1, lastScene: 1 }));
+    const proof = 'She helped Dev, who had lost his keys, open the door.';
+    const read = (evidence: string, text = 'Dev had lost his keys', verified = true, replaces?: string) =>
+      checkFact(state, origin(evidence), { kind: 'world', text, evidence, replaces }, [], verified);
+    expect(read(proof)).toMatchObject({ kind: 'world', evidence: proof, origin: { start: 0, end: proof.length } });
+    expect(read(proof, undefined, false)).toBeUndefined();
+    expect(read(proof, undefined, true, 'F2')).toBeUndefined();
+    expect(read(proof, 'Dev had lost his phone')).toBeUndefined();
+    for (const line of ['She helped Devon, who had lost his keys.', 'She helped Mae and Dev, who had lost his keys.',
+      'She met Dev after he had lost his keys.', 'She found Dev, who had lost his keys twice.']) {
+      expect(read(line)?.kind, line).not.toBe('world');
+    }
+  });
+
+  it('keeps an explicit English motive for waiting, with no inference across sentences or a denial', () => {
+    const cause = 'Afraid the whistle would drown her out';
+    const linked = (prefix: string, gap: string, effect: string) => recordChanges(origin(prefix + cause + gap + effect + '.'),
+      [{ cause, effect }], [], new Set([0]));
+    const wait = 'Mae waited until it stopped to make the announcement';
+    expect(linked('', ', ', wait)).toMatchObject([{ cause, effect: wait }]);
+    expect(linked('', '. ', wait)).toEqual([]);
+    expect(linked('Not ', ', ', wait)).toEqual([]);
+    expect(linked('', ', ', 'Mae thought about waiting until it stopped')).toEqual([]);
+    expect(linked('', ', ', 'Mae did not wait until it stopped')).toEqual([]);
+  });
+
+  it.each([
+    ['孟青怕汽笛盖过人声，等笛声停了才开广播。', '汽笛盖过人声', '汽笛盖过人声', '孟青怕汽笛盖过人声'],
+    ['小鹿担心航班取消。', '航班取消', '航班取消', '小鹿担心航班取消'],
+    ['Afraid the whistle would drown her out, Mae waited until it stopped.', 'the whistle would drown her out', 'The whistle drowned her out', 'Afraid the whistle would drown her out'],
+    ['Dev worried that the train was late.', 'the train was late', 'The train was late', 'Dev worried that the train was late'],
+  ])('preserves a concern without asserting it happened in %s', (line, short, text, concern) => {
+    const fact = (text: string, evidence: string) => checkFact(emptyState(), origin(line), { kind: 'world', text, evidence }, [], true);
+    expect(fact(text, short)?.kind).not.toBe('world');
+    expect(fact(text, concern)?.kind).not.toBe('world');
+    expect(fact(concern, concern)?.kind).toBe('world');
+  });
+
+  it('preserves subsequent events outside a concern', () => {
+    const text = '老周收起了雨伞';
+    const line = '老周担心雨伞会落在店里，' + text + '。';
+    expect(checkFact(emptyState(), origin(line), { kind: 'world', text, evidence: text }, [], true)?.kind).toBe('world');
+  });
+
+  it('only links a verified fear to an adjacent, completed wait, never to the feared event', () => {
+    const cause = '怕雨声盖过敲门声', effect = '等雨停了才上楼';
+    const linked = (prefix: string, gap = '，', proof = true, action = effect) => recordChanges(
+      origin(prefix + cause + gap + action + '。'), [{ cause, effect: action }], [], new Set(proof ? [0] : []));
+    expect(linked('小陆')).toMatchObject([{ cause, effect }]);
+    expect(linked('小陆', '，', false)).toEqual([]);
+    for (const prefix of ['小陆不是', '小陆并不', '小陆恐', '假如小陆', '听说小陆', '她以为小陆']) expect(linked(prefix), prefix).toEqual([]);
+    for (const gap of ['。', '，小陆却', '，老刘坚持，', '。后来他']) expect(linked('小陆', gap), gap).toEqual([]);
+    expect(linked('小陆', '，', true, '等雨停了准备上楼')).toEqual([]);
   });
 
   it('知道别人没有听清，不代表自己知道口令。两个层次保留在同一处证据里', () => {

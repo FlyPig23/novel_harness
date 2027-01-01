@@ -8,39 +8,42 @@
 </p>
 
 <p align="center">
-  <b>English</b> · <a href="./README.zh-CN.md">简体中文</a> / <a href="https://flypig23.github.io/novel_harness/?lang=en"><b>Live demo</b></a> · <a href="#start-a-book">Setup</a>
+  <b>English</b> · <a href="./README.zh-CN.md">简体中文</a>　/　<a href="https://flypig23.github.io/novel_harness/workshop.html?lang=en"><b>Try a line edit</b></a> · <a href="https://flypig23.github.io/novel_harness/?lang=en">Explore story memory</a> · <a href="#quick-start">Quick start</a>
 </p>
 
-**novel-harness** helps you write a novel in English or Chinese with a local model. Tell it what should happen next. It looks up earlier scenes, plans the action, drafts the scene and checks it against the manuscript. Each book lives in its own folder.
+**novel-harness** is a local writing desk for fiction in English and Chinese. Bring a draft, select a line and ask your model for a second take. You can keep a single change, edit the suggestion or try again. Each book lives in its own folder.
 
-> [**Try the interactive demo**](https://flypig23.github.io/novel_harness/?lang=en) · Does Lin Wan know the boathouse passphrase? Switch from scene 3 to scene 4 and click the quote to see when she learned it. The demo uses recorded examples.
+> Len tells the nurse he drinks alone every night. A revision changes that to “most nights.” [Read both takes and fix the line](https://flypig23.github.io/novel_harness/workshop.html?lang=en) in your browser. The demo uses recorded Qwen responses.
 
 ## How it works
 
-- **Long-term memory.** When Lin Wan looks for the lighthouse key in scene 200, the model can read the passage where she hid it and the next paragraph, where someone took it.
-- **Character knowledge.** What did she know in scene 30? Set the cutoff in **Plot** to see what she knew, believed or had yet to learn. Click a quote to open the original passage.
-- **Cause and effect.** Trace a missed delivery back to the flood that washed out the bridge. Who sent the letter, and why? Identifying the sender leaves the motive open.
+- **Revise in context.** Compare a scene paragraph by paragraph. Tell the model who’s speaking and who’s listening. [See how a gardener finds an excuse to ask for company](https://flypig23.github.io/novel_harness/workshop.html?lang=en&example=dialogue).
+- **Check who knows what.** Type “By the end of scene 30, did Mara know the passphrase?” and click **Ask the book**. Open the passage and add a note like “She heard only the first word.” It stays out of questions about scene 29.
+- **Follow a plot thread.** Trace a missed delivery back to a washed-out bridge. Identifying who sent a letter still leaves the motive open.
 
-## Start a book
+## Quick start
 
-Start Ollama and use Node.js 22.19 or later. Replace `YOUR_MODEL` with a name from `ollama list`. If you [downloaded the ZIP](https://github.com/FlyPig23/novel_harness/archive/refs/heads/main.zip), open the extracted folder in a terminal and start with `npm ci`.
+Use [Node.js 22.19+](https://nodejs.org/en/download) and a running [Ollama](https://ollama.com/download) with a local writing model. If you downloaded the ZIP, open `docs/workshop.html` to try an edit offline. For the live editor, start at `npm ci` in the extracted folder.
 
 ```sh
 git clone https://github.com/FlyPig23/novel_harness.git
 cd novel_harness
 npm ci
-bin/nh init ./my-book --language en --title "The Lighthouse" --model YOUR_MODEL
-bin/nh serve ./my-book
+npm start
 ```
 
-Open the URL printed in the terminal. Try `Lin Wan finds a photograph in her father's coat pocket.` Then ask `Where did Lin Wan find the photograph?`
+Open the URL in your terminal. Choose **Paste my draft**, select a line and click **Discuss selection**. Ask “Where does she give herself away?” If the reply has a line you like, highlight it and choose **Compare with draft**. Open **Read in context** to compare both versions. If a line sounds stiff, choose **+ Stiff dialogue**, edit the request and click **Refine this version**. Choose **Apply to draft** when it reads well. Once you’re happy with the scene, click **Keep as written**.
 
-The **English / 简体中文** button switches the editor, including progress updates and error messages. **Book language** sets the language for new scenes, story records and answers. Existing prose stays as written. Use `--language zh` for a Chinese book.
+When you choose **Keep as written**, the editor saves a copy in `drafts/` before indexing the scene. **Saved originals** lets you save a work in progress or reopen a copy as a separate draft.
+
+`npm start` reopens `./my-book`. To choose a model from `ollama list`, run `npm start -- --model MODEL_NAME`. Start a separate Chinese book with `npm start -- ./my-cn-book --language zh`. The interface switch leaves the manuscript language alone.
 
 <details>
 <summary>Open an existing English manuscript</summary>
 
-For a text file, add `--from draft.txt` to the English `init` command above. For an English book created with an earlier version, run these commands to switch languages and rebuild the story records from the original scenes.
+Import a UTF-8 manuscript into a separate book with `bin/nh init ./imported --title "The Lighthouse" --language en --model YOUR_MODEL --from draft.txt`. Run `bin/nh serve ./imported` to open it.
+
+For an older book written in English, switch languages and rebuild the story records from the original scenes.
 
 ```sh
 bin/nh language ./my-book en
@@ -56,7 +59,9 @@ The previous records and undo history go to `trash/`. Books without a language s
 
 Open **Plot**, set **Through scene** and search for a character. Use **Trace causes** or **Trace effects** to follow a chain of events. In **Threads**, choose **Advance** or **Hold** and save **Current focus**.
 
-Search **Scenes** for a line to edit that paragraph. You can also delete one scene or cut everything from there to the end. Originals stay in `trash/`. The harness rechecks the evidence for the remaining scenes.
+Search **Scenes** for a line to edit that paragraph. When **Notes used for this edit** appears, open it and highlight a phrase your character can say. Click **Add selected words to request** and refine the line.
+
+You can also delete one scene or cut everything from there to the end. Originals stay in `trash/`. The harness rechecks the evidence for the remaining scenes.
 
 ```sh
 bin/nh next ./my-book -d "Send Lin Wan to the pier to find the photographer."
@@ -74,7 +79,7 @@ To check an English draft for repetition, run `bin/nh check draft.txt --language
 
 For a 32K context window, set `OLLAMA_CONTEXT_LENGTH=32768` before starting Ollama. If you edit files in `scenes/` directly, run `bin/nh rebuild-memory ./my-book` to refresh the records.
 
-In `book.json`, set `retrievalModel` to let a second model pick relevant facts. Set `extractionCache` to `false` to skip the editing cache.
+To try a second model for finding earlier passages, run `npm start -- --selector qwen3.5:4b` with that model installed. This setting lasts until you stop the editor. In `book.json`, set `retrievalModel` to keep it for this book or `extractionCache` to `false` to skip the editing cache. [Run the author tests](./eval/author-workshop.md).
 
 For a remote model, set `baseUrl` and `apiKeyEnv` in `book.json`. Allow only servers you trust. For example, `export NH_ALLOW_REMOTE="https://api.example.com=EXAMPLE_API_KEY"` lets the harness send the key from `EXAMPLE_API_KEY` to that server.
 

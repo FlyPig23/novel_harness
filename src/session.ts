@@ -4,15 +4,18 @@
  */
 import { access, readFile } from 'node:fs/promises';
 import { relative } from 'node:path';
+import { locateEdit } from './local-edit.js';
+import { discussionContext, timingHint, wantsDiscussion, type Discussion } from './discussion.js';
 import { englishNumerals, sceneNumberPattern } from './english-numbers.js';
 import { diagnostic, diagnosticText } from './diagnostics.js';
 import { CHAT_HELP, englishNotice } from './notices.js';
-import { acceptanceStats } from './acceptance.js';
+import { syncAcceptance, acceptanceStats } from './acceptance.js';
 import { currentWorld, factLabel } from './world.js';
 import { selectFacts } from './selector.js';
 import { progressText } from './threads.js';
 import { UNANSWERED_NOTE } from './narration.js';
-import { answerWithEvidence, directKnowledgeAnswer, unansweredQuery } from './knowledge-answer.js';
+import { answerMotive, asksMotive, motiveInstruction, needsPlotContext, numberedScenes } from './motive-answer.js';
+import { answerWithEvidence, directKnowledgeAnswer, locateQuotedSource, unansweredQuery, type AnswerSource } from './knowledge-answer.js';
 import { StateSchema, ensureInsideBook, ChangedScene, emptyState, sceneRevision, type Book, type SceneTarget, type State, type Undone } from './book.js';
 import { LIMITS, Sections, fill, loadPrompt } from './context.js';
 import { checkGenre, genreCheckText, readGenreCheck, summarize as summarizeGenreCheck, genreChanged } from './genre-check.js';
@@ -22,7 +25,7 @@ import { ASSIST_NAME, REMOVED_BEFORE, blankStart, draftProblem, failedSceneOf, f
 import { authoredFor, authoredLines, findCharacter, formsOf } from './relations.js';
 import { rebase, reanchorRemoved, findRecords, putBackFact, putBackHook, removeFact, removeHook, type Found } from './removed.js';
 import { bigrams, Memory, namesIn } from './retrieve.js';
-import { clip, countChars, normalize, tailParagraphs } from './text.js';
+import { chineseInteger, clip, countChars, normalize, tailParagraphs } from './text.js';
 
 export type Action =
   | { type: 'next'; direction: string }
@@ -31,7 +34,10 @@ export type Action =
   | { type: 'undo'; expectedScene?: SceneTarget }
   | { type: 'status' }
   | { type: 'focus'; text: string }
+  | { type: 'style'; text: string }
   | { type: 'ask'; question: string }
+  | { type: 'discuss'; request: string; history: Discussion; excerpt?: string }
+  | { type: 'end' }
   /** 按题材约定回头检查已经写好的场次、悬念和事实；不给范围就查全书 */
   | { type: 'genreCheck'; from?: number; to?: number }
   /**
@@ -56,8 +62,9 @@ const ALIASES: Record<string, Action['type']> = {
   undo: 'undo', 撤回: 'undo',
   polish: 'assist', 润色: 'assist', expand: 'assist', 扩写: 'assist', keep: 'assist', 收下: 'assist', 原样收下: 'assist',
   status: 'status', 状态: 'status',
-  focus: 'focus', 重点: 'focus',
+  focus: 'focus', 重点: 'focus', style: 'style', 写法: 'style',
   ask: 'ask', 问: 'ask',
+  discuss: 'discuss', brainstorm: 'discuss', 讨论: 'discuss', 聊: 'discuss', end: 'end', 结束讨论: 'end',
   'genre-check': 'genreCheck', 题材检查: 'genreCheck',
   find: 'find', 找: 'find', 查: 'find', 查找: 'find',
   remove: 'remove', 删: 'remove', 删掉: 'remove', 删除: 'remove',
@@ -66,7 +73,7 @@ const ALIASES: Record<string, Action['type']> = {
 };
 
 /** 一句话 → 一个动作。纯函数，不调用模型。 */
-export function parseInput(line: string): Action | { type: 'error'; message: string } {
+export function parseInput(line: string, history?: Discussion): Action | { type: 'error'; message: string } {
   const text = line.trim();
   if (!text) return { type: 'error', message: '输入为空。写下一场请输入方向，或者用 /next。' };
   // 斜杠开头的一律当命令：“/ undo”（多打了一个空格）、单独一个“/”都不能当成方向去写一整场
@@ -78,12 +85,14 @@ export function parseInput(line: string): Action | { type: 'error'; message: str
     const arg = m[2]!.trim();
     switch (kind) {
       case 'next': case 'rewrite': return { type: kind, direction: arg };
-      case 'undo': case 'status': case 'help': return { type: kind };
+      case 'undo': case 'status': case 'help': case 'end': return { type: kind };
       case 'assist': {
         const mode = /^(polish|润色)$/.test(word) ? 'polish' : /^(expand|扩写)$/.test(word) ? 'expand' : 'keep';
         return { type: 'assist', mode, draft: '', note: arg };
       }
       case 'focus': return arg ? { type: 'focus', text: arg } : { type: 'error', message: '/focus 后面要写新的当前重点' };
+      case 'style': return { type: 'style', text: arg };
+      case 'discuss': return discussionAction(arg, history);
       case 'ask': return arg ? { type: 'ask', question: arg } : { type: 'error', message: '/ask 后面要写问题' };
       case 'genreCheck': return parseRange(arg);
       case 'find': return arg ? { type: 'find', text: arg } : { type: 'error', message: '/find 后面要写要找的字：事实或悬念里的几个字、悬念编号（H3），或者“第12场”' };
@@ -95,8 +104,17 @@ export function parseInput(line: string): Action | { type: 'error'; message: str
       default: return { type: 'error', message: `不认识的命令：/${m[1]}。输入 /help 查看可用的命令。` };
     }
   }
+  if (history || wantsDiscussion(text)) return discussionAction(text, history);
   if (/[?？]$/.test(text)) return { type: 'ask', question: text };
   return { type: 'next', direction: text };
+}
+
+function discussionAction(request: string, history: Discussion = []): Action | { type: 'error'; message: string } {
+  if (!request) return { type: 'error', message: diagnostic('请在 /讨论 后面写想商量的事。', 'Write a request after /discuss.') };
+  if (request.length > LIMITS.request) return { type: 'error', message: diagnostic(
+    `讨论内容超过 ${LIMITS.request} 字，请分开发送。书稿没有改动。`,
+    `Please split discussion messages longer than ${LIMITS.request} characters. Your book is unchanged.`) };
+  return { type: 'discuss', request, history };
 }
 
 /** 范围参数最长多少个字符 */
@@ -125,7 +143,10 @@ export function describeAction(a: Action): string {
     case 'undo': return '撤回最后一场';
     case 'assist': return `${assistLabel(a.mode)}：${countChars(a.draft)} 字${a.note ? `，要求：${a.note}` : ''}`;
     case 'status': return '查看状态';
+    case 'style': return a.text ? '添加本书写法' : '查看本书写法';
     case 'focus': return `改当前重点：${a.text}`;
+    case 'discuss': return '讨论 · 不写入书稿';
+    case 'end': return '结束讨论';
     case 'ask': return `提问：${a.question}`;
     case 'genreCheck': return a.from === undefined ? '题材检查' : `题材检查：第 ${a.from}–${a.to ?? '最后'} 场`;
     case 'find': return `找事实和悬念：${a.text}`;
@@ -150,7 +171,7 @@ export type SceneSummary = Omit<SceneReport, 'drafts' | 'plan' | 'rejected'> & {
 export type ChatEvent =
   | PipelineEvent
   | { type: 'info'; text: string }
-  | { type: 'answer'; text: string }
+  | { type: 'answer'; text: string; source?: AnswerSource; quoteNotLocated?: boolean }
   | { type: 'scene'; scene: SceneSummary }
   /** 书的状态变了，界面要重新读一遍 */
   | { type: 'state' };
@@ -403,6 +424,7 @@ async function whereUndone(book: Book, u: Undone, en = false): Promise<string> {
 function questionScope(state: State, s: Sections, parts: string[]) {
   const shown = s.trace.find((t) => t.name === 'perspectives')?.picks ?? [];
   const selected = shown.flatMap(({ key }) => {
+    if (!key.startsWith('F')) return [];
     const f = state.facts[Number(key.slice(1))];
     return f?.origin && !f.until ? [f] : [];
   });
@@ -455,7 +477,13 @@ function questionScope(state: State, s: Sections, parts: string[]) {
 const sceneBoundary = new RegExp(
   '\\b((?:as of|by|at)(?: the (?:start|beginning|end) of)?|before(?: the (?:start|beginning) of)?'
   + '|up to(?: and including)?|through|in|(?:immediately |right |just )?after|during)\\s+scene\\s*#?(' + sceneNumberPattern + ')\\b', 'gi');
+const sceneOrdinals = 'first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth twentieth'.split(' ');
 function englishCutoff(question: string) {
+  // "By the end of the first scene" and "by the end of scene one".
+  question = question.replace(/\b(?:the\s+)?(?:([a-z]+)|(\d+)(?:st|nd|rd|th))\s+scene\b/gi, (phrase, word, digits) => {
+    const number = digits ? Number(digits) : sceneOrdinals.indexOf(word.toLowerCase()) + 1;
+    return number ? 'scene ' + number : phrase;
+  });
   const refs = [...question.matchAll(sceneBoundary)];
   if (refs.length !== 1 || /\b(?:later|afterwards|since|next scene|from then on)\b/i.test(question)) return;
   const [, when, n] = refs[0]!;
@@ -467,6 +495,28 @@ function englishCutoff(question: string) {
   };
 }
 
+// Scope the entire prompt, including recent text, summaries and discussion
+// history. Filtering only the facts still gives the model tomorrow's reveal.
+function chineseCutoff(question: string) {
+  const refs = [...question.matchAll(/第\s*([0-9０-９零〇一二两三四五六七八九十百千万]+)\s*场/gu)];
+  if (refs.length !== 1) return;
+  const match = refs[0]!;
+  const before = question.slice(0, match.index).trimEnd();
+  const after = question.slice(match.index! + match[0].length).trimStart();
+  // A later consequence, a range or a match/performance needs broader context.
+  if (/^(?:(?:结束|完结)?(?:之|以)?后(?!为止)|比赛|演出|演唱会|考试|大雨|雪|戏剧|球赛)/u.test(after)
+    || /后来|后续|往后|接下来|下一场|从那以后|之后的|此后/u.test(after)) return;
+  if (!/(?:截至|截止|直到|看完|写到|到|在|于|至)$/u.test(before)
+      && !/^(?:[，,。？！?!、：:\s]|$|[里中]|那时|当时|(?:之|以)?前|为止|开始|刚开始|开头|开场|结尾|末尾|结束)/u.test(after)) return;
+  const n = match[1]!.normalize('NFKC');
+  const scene = /^\d+$/.test(n) ? Number(n) : Number(chineseInteger(n));
+  if (!Number.isSafeInteger(scene) || scene < 1) return;
+  const earlier = /^(?:的)?(?:开始|刚开始|开头|开场|(?:之|以)?前)/u.test(after);
+  const stripped = before.replace(/(?:截至|截止|直到|看完|写到|到|在|于|至)$/u, '')
+    + after.replace(/^(?:的)?(?:开始前|开头|开场|开始|刚开始|结尾|结束|末尾|中|里|(?:之|以)?前|那时|当时)?(?:为止)?[，,：:\s]*/u, '');
+  return { through: scene - Number(earlier), question: stripped };
+}
+
 async function beforeScene(book: Book, current: State, cut: number): Promise<State> {
   if (cut <= 0) return emptyState();
   const file = book.historyPath(cut + 1);
@@ -475,6 +525,7 @@ async function beforeScene(book: Book, current: State, cut: number): Promise<Sta
     const snapshot = StateSchema.parse(JSON.parse(await readFile(file, 'utf8')));
     if (snapshot.scenes.length === cut && snapshot.scenes.every((s, i) => s.index === i + 1
       && sceneRevision(s) === sceneRevision(current.scenes[i]!) && s.contentHash === current.scenes[i]!.contentHash)) {
+      snapshot.scenes.forEach((s, i) => syncAcceptance(s, current.scenes[i]));
       return rebase(snapshot, current.removed, cut + 1);
     }
   } catch (e) {
@@ -486,17 +537,18 @@ async function beforeScene(book: Book, current: State, cut: number): Promise<Sta
 }
 
 /** 根据状态回答问题：输入有上限，不把全文塞进去。 */
-export async function askBook(book: Book, llm: Llm, question: string, onDelta?: (d: string) => void): Promise<string> {
+export async function askBook(book: Book, llm: Llm, question: string, onDelta?: (d: string) => void, discussion?: Discussion,
+  excerpt?: string, cite?: (source: AnswerSource) => void): Promise<string> {
   let state = await book.state();
   const cfg = await book.config();
   const en = cfg.language === 'en';
-  const at = en ? englishCutoff(question) : undefined;
+  const at = en ? englishCutoff(question) : chineseCutoff(question);
   const cut = at?.through;
   // Even at the current last scene, notes may describe a future reveal.
   const scoped = cut !== undefined;
   if (scoped && cut < state.scenes.length) state = await beforeScene(book, state, cut);
   // 按问题去找：问到的人物必须在，和问题有关的旧事实、旧悬念、旧场次原文也放进来
-  const recent = await book.recentText(state, LIMITS.recent * 2);
+  const { text: recent, sources } = await book.recentExcerpt(state, LIMITS.recent * 2);
   const usedRecent = tailParagraphs(recent, LIMITS.recent);
   // 已经在【最近的原文】里的段落不重复找；事实带上第几场，回答时才说得出场次
   const options = { passages: true, skipText: usedRecent, factScenes: true, omitAuthored: scoped };
@@ -513,21 +565,29 @@ export async function askBook(book: Book, llm: Llm, question: string, onDelta?: 
       ({ index, source, chars, createdAt, summary: '' })) };
     mem = await Memory.load(book, state, options);
   }
-  if (en && (cut === undefined || cut === state.scenes.length)) {
-    const answer = await directKnowledgeAnswer(book, state, at?.question ?? question);
+  if (!discussion && (cut === undefined || cut === state.scenes.length)) {
+    const answer = await directKnowledgeAnswer(book, state, at?.question ?? question, cite);
     if (answer) {
       onDelta?.(answer);
       return notice + answer;
     }
   }
-  const query = mem.query([{ text: question, weight: 1 }]);
-  const ask = clip(question, LIMITS.question);
+  const history = discussion && !scoped ? discussionContext(discussion, en) : '';
+  // The author can attach a passage for discussion. It is never indexed as
+  // manuscript text or reused on unconnected questions.
+  const attached = discussion && excerpt ? clip(excerpt, LIMITS.excerpt) : '';
+  const query = mem.query([{ text: question, weight: 1 }, ...(history ? [{ text: history, weight: 0.25 }] : []),
+    ...(attached && !scoped ? [{ text: attached, weight: 0.4 }] : [])]);
+  const ask = discussion ? question : clip(question, LIMITS.question);
   const parts = ask.split(/[。！？?；;\n]/u).map((v) => v.trim()).filter(Boolean);
   const pins = mem.questionPins(parts);
   const selectedFacts = await selectFacts(book, cfg, mem, ask, llm);
-  const focus = focusForPrompt(scoped ? '' : await book.controlDoc('focus'), state);
+  // Draft plans can contain the exact solution to an unresolved mystery.
+  // Include them for brainstorming or a question about the author's notes.
+  const plans = !scoped && (discussion !== undefined || /作者意图|当前重点|我的(?:笔记|计划|大纲|设想)|我(?:想|打算|计划)怎么|\b(?:author['’]s? (?:intent|notes?|plans?)|current focus|my (?:notes?|plans?|outline|intent)|did I plan)\b/iu.test(question));
+  const focus = focusForPrompt(plans ? await book.controlDoc('focus') : '', state);
   const s = new Sections(cfg.language)
-    .text('intent', scoped ? '' : await book.controlDoc('intent'), LIMITS.intent)
+    .text('intent', plans ? await book.controlDoc('intent') : '', LIMITS.intent)
     .add('focus', focus.full, clip(focus.text, LIMITS.focus))
     .picked('characters', mem.characters, { max: LIMITS.characters, query, pinned: namesIn(state, question), newestShare: 0.3 })
     .picked('relations', mem.relations, { max: LIMITS.relations, query, pinned: mem.relationPins(namesIn(state, question)) })
@@ -542,19 +602,54 @@ export async function askBook(book: Book, llm: Llm, question: string, onDelta?: 
   // 问到的词条：作者写定的写法也是回答的依据
   const lore = loreSection(parseLore(scoped ? '' : await book.controlDoc('lore')).entries, [question], LIMITS.lore, cfg.language);
   s.add('lore', lore.allChars, lore.text);
+  if (discussion) {
+    // Unlike factual Q&A, this turn can explore counterfactuals. Do not run
+    // extraction, create genre notes, or attach proposed events to the book.
+    s.text('genre', scoped ? '' : await book.controlDoc('genre'), LIMITS.genre)
+      .text('discussion', history, LIMITS.discussion)
+      .text('excerpt', attached, LIMITS.excerpt)
+      .text('request', question, LIMITS.request);
+    if (!scoped) s.vars.style = clip(await book.controlDoc('style'), LIMITS.style);
+    const timing = timingHint(question, en);
+    if (timing) s.text('puzzle', timing, LIMITS.puzzle);
+    const reply = await llm.call({
+      step: 'discuss', prompt: fill(await loadPrompt(book, 'discuss'), s.vars), temperature: 0.65, maxTokens: 1200,
+      ...(onDelta ? { onDelta } : {}),
+    });
+    return notice + reply.output.trim();
+  }
   const pending = unansweredQuery(state, mem, s, parts);
   if (pending) {
     const scope = pending.language === 'en' ? 'Return only JSON with status (knows, unaware, unknown), scene and evidence. A question without a reply does not establish knowledge. For explicit evidence copy one continuous passage up to 100 characters with the name and topic. Otherwise return unknown, 0 and an empty string.' : '\n4. 核对信息如何传到本人。只按 JSON 返回 status、scene、evidence。区分明确知道、明确不知道和未交代。'
       + '只提问或没收到答复不能判断知情。旁白和他人的想法没有说给提问者听。'
       + '若有独立证据，scene 填场号，evidence 从原文连续摘录一句含本人姓名和知情内容的叙述，最多100字。否则填“未交代”、0和空字符串。';
-    const answer = await answerWithEvidence(book, llm, state, s, pending, fill(await loadPrompt(book, 'ask'), { ...s.vars, scope }));
+    const answer = await answerWithEvidence(book, llm, state, s, pending, fill(await loadPrompt(book, 'ask'), { ...s.vars, scope }), cite);
     onDelta?.(answer);
     return notice + answer;
   }
+  const scope = en ? (scoped ? 'Use evidence through scene ' + cut + ' only.' : '') : questionScope(state, s, parts);
+  const motive = !notice && !plans && asksMotive(parts, en);
+  if (motive && !needsPlotContext(s, mem)) {
+    // A similar open thread can point to a completely different action.
+    // Source-only questions should see the words they can actually quote.
+    s.replace('recent', recent, numberedScenes(usedRecent, sources, en));
+    const template = await loadPrompt(book, 'motive');
+    const answer = await answerMotive(book, llm, state, s, fill(template, { ...s.vars, scope: scope + '\n' + motiveInstruction(en) }), cite);
+    onDelta?.(answer);
+    return answer;
+  }
+  const template = await loadPrompt(book, 'ask');
+  const trace = !motive ? '' : en
+    ? '\nTrace the chain back to its earliest verified cause. Give the scene number for each link. Leave any missing link open.'
+    : '\n沿已核对的因果逐步追溯到最早的起因，标出每一环的场号。中间缺了一环就留空。';
   const rec = await llm.call({
-    step: 'ask', prompt: fill(await loadPrompt(book, 'ask'), { ...s.vars, scope: en ? (scoped ? 'Use evidence through scene ' + cut + ' only.' : '') : questionScope(state, s, parts) }), temperature: 0.3, maxTokens: 800,
+    step: 'ask', prompt: fill(template, { ...s.vars, scope: scope + trace }), temperature: 0.3, maxTokens: 800,
     ...(onDelta ? { onDelta } : {}),
   });
+  if (cite && !notice) {
+    const source = await locateQuotedSource(book, state, rec.output);
+    if (source) cite(source);
+  }
   return notice + rec.output.trim();
 }
 
@@ -592,6 +687,26 @@ async function runActionInner(book: Book, makeLlm: () => Promise<Llm>, action: A
         ? diagnostic(`已撤回第 ${r.index} 场。${diagnosticText(textWasMissing(book, r), 'zh')}`,
           `Undid scene ${r.index}. ${diagnosticText(textWasMissing(book, r), 'en')}`)
         : `已撤回第 ${r.index} 场，正文移到了 ${relative(book.dir, r.trashed)}` });
+      emit({ type: 'state' });
+      return;
+    }
+    case 'style': {
+      const language = (await book.config()).language ?? 'zh';
+      if (!action.text.trim()) {
+        emit({ type: 'info', text: await book.controlDoc('style') || diagnostic(
+          '还没有本书写法。用 /写法 后接一条偏好，或编辑 style.md。', 'No style notes yet. Use /style followed by a preference, or edit style.md.', language) });
+        return;
+      }
+      await book.withWriteLock(async locked => {
+        const current = await locked.controlDoc('style');
+        const line = action.text.trim();
+        if (current.split(/\r?\n/).includes(line)) return;
+        const notes = [current, line].filter(Boolean).join('\n');
+        if (notes.length > LIMITS.style) throw new Error(diagnostic(
+          `本书写法最多 ${LIMITS.style} 字，请在 style.md 中精简。`, `Limit style.md to ${LIMITS.style} characters.`, language));
+        await locked.setControlDoc('style', notes);
+      });
+      emit({ type: 'info', text: diagnostic('本书写法已保存。可在 style.md 中修改或删除。', 'Style saved for this book. Edit or remove it in style.md.', language) });
       emit({ type: 'state' });
       return;
     }
@@ -660,6 +775,14 @@ async function runActionInner(book: Book, makeLlm: () => Promise<Llm>, action: A
       emit({ type: 'state' });
       return;
     }
+    case 'end':
+      emit({ type: 'info', text: diagnostic('已结束讨论。下一条方向会写入书稿。', 'Discussion ended. Your next direction will write a scene.') });
+      return;
+    case 'discuss': {
+      const answer = await askBook(book, await makeLlm(), action.request, (text) => emit({ type: 'delta', text }), action.history, action.excerpt);
+      emit({ type: 'answer', text: answer });
+      return;
+    }
     case 'ask': {
       // 问题有上限（提示词的大小是固定的），超出的部分模型看不到。不说的话，模型只照前半截回答，作者还以为它看了全部。
       // 发给模型的和检索用的都不变，这里只是说明
@@ -667,8 +790,12 @@ async function runActionInner(book: Book, makeLlm: () => Promise<Llm>, action: A
         const seen = clip(action.question, LIMITS.question).replace(/……$/, '');
         emit({ type: 'info', text: `问题有 ${action.question.length} 字，超过 ${LIMITS.question} 字：模型只看得到前面的部分（到“${quoteTail(seen)}”为止）。要问的话放在最前面。` });
       }
-      const answer = await askBook(book, await makeLlm(), action.question, (d) => emit({ type: 'delta', text: d }));
-      emit({ type: 'answer', text: answer });
+      let source: AnswerSource | undefined;
+      const answer = await askBook(book, await makeLlm(), action.question, (d) => emit({ type: 'delta', text: d }),
+        undefined, undefined, link => { source = link; });
+      const quoted = /(?:第\s*\d+\s*场|原文|\bscene\s*#?\d+\b)/iu.test(answer)
+        && /“[^”\n]{4,}”|「[^」\n]{4,}」|"[^"\n]{4,}"/u.test(answer);
+      emit({ type: 'answer', text: answer, ...(source ? { source } : quoted ? { quoteNotLocated: true } : {}) });
       return;
     }
     case 'assist': {
@@ -710,8 +837,17 @@ async function runActionInner(book: Book, makeLlm: () => Promise<Llm>, action: A
       if (action.type === 'rewrite') {
         const last = scenes.at(-1);
         if (!last || last.source !== 'generated') throw new Error('最后一场不是写出来的（或者还没有任何一场），没有可以重写的');
+        // A targeted follow-up refers to the version the author just read,
+        // unless the author explicitly points back to the original draft.
+        if (direction && !/原稿|最初的稿|original (?:draft|text|version)/i.test(direction)) {
+          const draft = await book.sceneText(last.index).catch((err: NodeJS.ErrnoException) => {
+            if (err.code !== 'ENOENT') throw err;
+            return '';
+          });
+          if (locateEdit(draft, direction, (await book.config()).language ?? 'zh')) assist = { mode: 'polish', draft };
+        }
         direction ||= last.direction ?? '';
-        if (last.assist) {
+        if (!assist && last.assist) {
           const draft = await book.readDraft(last.assist.draft).catch(() => '');
           if (!draft) throw new Error(`第 ${last.index} 场是照你的原稿${ASSIST_NAME[last.assist.mode]}出来的，但原稿（drafts/${last.assist.draft}）找不到了，没法照它重写。这一场没有动。把原稿再交一次就行`);
           assist = { mode: last.assist.mode, draft };

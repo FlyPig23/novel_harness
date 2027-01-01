@@ -377,7 +377,7 @@ describe('本地网页的服务', () => {
     const { book, url } = await start([]);
     const before = await (await fetch(`${url}api/book`)).json();
     expect(before.intent).toBe('');                       // 模板里的说明行不算作者写的
-    expect(before.limits).toEqual({ draft: 6000, intent: 600, genre: 200, focus: 400, relations: 500, direction: 500, lore: 600, loreText: 150, question: 200 });
+    expect(before.limits).toEqual({ draft: 6000, intent: 600, style: 600, genre: 200, focus: 400, relations: 500, direction: 500, lore: 600, loreText: 150, question: 200, request: 6000, excerpt: 3000 });
     const text = '写实悬疑，基调克制。\n（不要出现超自然的东西）\n# 结局\n揭开真相，但留一点遗憾。';
     expect((await post(`${url}api/doc`, { which: 'intent', text })).status).toBe(200);
     expect(await book.controlDoc('intent')).toBe(text);

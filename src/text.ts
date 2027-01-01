@@ -16,7 +16,7 @@ export function sliceWhole(text: string, from: number, to: number = text.length)
 
 // The same UTF-16 boundaries drive prompt clipping, importing and evidence offsets.
 // A period embedded in a decimal, abbreviation or initial is not a sentence break.
-const sentenceEnd = /[。！？!?…]+[”’」』）)]*|(?<!\bMr|\bMrs|\bMs|\bDr|\bProf|\bSr|\bJr|\bSt|\b[A-Z]|\be\.g|\bi\.e)\.[”’"')]*(?=\s|$)/gu;
+export const sentenceEnd = /[。！？!?…]+[”’」』）)]*|(?<!\bMr|\bMrs|\bMs|\bDr|\bProf|\bSr|\bJr|\bSt|\b[A-Z]|\be\.g|\bi\.e)\.[”’"')]*(?=\s|$)/gu;
 export function lastSentenceEnd(text: string): number {
   let end = 0;
   for (const m of text.matchAll(sentenceEnd)) end = m.index + m[0].length;
@@ -287,7 +287,7 @@ const DIGIT: Record<string, number> = { 零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 
 const POWER: Record<string, number> = { 十: 1, 百: 2, 千: 3, 万: 4, 亿: 8 };
 
 /** 汉字写的整数换成阿拉伯数字。读不成一个数的（“万一”“一五一十”“七八十”）返回 null。 */
-function chineseInteger(s: string): string | null {
+export function chineseInteger(s: string): string | null {
   // 没有“十百千万亿”的，一个字一位：“二〇一九”是 2019。开头的零留着：“〇七年”是 07 年，不是 7 年
   if (!/[十百千万亿]/.test(s)) return [...s].map((c) => DIGIT[c]).join('');
   let total = 0;      // 已经过了“万”“亿”的部分
@@ -498,6 +498,10 @@ function numericMentions(text: string, loose = false, countQuantities = false): 
     const before = rest.slice(Math.max(0, match.index - 8), match.index);
     const after = rest.slice(match.index + match[0].length);
     const identifier = /(?:编号|号码|房号|门牌号?|代号)\s*[是为：:]?\s*$/.test(before);
+    // 住所、房间、线路等用的“号”是编号。别把门牌当成日历上的日期。
+    if (match[2] === '号' && !/月\s*$/.test(before)
+      && (identifier || /(?:住在?|搬到|街|路|里弄|巷|胡同|弄|大道)\s*$/.test(before)
+        || /^\s*(?:楼|室|房|线|车|船|站台|桌|柜|窗口|床|门|院|铺)/.test(after) || Number(sameNumber(raw)) > 31)) unit = '号';
     // “一两天”是一到两天，也可能是“一两银子”，两种读法都留着
     const range = identifier ? null : approximate(raw);
     // “十两银子”“三百两”：跟在数字后面的“两”是量词，不是二

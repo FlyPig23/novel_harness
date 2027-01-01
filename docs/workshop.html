@@ -1,0 +1,387 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta name="description" content="Edit one line in a story. Compare two recorded Qwen drafts or try your own prose. 用千问的两份试稿练习改一句对白，也可以带上你的原稿。">
+<meta property="og:type" content="website">
+<meta property="og:title" content="One line at a time · novel-harness">
+<meta property="og:description" content="Compare two Qwen revisions of a line of dialogue, then try your own. Choose a scene in English or Chinese.">
+<meta property="og:image" content="https://flypig23.github.io/novel_harness/assets/workshop.png">
+<meta property="og:image:alt" content="A manuscript beside two revisions and the writer’s note in novel-harness.">
+<meta name="twitter:card" content="summary_large_image">
+<title>One line at a time · novel-harness</title>
+<style>
+:root{--ink:#102e3a;--sea:#176d69;--red:#a6422c;--mute:#50666a;--rule:#d5d8cc;--paper:#fffdf7;--book:Georgia,"Songti SC","Noto Serif CJK SC","STSong","SimSun",serif}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:#f5f3eb;color:var(--ink);font:15px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft Yahei",sans-serif}
+main{max-width:1132px;margin:auto;padding:0 28px}
+a,button,textarea,input{color:inherit;font:inherit;text-underline-offset:4px}
+button{border:none;padding:0;background:none;cursor:pointer;touch-action:manipulation}
+a:hover,button:hover:not(:disabled){color:var(--red)}
+:focus-visible{outline:3px solid #e57846;outline-offset:3px}
+button:disabled{opacity:.5;cursor:default}
+header,nav,.word,.row,.tools,footer,.tabs,.mode,.actions,.install{display:flex;align-items:center;gap:16px}
+header,.row,footer,.install{justify-content:space-between}
+header{padding:23px 0 18px;border-bottom:1px solid var(--rule)}
+.word{font:bold 25px/1 var(--book);letter-spacing:-1px;gap:10px}
+.word svg{width:30px;color:var(--sea)}
+nav{font-weight:500;gap:24px;font-size:14px}
+nav a,footer a{text-decoration:none}
+nav button{min-height:32px}
+.hero{display:grid;grid-template-columns:minmax(0,1fr) 240px;align-items:center;padding:29px 0 25px}
+.eyebrow,.tag,.num,.stamp{font-size:11px;text-transform:uppercase;font-weight:680;letter-spacing:1.65px}
+.eyebrow,.tag{color:var(--sea)}
+.eyebrow{display:flex;align-items:center;gap:9px}
+.eyebrow:before{content:"";width:22px;height:2px;background:#ce613c}
+h1{font:normal clamp(37px,4.3vw,55px)/1.07 var(--book);letter-spacing:-1.8px;margin:9px 0 12px;text-wrap:balance}
+html[lang=zh-CN] h1{letter-spacing:.03em;font-size:clamp(32px,4vw,46px);line-height:1.25}
+p{margin:0}
+#intro,.hint,#privacy,.num,footer{color:var(--mute)}
+#pen{width:100%;height:auto}
+.mode{justify-content:space-between;border-bottom:1px solid var(--rule);font-size:14px;margin-bottom:16px}
+.tabs{gap:22px}
+.tabs button{border-bottom:2px solid transparent;padding:10px 2px 11px}
+.tabs button[aria-pressed=true]{border-color:var(--sea);color:var(--sea);font-weight:650}
+#privacy{font-size:13px}
+.desk{display:grid;grid-template-columns:1.06fr 1fr;align-items:stretch;border:1px solid #cfd4c6;border-radius:13px;overflow:hidden;background:var(--paper);box-shadow:0 9px 23px #2b453a07}
+section{min-width:0;padding:27px 32px}
+.manuscript{position:relative;display:flex;flex-direction:column;background:linear-gradient(90deg,#ece7d866 0,transparent 6px)}
+.manuscript:before{content:"";position:absolute;top:0;right:32px;width:18px;height:26px;clip-path:polygon(0 0,100% 0,100% 100%,50% 74%,0 100%);background:#bc563e}
+#swapExample{color:var(--sea);font-weight:600;font-size:14px;min-height:36px;display:flex;gap:9px;align-items:center;margin-right:24px}
+#swapExample:hover #swapLabel{text-decoration:underline}
+.num{font:italic 14px var(--book);letter-spacing:0}
+h2{font:normal 29px/1.25 var(--book);margin:13px 0 21px}
+#paper,.prose{font:20px/1.64 var(--book);white-space:pre-wrap;overflow-wrap:anywhere}
+#paper{flex:1}
+#paper p{margin-bottom:13px}
+mark{color:inherit;background:#ffeaad;border-bottom:1px solid #da9246;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+mark.saved{background:#d2ebdd;border-color:var(--sea)}
+.tools{border-top:1px solid var(--rule);padding-top:15px;flex-wrap:wrap;margin-top:18px;font-size:13px;color:var(--sea)}
+#copied{color:var(--mute)}
+.edit{background:#edf1e9;border-left:1px solid var(--rule);display:flex;flex-direction:column}
+.stamp{color:var(--mute);font-size:10px;letter-spacing:1.15px}
+.choices{display:flex;gap:4px;padding:4px;background:#dce5dd;border-radius:9px;margin:16px 0 13px}
+.choices button{flex:1;line-height:1.3;padding:9px 3px;color:var(--mute);font-size:14px;border-radius:6px}
+.choices button[aria-pressed=true]{color:var(--sea);background:var(--paper);box-shadow:0 2px 4px #102e3a12;font-weight:650}
+textarea,input{border-radius:8px;display:block;width:100%;background:var(--paper);border:1px solid #b6c3b7;padding:13px 15px;resize:vertical}
+textarea:focus,input:focus{outline:2px solid var(--sea);outline-offset:1px}
+textarea.prose{font-size:19px;line-height:1.6}
+#own{min-height:265px;margin-bottom:5px}
+#candidate{min-height:103px}
+label,.hint{font-size:13px;display:block;margin-bottom:5px}
+#note{padding:0 0 0 13px;border-left:2px solid #ce613c;margin:16px 0 20px;font-size:15px;line-height:1.55}
+#note strong{display:block;color:var(--red);font-size:12px;font-weight:650;margin-bottom:3px}
+#tip{margin-top:12px}
+.actions{margin-top:auto;padding-top:6px;gap:14px;flex-wrap:wrap}
+.primary{font-weight:600;background:var(--sea);color:white;padding:11px 21px;border-radius:7px}
+.primary:hover:not(:disabled){background:var(--ink);color:white}
+#restore{font-size:14px;color:var(--sea)}
+#status{font-size:13px;color:var(--sea);margin-top:9px;min-height:19px}
+#status.problem{color:var(--red)}
+#find{font:18px/1.5 var(--book);margin-bottom:17px}
+.install{margin-top:20px;gap:28px;padding:22px 2px}
+.install h2{font-size:23px;margin:0 0 4px}
+.install p{color:var(--mute);font-size:14px}
+.install a{color:var(--sea);font-weight:600;flex:none}
+footer{border-top:1px solid var(--rule);padding:17px 0 24px;font-size:13px}
+@media(max-width:920px){
+section{padding:22px 23px}.hero{grid-template-columns:minmax(0,1fr) 174px}
+nav{gap:16px}.actions{gap:11px}#paper{font-size:18px}
+}
+@media(max-width:760px){
+main{max-width:590px;padding:0 18px}
+header{padding:16px 0 14px;gap:8px}.word{font-size:21px;gap:6px}.word svg{width:25px}
+nav{font-size:13px;gap:12px}nav a:last-child,.num{display:none}
+.hero{grid-template-columns:minmax(0,1fr);padding:22px 0 14px;position:relative}
+#pen{display:none}h1{font-size:36px;letter-spacing:-1px}
+#intro{font-size:14px}.mode{margin-bottom:12px}.tabs{gap:16px}
+#privacy{display:none}.desk{grid-template-columns:minmax(0,1fr)}.manuscript:before{height:21px;width:15px;right:24px}
+.edit{border-left:0;border-top:1px solid var(--rule)}h2{font-size:24px;margin:7px 0 13px}
+section{padding:19px 20px}
+#paper{font-size:18px;line-height:1.55}#paper p{margin-bottom:8px}
+#candidate{font-size:17px}.tools{margin-top:7px;padding-top:12px}.install,footer{flex-wrap:wrap;gap:10px}
+.install{margin-top:0}.choices{margin:11px 0}.tag{font-size:10px}.stamp{font-size:10px;letter-spacing:.65px}
+}
+@media(max-width:510px){#memory{display:none}.stamp{letter-spacing:0}.row{gap:6px}}
+@media(max-width:360px){main{padding:0 11px}section{padding:15px 14px}.tabs{gap:8px}.tabs button{font-size:13px}h1{font-size:31px}}
+</style>
+</head>
+<body>
+<main>
+<header><div class="word"><svg viewBox="0 0 36 32" fill="none" aria-hidden="true"><path d="M2 6Q10 4 18 10Q26 4 34 6V27Q27 25 18 30Q9 25 2 27Z M18 10V30" stroke="currentColor" stroke-width="2"/><path d="M24 2h5v16l-2.5-3-2.5 3Z" fill="#bc563e"/></svg>novel-harness</div><nav><a id="memory" href="./index.html"></a><button id="lang"></button><a href="https://github.com/FlyPig23/novel_harness">GitHub ↗</a></nav></header>
+<div class="hero">
+  <div><div class="eyebrow" id="eyebrow"></div><h1 id="title"></h1><p id="intro"></p></div>
+  <svg id="pen" viewBox="0 0 252 138" fill="none" aria-hidden="true">
+    <path d="M5 115C55 80 106 97 147 99C130 105 19 103 22 116C27 126 90 107 170 119" stroke="#ad4937" stroke-width="2.4" stroke-linecap="round"/>
+    <path d="M55 50c25-28 80-45 123-7s-7 63-24 69c-33 12-106-22-99-62" fill="#e8e5cf"/>
+    <g transform="translate(100 102) rotate(-32)" stroke="#102e3a" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M0 0L25 -12L48 -10V10L25 12Z" fill="#fff8dd"/>
+      <path d="M0 0H26M25 -12L33 -7M25 12L33 7"/><circle cx="26" r="3" fill="#a34730"/>
+      <path d="M41 -12H61V12H41Z" fill="#de925e"/><path d="M48 -12V12M55 -12V12"/>
+      <path d="M61 -12H154Q167 -10 167 0Q167 10 154 12H61Z" fill="#206663"/>
+      <path d="M66 -6H153" stroke="#cfe9d8"/><path d="M138 -12V12H144V-12Z" fill="#edbb77"/>
+      <path d="M163 -8C163 -16 159 -18 151 -18H103Q99 -16 104 -14H151" fill="#d47c49"/>
+    </g>
+    <path d="M27 84Q46 57 64 75T93 60M21 77L26 85L34 86" stroke="#277873" stroke-width="1.7" stroke-linecap="round"/>
+  </svg>
+</div>
+<div class="mode"><div class="tabs"><button id="example"></button><button id="personal"></button></div><p id="privacy"></p></div>
+<div class="desk">
+  <section class="manuscript" aria-labelledby="scene">
+    <div class="row"><span class="tag" id="left"></span><button id="swapExample" type="button" aria-controls="paper"><span id="exampleNumber" class="num"></span><span id="swapLabel"></span></button></div>
+    <h2 id="scene"></h2>
+    <div id="paper"></div>
+    <textarea id="own" class="prose" rows="7" aria-labelledby="scene" hidden autocomplete="off" spellcheck="false"></textarea>
+    <div class="tools"><button id="copy"></button><button id="undo"></button><span role="status" id="copied"></span></div>
+  </section>
+  <section class="edit" aria-labelledby="right">
+    <div class="row"><span class="tag" id="right"></span><span id="source" class="stamp"></span></div>
+    <div class="choices"><button id="first"></button><button id="second"></button></div>
+    <div id="ownControls" hidden>
+      <p id="tip" class="hint"></p><label for="find" id="findLabel"></label><input id="find" autocomplete="off">
+    </div>
+    <label for="candidate" id="label"></label>
+    <textarea id="candidate" class="prose" rows="3" autocomplete="off" spellcheck="false"></textarea>
+    <div id="note"><strong id="noteHeading"></strong><p id="comment"></p></div>
+    <div class="actions"><button class="primary" id="apply"></button><button id="restore"></button></div>
+    <div id="status" role="status"></div>
+  </section>
+</div>
+<div class="install">
+  <div><h2 id="installTitle"></h2><p id="installText"></p></div>
+  <a id="install" href="https://github.com/FlyPig23/novel_harness"></a>
+</div>
+<footer><a id="back" href="./index.html"></a><span id="local"></span><a id="feedback" href="https://github.com/FlyPig23/novel_harness/issues/new?template=writing.yml" target="_blank" rel="noopener noreferrer"></a></footer>
+</main>
+<script>
+'use strict';
+// Recorded Qwen responses to two simulated authors. Nothing typed here
+// leaves the page. All display text, including pasted prose, is plain text.
+const stories = {
+  "en": {
+    "before": "The nurse asked how often he drank alone. Len studied the little paper curtain round the examination couch. Somebody had put a thumb through it at eye level.",
+    "selection": "“Every night.”",
+    "after": "The nurse ticked a box without looking up.",
+    "versions": [
+      "“Every night—well, most nights.”",
+      "“Most nights—every night.”"
+    ]
+  },
+  "zh": {
+    "before": "码头食堂，师傅正给最后一份盒饭扣盖。小严把送餐单摆在窗口。“六号船上周就拆了，昨天这份谁签的？”",
+    "selection": "师傅被问得发慌，赶紧把饭盒装进袋子。",
+    "after": "身后有人催小严让一让。师傅隔着窗口把袋子递了出来。",
+    "versions": [
+      "师傅手一抖，把盖子扣回去又掀开，重新扣紧，才抓起袋子胡乱塞进饭盒。",
+      "师傅指尖在盒盖边缘蹭了蹭，确认扣严后，又猛地掀开，重新压死卡扣，这才抓起袋子将饭盒塞了进去。"
+    ]
+  },
+  "zh-dialogue": {
+    "before": "我爸退休头一天，早上五点半来敲我的门，说送我上班。我说爸，我三十二了。他说那得快点，三十二路六点发头班。\n\n我俩在站牌底下站着。车来了，我上去，他也跟着上来。司机问他到哪儿。",
+    "selection": "我爸说他没想好去哪儿，反正闲着也是闲着。",
+    "after": "司机撕了两张票。我给我爸让了个靠窗的座，他把饭盒搁在膝盖上。",
+    "versions": [
+      "我爸说：“我就坐两站，我也买一张。”",
+      "我爸说：“我就坐两站，我也给孩子买一张。”"
+    ],
+    "note": "这句里的“我”是我爸自己了。让他说的是旁边跟他一块上车的孩子，三十二了，他还管我叫孩子。给我也买上票，口语一点。"
+  },
+  "en-dialogue": {
+    "before": "At half past four on Friday, a month after she’d moved out, Bea came back to the allotment for her spade.\n\n“Shall I leave my key in the shed?” she asked.\n\nOtis was on his knees between two rows of leeks.",
+    "selection": "“I’d like you to come back tomorrow.”",
+    "after": "Bea took her spade as far as the gate and stood there picking the clay out of the tread of her boot.",
+    "versions": [
+      "“We need two pairs of hands for the compost tomorrow morning.”",
+      "“Would you mind taking the other end of that compost bag for me tomorrow morning?”"
+    ],
+    "note": "‘We need two pairs of hands’ sounds like a notice on the gate. Could he ask if she'd mind taking the other end of a heavy bag of compost in the morning? Let her hear she can say no."
+  }
+};
+const $ = id => document.getElementById(id);
+const query = new URLSearchParams(location.search);
+let lang = ['en','zh'].includes(query.get('lang')) ? query.get('lang') : navigator.language.startsWith('zh') ? 'zh' : 'en';
+const t = (zh,en) => lang === 'zh' ? zh : en;
+const set = (id, text) => { $(id).textContent = text; };
+const on = (id, active) => $(id).setAttribute('aria-pressed',String(active));
+const sessions = Object.fromEntries(Object.entries(stories).map(([key,s]) =>
+  [key,{ versions:s.versions.slice(), chosen:0, line:s.selection, stack:[] }]));
+const author = { replacement:'', stack:[], range:null };
+let own = false;
+let dialogue = query.get('example')==='dialogue';
+const key = () => dialogue ? lang+'-dialogue' : lang;
+const selected = () => sessions[key()];
+const active = () => own ? author : selected();
+
+function message(text='', problem=false) {
+  set('status',text);
+  $('status').classList.toggle('problem',problem);
+}
+function draftText() {
+  const story=stories[key()];
+  return own ? $('own').value : [story.before,selected().line,story.after].join('\n\n');
+}
+function refresh() {
+  const history=active().stack;
+  const current=draftText();
+  $('copy').disabled=!current.trim();
+  $('undo').disabled=!history.length;
+  $('apply').disabled=!$('candidate').value.trim() || (own ? !$('find').value : $('candidate').value===selected().line);
+  $('restore').disabled=own ? !author.replacement : $('candidate').value===stories[key()].versions[selected().chosen];
+  if (own) return;
+  const parts = [stories[key()].before,selected().line,stories[key()].after];
+  const paragraphs=parts.map((line,i)=>{
+    const p=document.createElement('p');
+    if (i===1) {
+      const mark=document.createElement('mark');
+      mark.textContent=line;
+      if (line!==stories[key()].selection) mark.className='saved';
+      p.append(mark);
+    } else p.textContent=line;
+    return p;
+  });
+  $('paper').replaceChildren(...paragraphs);
+}
+function draw() {
+  const s=selected();
+  document.documentElement.lang=t('zh-CN','en');
+  document.title=t('只改一句','One line at a time')+' · novel-harness';
+  set('lang',t('English','简体中文'));
+  set('eyebrow',t('改稿练习','The editing desk'));
+  set('title',t('这一句，你来定。','One line at a time.'));
+  set('intro',own ? t('贴上自己的文字，选一句，试试替换和撤销。','Paste your prose, select a line, and try a replacement.')
+    : t('看看千问改错了什么，读读作者的追问，再替这段小说定稿。','Spot what Qwen changed, read the writer’s note and choose the line that belongs in the story.'));
+  set('memory',t('查前文','Story memory'));
+  set('back',t('试试查前文和人物认知 →','Explore memory and character knowledge →'));
+  $('memory').href=$('back').href='./index.html?lang='+lang;
+  set('example',t('试改样稿','Recorded example'));
+  set('personal',t('换成我的原稿','Use my own text'));
+  on('example',!own); on('personal',own);
+  set('privacy',own?t('仅在当前页面处理','On this page only'):t('千问实测回放 · 无需安装','Recorded Qwen responses · No setup'));
+  set('left',t('书稿','Manuscript'));
+  set('right',own?t('手动替换','Manual edit'):t('选一版试试','Choose a version'));
+  set('source',own?t('仅限本页','Local only'):t('千问 · 预录','Qwen · Recorded'));
+  $('swapExample').hidden=own;
+  set('exampleNumber',dialogue?'02 / 02':'01 / 02');
+  set('swapLabel',dialogue?t('← 上一段','← Previous scene'):t('换一段 →','Next scene →'));
+  set('scene',own?t('粘贴你的原稿','Paste your draft'):dialogue?t('头班车','The allotment key'):t('码头食堂','The examination room'));
+  set('first',dialogue?t('追改前','Before feedback'):t('初稿','First pass'));
+  set('second',t('追改后','After feedback'));
+  on('first',s.chosen===0); on('second',s.chosen===1);
+  set('label',t('替换文字，可以手改','Replacement · edit freely'));
+  set('findLabel',t('要替换的原文','Text to replace'));
+  set('tip',t('在原稿里选中文字，或输入要替换的原句。','Select text in your draft or type a phrase to find.'));
+  set('noteHeading',t('模拟作者的批注','Simulated writer’s note'));
+  set('comment',stories[key()].note ?? t('袋子和饭盒反了。先让人看出盖子已经扣严了，他偏要掀开再扣。写到装好袋就收。',
+    'If he ends on “most nights,” that’s what the nurse will put down. Let him try to get away with it first, then admit it’s every night.'));
+  set('apply',t('放进草稿','Use in draft'));
+  set('restore',own?t('清空改法','Clear edit'):t('还原这版','Reset version'));
+  set('copy',t('复制全文','Copy draft'));
+  set('undo',t('撤销替换','Undo edit'));
+  set('copied',''); message();
+  set('installTitle',t('想和千问来回改几轮？','Want to try a live revision?'));
+  set('installText',t('在本机打开编辑器，用自己的模型讨论、选段试改、回查前文。','Run the editor locally to discuss a scene, revise a passage or check a fact against earlier chapters.'));
+  set('install',t('查看安装步骤 ↗','Set up novel-harness ↗'));
+  $('install').href='https://github.com/FlyPig23/novel_harness'+t('/blob/main/README.zh-CN.md#怎么用','#quick-start');
+  set('feedback',t('反馈写作问题 ↗','Report a writing issue ↗'));
+  set('local',t('本页不上传或保存稿件，离开前请复制。','Copy before leaving. No uploads or saved drafts.'));
+  $('own').hidden=$('ownControls').hidden=!own;
+  $('paper').hidden=$('note').hidden=document.querySelector('.choices').hidden=own;
+  $('candidate').value=own ? author.replacement : s.versions[s.chosen];
+  refresh();
+}
+function rememberRange() {
+  const box=$('own');
+  const start=box.selectionStart,end=box.selectionEnd;
+  if (start===end) return;
+  $('find').value=box.value.slice(start,end).replace(/[\r\n]/g,'');
+  author.range={start,end,source:box.value};
+  if (box.value.slice(start,end)!==$('find').value) {
+    $('find').value='';
+    message(t('请先选一段内的文字。','Select text within a single paragraph.'),true);
+  } else message();
+  refresh();
+}
+$('own').onselect=rememberRange;
+$('own').oninput=()=>{
+  // Editing a draft can leave just one *different* occurrence of the
+  // same phrase. Never silently retarget an earlier selection.
+  const stale=author.range && author.range.source!==$('own').value;
+  if (stale) $('find').value='';
+  author.range=null;set('copied','');
+  if (stale) message(t('原稿已改动，请重新选择要替换的文字。','The draft changed. Select the passage again.'),true);
+  else message();
+  refresh();
+};
+$('find').oninput=()=>{author.range=null;message();refresh()};
+$('candidate').oninput=()=>{
+  if (own) author.replacement=$('candidate').value;
+  else selected().versions[selected().chosen]=$('candidate').value;
+  message();refresh();
+};
+$('restore').onclick=()=>{
+  if (own) author.replacement='';
+  else selected().versions[selected().chosen]=stories[key()].versions[selected().chosen];
+  draw();
+};
+$('apply').onclick=()=>{
+  const s=active(),before=draftText(),line=$('candidate').value;
+  if (!line.trim()) return;
+  const previous=own?before:selected().line;
+  if (own) {
+    const literal=$('find').value;
+    if (!literal) return;
+    let start=before.indexOf(literal);
+    const r=author.range;
+    if (r && r.source!==before) return message(t('原稿已改动，请重新选择要替换的文字。','The draft changed. Select the passage again.'),true);
+    if (r && before.slice(r.start,r.end)===literal) start=r.start;
+    else if (start<0) return message(t('没找到这句，请重新选择。','Text not found. Select it again.'),true);
+    else if (before.indexOf(literal,start+1)!==-1) return message(t('有多处匹配，请在原稿里选中一处。','Multiple matches. Select one in the draft.'),true);
+    if (literal===line) return message(t('两处文字相同。','The text is unchanged.'));
+    $('own').value=before.slice(0,start)+line+before.slice(start+literal.length);
+    author.range=null;
+    $('find').value='';
+  } else s.line=line;
+  // Keep only recent undo history in this tab.
+  s.stack.push({previous,applied:draftText()});
+  if (s.stack.length>12) s.stack.shift();
+  set('copied','');refresh();
+  const changed = own ? $('own') : $('paper').querySelector('mark');
+  if (changed.getBoundingClientRect().top < 0) changed.scrollIntoView({block:'center'});
+  message(t('已替换。可以撤销，也可以复制全文。','Applied. Undo it or copy the draft.'));
+};
+$('undo').onclick=()=>{
+  const s=active(),last=s.stack.at(-1);
+  if (!last) return;
+  if (last.applied!==draftText()) return message(t('原稿已有新内容，未撤销。','Your draft has changed. Kept your new text.'),true);
+  if (own) { $('own').value=last.previous; author.range=null; $('find').value=''; }
+  else s.line=last.previous;
+  s.stack.pop();
+  set('copied','');refresh();message(t('已撤销替换。','Edit undone.'));
+};
+$('copy').onclick=async()=>{
+  try { await navigator.clipboard.writeText(draftText());set('copied',t('已复制','Copied')); }
+  catch { set('copied',t('请选中文稿手动复制。','Select the draft and copy it manually.')); }
+};
+$('first').onclick=()=>{selected().chosen=0;draw()};
+$('second').onclick=()=>{selected().chosen=1;draw()};
+function updateExample() {
+  draw();
+  if (/^https?:$/.test(location.protocol)) {
+    const url=new URL(location.href);
+    url.searchParams.set('lang',lang);
+    if (dialogue) url.searchParams.set('example','dialogue');
+    else url.searchParams.delete('example');
+    history.replaceState(null,'',url);
+  }
+}
+$('lang').onclick=()=>{lang=t('en','zh');updateExample()};
+$('swapExample').onclick=()=>{dialogue=!dialogue;updateExample()};
+$('example').onclick=()=>{own=false;draw()};
+$('personal').onclick=()=>{own=true;draw()};
+draw();
+</script>
+</body>
+</html>

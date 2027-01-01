@@ -5,7 +5,7 @@ import { Book, emptyState, sceneRevision, type State } from '../src/book.js';
 import { LIMITS } from '../src/context.js';
 import { Llm } from '../src/llm.js';
 import { editParagraph, rebuildMemory } from '../src/manuscript.js';
-import { extractSceneState, writeNextScene, type Extract } from '../src/pipeline.js';
+import { extractSceneState, keepText, writeNextScene, type Extract } from '../src/pipeline.js';
 import { Memory } from '../src/retrieve.js';
 import { askBook } from '../src/session.js';
 import { factCatalog, selectFacts } from '../src/selector.js';
@@ -147,6 +147,36 @@ describe('改稿只复用输入未改变的提取和核对，不跳过入库', (
     await book.undo();
     expect((await book.state()).scenes.flatMap((s) => s.changes ?? [])).toEqual([]);
     expect((await book.sceneText(1)).trim()).toBe(other);
+  });
+
+  it('resumes an interrupted keep from its last complete extraction, without publishing partial scenes', async () => {
+    const book = await seed();
+    await book.setControlDoc('genre', '悬疑');
+    const failed = stable('first', ex, ok);
+    const call = failed.call.bind(failed);
+    failed.call = async options => {
+      if (options.step.startsWith('verify-story')) throw new Error('offline');
+      return call(options);
+    };
+    await expect(keepText(book, failed, raw)).rejects.toThrow('offline');
+    expect((await book.state()).scenes).toHaveLength(0);
+    const retry = stable('first', ok);
+    await keepText(book, retry, '  ' + raw);
+    expect(retry.calls.map(c => c.step)).toEqual(['verify-story']);
+    const saved = await book.state();
+    expect(saved.scenes).toHaveLength(1);
+    expect(saved.facts[0]?.origin).toMatchObject({ start: 2, revision: sceneRevision(saved.scenes[0]!) });
+    expect((await book.sceneText(1)).trimEnd()).toBe('  ' + raw);
+  });
+
+  it('recomputes changed text even after an interrupted keep', async () => {
+    const book = await seed();
+    await book.setControlDoc('genre', '悬疑');
+    await replay(book, stable('same', ex, ok));
+    const changed = stable('same', { ...ex, summary: '船库一片漆黑。', facts: [] });
+    await keepText(book, changed, '船库一片漆黑。');
+    expect(changed.calls.map(c => c.step)).toEqual(['extract']);
+    expect((await book.state()).facts).toEqual([]);
   });
 
   it('复用后重新定位、更新修订号，作者删过的记录不能复活', async () => {

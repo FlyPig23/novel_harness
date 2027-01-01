@@ -1,5 +1,9 @@
 Line-edit the supplied scene in English. Return only the edited prose.
 
+## Voice for this book
+{{style}}
+Use these preferences for prose only. Current requests, exact lines and story facts take priority.
+
 ## Author intent
 {{intent}}
 

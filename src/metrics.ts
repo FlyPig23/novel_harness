@@ -46,6 +46,16 @@ const SELF_NEGATED = new RegExp(
   `(没有|并无|并不|不算|不构成|不存在|无)(明显)?矛盾|不冲突(?![吗么嘛？?])|${NOT_NEGATED}符合(?:设定|要求|作者(?:的)?要求|本次方向)|${NOT_NEGATED}遵守了(?:要求|作者(?:的)?要求)|并未违反|没有违反|${NOT_NEGATED}与设定一致|${DOUBLE_NEGATED}`,
 );
 
+/** A hypothetical consequence in the review is not proof that an awaited
+ * event occurred. Only exclude an explicitly conditional completion claim. */
+function assumedCompletion(c: Check) {
+  const pending = c.evidence.split(/[。！？；，,.!?;\n]/).at(-1)?.trim() ?? '';
+  return (/(?:等着|等待|盼着|盼望)[^。！？]{2,48}$/u.test(pending)
+      && /^(?:如果|若|假如|假设).{0,20}(?:已|已经|完成)/u.test(c.reason.trim()))
+    || (/\bwait(?:ing|s|ed)? for\b.{1,64}\bto \w+/i.test(pending)
+      && /^(?:if|assuming)\b.{0,50}\b(?:already|has|had|have)\b/i.test(c.reason.trim()));
+}
+
 /**
  * 只有同时满足这几条才计入：结论是“矛盾”；说明里没有自我否定；
  * 引用的设定确实在设定表里；引用的正文确实在正文里。
@@ -57,7 +67,7 @@ export function countIssues(checks: Check[], scene: string, facts: string): { co
   const seen = new Set<string>();
   for (const c of checks) {
     const cleared = /\b(?:no (?:actual |direct |clear )?(?:contradiction|conflict|inconsistency)|(?:does not|doesn['’]t|did not) (?:contradict|conflict with|violate)|(?:is|remains) (?:fully )?consistent with)\b/i.test(c.reason);
-    const ok = !cleared && c.verdict === '矛盾' && !SELF_NEGATED.test(c.reason)
+    const ok = !cleared && c.verdict === '矛盾' && !SELF_NEGATED.test(c.reason) && !assumedCompletion(c)
       && quoteFound(c.fact, facts) && quoteFound(c.evidence, scene);
     const key = `${normalize(c.fact)}\u0000${normalize(c.evidence)}`;
     if (!ok || seen.has(key)) { dropped.push(c); continue; }

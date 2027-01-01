@@ -3,9 +3,31 @@ import { z } from 'zod';
 import type { Change, Hook, HookEvent, State, Origin } from './book.js';
 import { clip, normalize } from './text.js';
 import { formsOf } from './relations.js';
-import { english } from './english-evidence.js';
+import { english, hasName } from './english-evidence.js';
 import { englishCausality, englishCompletedAnswer, englishQuestionKind, englishQuestions, noEnglishClue } from './english-plot.js';
-import { claimProof, ground, invalidateDescriptions, locate, modality, omittedDenial, prospective, quoteSpan, relatedActor, unspokenEvidence, type Rejection, type Source } from './world.js';
+import { claimProof, ground, invalidateDescriptions, locate, modality, omittedDenial, prospective, quoteSpan, quoteWithSubject, relatedActor, unspokenEvidence, type Rejection, type Source } from './world.js';
+
+// Asking whether someone was the visitor is legitimate. “The box X
+// brought” silently answers it. Require an anchor for the named actor
+// in an asserted action, including an unambiguous preceding pronoun.
+export function ungroundedActor(state: State, scene: string, question: string, evidence: string) {
+  const en = english(question);
+  for (const person of state.characters) {
+    if (!hasName(question, person.name)) continue;
+    const at = question.indexOf(person.name);
+    const lead = question.slice(0, at), tail = question.slice(at + person.name.length);
+    const assertion = en
+      ? (/\bwhy (?:did|does|had|would) $/iu.test(lead)
+        || /\b(?:that|which|the|a|an) [^?.,]{0,48}$/iu.test(lead) && /^ (?:brought|gave|carried|sent|took|left|hid|delivered|dropped|wrote|found|stole|made|\w{3,}ed)\b/iu.test(tail))
+      : (/^(?:究竟|到底)?(?:为什么|为何)/u.test(tail)
+        || /^(?:给|把|拿|寄|送|交|递|带|写|放|藏|丢|捡|留|取|偷|借|还|捎|买|卖|传|做|看见|发现)[^，。！？]{0,10}的/u.test(tail));
+    if (!assertion || (en ? /\b(?:whether|if|could|might|perhaps)\s*$/iu.test(lead)
+      : /是否|是不是|会不会|难道|可能|也许|疑似/u.test(lead))) continue;
+    if (formsOf(person).some(n => hasName(evidence, n))) continue;
+    if (!quoteWithSubject(state.characters, scene, evidence, person.name)) return true;
+  }
+  return false;
+}
 
 export const UpdateSchema = z.object({
   id: z.string(), part: z.number().int(), kind: z.enum(['progress', 'answer', 'retract']),
@@ -286,6 +308,12 @@ function causalEvidence(source: Source, cause: Proof, effect: Proof, earlier: bo
   if (deception.test(a) && believed.test(b) && !/[“”「」『』"？?]|没有|从未|并未|并非|差点|也许|假如|可能|怀疑|似乎|或许|大概|好像|猜测?|以为.{1,20}信|据说|听说|传闻/.test(reason + result)
     && [first, last].every((mode) => mode === 'claim' || mode === 'world' || mode === 'belief')) return true;
   if (first !== 'world' || last !== 'world') return false;
+  // “怕……，等……才……”直接说明为何等到此时。只接同一句的紧邻
+  // 分句，并保留完整的“怕……”作为原因，不把担忧的内容当作已发生的事。
+  if (!earlier && /^\s*[，,]\s*$/u.test(gap) && /^(?:怕|担心|害怕)[^，。！？；?]{3,}$/u.test(a)
+    && !/[没未不无非别恐若如假虽却但还将会能让叫说问猜想]|其实|或许|可能|似乎|据称|声称|听说|以为|只是/u.test(prefix(cause))
+    && /^等(?:到)?[^，,。！？；?]{2,40}才[^，,。！？；?]{1,40}[。！]?$/u.test(b)
+    && !/打算|计划|准备|想等|再说|假如|也许|可能|如果|似乎/u.test(b)) return true;
   if (backReference.test(result)) return true;
   // 跨场时，后一句可在逗号前重述前场的原因，逗号后才是新结果。
   if (reasonLead.test(join + b) || reasonLead.test(result)) return earlier && /[，,][^，。！？!?]+/u.test(b);

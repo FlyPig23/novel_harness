@@ -4,6 +4,7 @@ import { join, relative, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { parseArgs } from 'node:util';
 import { Book } from './book.js';
+import { startBook } from './start.js';
 import { EncodingError, decodeUserText } from './encoding.js';
 import { Llm } from './llm.js';
 import { readMeta, readRounds, rejudge, runEval, type Arm } from './eval.js';
@@ -12,6 +13,7 @@ import { checkGenre, genreCheckText } from './genre-check.js';
 import { englishAction, englishNotice, englishRejection } from './notices.js';
 import { withDiagnostics } from './diagnostics.js';
 import { KEPT_IS_YOURS, describeAction, parseInput, parseRange, runAction, statusText, withDraft, type Action, type ChatEvent, type SceneSummary } from './session.js';
+import type { Discussion } from './discussion.js';
 import { serve } from './server.js';
 import { rebuildMemory } from './manuscript.js';
 import { writeReport } from './report.js';
@@ -19,6 +21,7 @@ import { countChars, repetition } from './text.js';
 
 const HELP = `novel-harness：给本地小模型用的长篇写作工具
 
+  start  [书的文件夹] [--language zh|en] [--model 模型] [--selector 辅助检索模型]   新建或继续一本书，打开本地网页
   init   <书的文件夹> --title 书名 [--from 旧稿.txt] [--model 模型] [--language zh|en]   新建一本书；给了旧稿就先导入
   language <书的文件夹> <zh|en>  设置书稿语言 / Set the writing language without translating existing scenes
   import <书的文件夹> <旧稿.txt>                                      导入已有正文（调用模型提取人物、悬念、事实）
@@ -47,6 +50,7 @@ const HELP = `novel-harness：给本地小模型用的长篇写作工具
 
 const HELP_EN = `novel-harness · Long-form fiction with a local model
 
+  start [book] [--language zh|en] [--model name] [--selector name]    Create or reopen a book in the local editor
   init <book> --title <title> --language en [--from draft.txt]    Create a book or start from a manuscript
   language <book> zh|en         Set the language for future writing. Existing scenes stay as written.
   serve <book> [--port 4321]    Open the local editor
@@ -249,6 +253,7 @@ let english = false;
 
 const options = {
   title: { type: 'string' }, language: { type: 'string' }, from: { type: 'string' }, model: { type: 'string' },
+  selector: { type: 'string' },
   direction: { type: 'string', short: 'd' }, words: { type: 'string', short: 'n' }, count: { type: 'string', short: 'k' },
   output: { type: 'string', short: 'o' }, prev: { type: 'string' }, help: { type: 'boolean', short: 'h' },
   seed: { type: 'string' }, facts: { type: 'string' }, rounds: { type: 'string', short: 'r' }, arms: { type: 'string' },
@@ -256,6 +261,7 @@ const options = {
 } as const;
 
 async function commandInEnglish(cmd?: string, target?: string, language?: string, extra?: string) {
+  if (cmd === 'start') return language !== 'zh';
   if (!target || !cmd || cmd === 'init' || cmd === 'check') return language === 'en';
   if (cmd === 'language' && (extra === 'en' || extra === 'zh')) return extra === 'en';
   const book = new Book(resolveUserPath(target));
@@ -279,18 +285,25 @@ async function main(argv: string[]): Promise<number> {
     throw e;
   }
   const { values: v, positionals: p } = parsed;
-  const [cmd, target, extra] = p;
+  const [cmd, target = cmd === 'start' ? 'my-book' : '', extra] = p;
   running = cmd;
   english = await commandInEnglish(cmd, target, v.language, extra);
   if (v.help || !cmd || !target) {
     err(english || v.language === 'en' ? HELP_EN : HELP);
     return v.help || !cmd ? 0 : 1;
   }
-  const book = new Book(resolveUserPath(target));
+  const editor = cmd === 'start' || cmd === 'serve';
+  if (v.selector !== undefined && (!editor || !v.selector.trim())) {
+    throw new Error(english ? 'Use --selector MODEL with start or serve.' : '请在 start 或 serve 后使用 --selector 模型名。');
+  }
+  const book = new Book(resolveUserPath(target), editor ? {
+    ...(v.model?.trim() ? { model: v.model.trim() } : {}),
+    ...(v.selector ? { retrievalModel: v.selector.trim() } : {}),
+  } : {});
   if (v.language !== undefined && v.language !== 'en' && v.language !== 'zh') {
     throw new Error(english ? 'Expected --language zh or --language en' : '书稿语言请用 --language zh 或 --language en');
   }
-  if (v.language !== undefined && !['init', 'check', 'eval'].includes(cmd)) {
+  if (v.language !== undefined && !['init', 'start', 'check', 'eval'].includes(cmd)) {
     throw new Error(english ? 'Use --language with init, check or eval, or run bin/nh language <book> zh|en'
       : 'init、check 和 eval 可以使用 --language。切换已有书稿的语言请用 bin/nh language <书的文件夹> zh|en');
   }
@@ -407,21 +420,39 @@ async function main(argv: string[]): Promise<number> {
         english = cfg.language === 'en';
         await recoverInterrupted(book);
         const state = await book.state();
-        if (english) err(`${cfg.title} · ${state.scenes.length} scene${state.scenes.length === 1 ? '' : 's'}. Enter a direction to write a scene. End questions with a question mark. Type /help for commands or Ctrl-D to exit.`);
-        else err(`《${cfg.title}》${state.scenes.length} 场。输入这一场的方向就写下一场，以问号结尾是提问，/help 看命令，Ctrl-D 退出。`);
+        if (english) err(`${cfg.title} · ${state.scenes.length} scene${state.scenes.length === 1 ? '' : 's'}. Enter a direction to write a scene. Use /discuss to explore ideas without writing. End questions with a question mark. Type /help for commands or Ctrl-D to exit.`);
+        else err(`《${cfg.title}》${state.scenes.length} 场。输入这一场的方向就写下一场，用 /讨论 先聊想法，以问号结尾是提问，/help 看命令，Ctrl-D 退出。`);
         // 用异步迭代读行：动作执行期间输入的行会排队，管道输入也不会丢
         const rl = createInterface({ input: process.stdin, output: process.stderr, prompt: english ? '\nYou> ' : '\n你> ' });
         let closed = false;
         rl.on('close', () => { closed = true; });
         rl.prompt();
+        const history: Discussion = [];
+        let discussing = false;
         for await (const line of rl) {
-          const parsed = parseInput(line);
+          const parsed = parseInput(line, discussing ? history : undefined);
           const action = parsed.type === 'error' ? parsed : await readDraftFile(parsed, v.encoding);
           if (action.type === 'error') err(english ? englishNotice(action.message) : action.message);
           else {
             err(`· ${(english ? englishAction(action) : describeAction(action))}`);
             try {
-              await runAction(book, () => llmFor(book, v.model), action, printer(action.type));
+              if (action.type === 'discuss') discussing = true;
+              if (action.type === 'end') {
+                discussing = false;
+                history.length = 0;
+              }
+              const print = printer(action.type);
+              await runAction(book, () => llmFor(book, v.model), action, (event) => {
+                if (action.type === 'discuss' && event.type === 'answer') {
+                  history.push({ request: action.request, reply: event.text });
+                  if (history.length > 4) history.shift();
+                }
+                if (event.type === 'scene') {
+                  discussing = false;
+                  history.length = 0;
+                }
+                print(event);
+              });
               if (action.type === 'ask') process.stdout.write('\n');
             } catch (e) {
               err(english ? 'Error — ' + englishNotice(e instanceof Error ? e.message : String(e)) : `出错：${e instanceof Error ? e.message : String(e)}`);
@@ -430,14 +461,29 @@ async function main(argv: string[]): Promise<number> {
               if (file !== undefined) err(english ? `Draft saved in ${file}` : `留底的那一版从这里看是 ${file}`);
             }
           }
+          rl.setPrompt(discussing ? (english ? '\nDiscuss (/end)> ' : '\n讨论（/end 退出）> ') : (english ? '\nYou> ' : '\n你> '));
           if (!closed) rl.prompt();
         }
         return 0;
       }
+      case 'start':
       case 'serve': {
-        english = (await book.config()).language === 'en';
+        const port = positiveInt(v.port, 4321, '--port');
+        if (port > 65535) throw new Error(english ? 'Invalid port. Use 1 to 65535.' : '端口应为 1 到 65535。');
+        if (cmd === 'start') {
+          if (extra !== undefined || Object.keys(v).some(k => !['language', 'model', 'selector', 'port', 'title'].includes(k))) {
+            throw new Error('Usage: npm start -- [book] [--language en|zh] [--title title] [--model name] [--selector name] [--port 4321]');
+          }
+          const cfg = await startBook(book, { language: v.language === 'zh' ? 'zh' : 'en',
+            ...(v.title ? { title: v.title } : {}), ...(v.model ? { model: v.model } : {}) });
+          err(english ? `Book · ${book.dir} · ${cfg.language} · ${v.model || cfg.model}` :
+            `书稿 · ${book.dir} · ${cfg.language} · ${v.model || cfg.model}`);
+        }
+        const selected = await book.config();
+        english = selected.language === 'en';
+        if (selected.retrievalModel) err(english ? 'Search model · ' + selected.retrievalModel : '辅助检索模型 · ' + selected.retrievalModel);
         await recoverInterrupted(book);
-        const { url } = await serve(book, { port: positiveInt(v.port, 4321, '--port'), makeLlm: () => llmFor(book, v.model) });
+        const { url } = await serve(book, { port, makeLlm: () => llmFor(book) });
         err(english ? `Local editor at ${url} (this computer only). Press Ctrl-C to stop.` : `已打开：${url}  （只监听本机，Ctrl-C 停止）`);
         return new Promise<number>(() => {});
       }

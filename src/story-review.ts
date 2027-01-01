@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { z } from 'zod';
 import type { Book, State, Origin } from './book.js';
-import { fill, loadPrompt, type Sections } from './context.js';
+import { fill, LIMITS, loadPrompt, type Sections } from './context.js';
 import { extractJson, type ExtractionSlot } from './extraction-cache.js';
 import { LlmError, type Llm } from './llm.js';
 import type { Extract } from './pipeline.js';
@@ -10,7 +10,7 @@ import { formsOf } from './relations.js';
 import { english, englishDream, englishNegation, englishPronoun, englishReport, hasName } from './english-evidence.js';
 import { asksIdentity, asksReason, englishExplanation, englishRefersBack, leadingConsequence, verifiedConsequence } from './english-plot.js';
 import { activeAnswers, hookQuestions, recordUpdates, similarQuestion, type Update } from './threads.js';
-import { clip, normalize } from './text.js';
+import { clip, normalize, numbersGrounded, numbersNotIn } from './text.js';
 
 export const ReviewSchema = z.object({
   duplicates: z.array(z.object({ proposal: z.string(), existing: z.string() })).default([]),
@@ -32,7 +32,12 @@ export interface Admission {
   facts: Set<number>;
   checkedFacts: Set<number>;
   factQuotes: Map<number, string>;
+  /** Only a complete sentence in which the narrator explicitly names the knower. */
+  knowledgeSentences?: Map<number, string>;
   duplicates: Map<number, string>;
+  unsupportedProposals?: Set<number>;
+  unsupportedSummary?: boolean;
+  proposalQuotes?: Map<number, string>;
   changes: Set<number>;
   prior: Map<number, { origin: Origin; evidence: string }>;
   visibleHooks: Set<string>;
@@ -68,6 +73,35 @@ function deniedAction(state: State, scene: string, text: string, fragment: strin
   if (matches.length !== 1) return;
   if (formsOf(matches[0]!).some((n) => prefix.startsWith(n) && !/^(?:的|['’]s\b)/.test(prefix.slice(n.length))
     && normalize(text) === normalize(n + quote))) return prefix + quote;
+}
+
+// “那部”指向先前有编号的物件时，提取和复核须指到同一处问话。
+// 复核还要独立找出带编号的原句。只收中间没有其他编号的短连续原文。
+function proposalQuote(scene: string, h: Extract['newHooks'][number], antecedent: string, evidence: string) {
+  if (numbersGrounded(h.text, h.evidence) || !numbersGrounded(h.text, antecedent)) return;
+  const first = quoteSpan(scene, h.evidence), second = quoteSpan(scene, evidence), prior = quoteSpan(scene, antecedent);
+  if (!first || !second || !prior || prior.end > first.start || first.end - prior.start > 280) return;
+  const overlap = scene.slice(Math.max(first.start, second.start), Math.min(first.end, second.end));
+  if (normalize(overlap).length < 4 || numbersNotIn(scene.slice(prior.start, first.end), h.text).length) return;
+  return scene.slice(prior.start, first.end);
+}
+
+// 有时核对者在事实项指出了带编号的原句，在悬念项只摘到“你拆下来的那部”。
+// 必须有明确回指、相同动作和唯一的客观事实。只补出处，不采纳任何猜测的答案。
+function priorObject(scene: string, h: Extract['newHooks'][number], proof: string, ex: Extract, review: Admission) {
+  const en = english(proof);
+  if (!/[？?]/u.test(proof) || numbersGrounded(h.text, h.evidence)) return;
+  const action = en ? /\b(?:the|that|this) one (?:that )?(?:you|he|she|we|they|I) ([a-z]{4,}ed)\b/i.exec(proof)?.[1]
+    : /([\p{Script=Han}]{2})(?:来|去)?的[那这][部把件台本辆支张封套只枚块]/u.exec(proof)?.[1];
+  if (!action || !h.evidence.includes(action) || !h.text.includes(action)) return;
+  const matches = [...review.facts].flatMap(i => {
+    const f = ex.facts[i]!;
+    if (f.kind !== 'world' || f.holder || !f.text.includes(action) || !f.evidence.includes(action)
+      || !numbersGrounded(h.text, f.text) || !numbersGrounded(h.text, f.evidence)) return [];
+    const passage = proposalQuote(scene, h, f.evidence, proof);
+    return passage ? [passage] : [];
+  });
+  if (matches.length === 1) return matches[0];
 }
 
 /** 核对只看问题和成稿，不给模型看规划目标和第一轮对答案的猜测。 */
@@ -172,8 +206,16 @@ export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extrac
   if (!rows.length) return admission;
   // 把本批真实编号给结构化解码器。旧服务仍可能在编号后面跟上整句说明，
   // 这种结果只忽略该项，不能用它作数组下标，也不能让整份核对失效。
-  const keys = new Set(rows.map((row) => row.slice(0, row.indexOf(' '))));
   const proposals = ex.newHooks.slice(0, 5).map((h, i) => 'N' + i + ' ' + clip(h.text, 100));
+  // 只借已有的核对轮次检查新悬念与摘要，优先给旧悬念、事实和因果留出输出空间。
+  const extra = proposals.slice();
+  // 摘要也可能复述新悬念里臆造的动作。核对旧悬念时不能提前泄露候选答案。
+  if (proposals.length && !rows.some(row => row.startsWith('H')) && ex.summary.trim() && ex.summary.length <= 160) extra.push('S ' + ex.summary);
+  for (const row of extra) {
+    if (rows.length >= 14 || rows.join('\n').length + row.length + 1 > LIMITS.candidates) break;
+    rows.push(row);
+  }
+  const keys = new Set(rows.map((row) => row.slice(0, row.indexOf(' '))));
   const dedupe = proposals.length && admission.visibleHooks.size
     ? [...proposals, s.vars.hooks, s.vars.closedHooks].join('\n') : '';
   // 有的模型会循环复述最后一项，直到把整批 JSON 截断。解码时只给每项留一个位置。
@@ -204,7 +246,21 @@ export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extrac
       checks.set(c.key, already === undefined || isDeepStrictEqual(already, c) ? c : null);
     }
     for (const raw of checks.values()) {
-      if (!raw?.evidence.trim()) continue;
+      if (!raw) continue;
+      if (raw.key === 'S') {
+        if (raw.verdict === 'false' && raw.missing.trim()) admission.unsupportedSummary = true;
+        continue;
+      }
+      if (raw.key.startsWith('N')) {
+        const n = Number(raw.key.slice(1));
+        if (raw.verdict === 'false' && raw.missing.trim()) (admission.unsupportedProposals ??= new Set()).add(n);
+        if (raw.verdict === 'confirmed' && !raw.missing.trim()) {
+          const quote = proposalQuote(scene, ex.newHooks[n]!, raw.answer, raw.evidence);
+          if (quote) (admission.proposalQuotes ??= new Map()).set(n, quote);
+        }
+        continue;
+      }
+      if (!raw.evidence.trim()) continue;
       // 与最终入库共用定位规则。模型常会略去段间换行，核对时还原连续原文。
       const span = scene.includes(raw.evidence.trim()) ? undefined : quoteSpan(scene, raw.evidence);
       const c = span ? { ...raw, evidence: scene.slice(span.start, span.end) } : raw;
@@ -290,6 +346,16 @@ export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extrac
           admission.factQuotes.set(i, joined);
         }
         admission.facts.add(i);
+        // Both passes cite the report, but the verifier may also quote the
+        // narrator explicitly stating what the listener came to know. Retain
+        // that sentence as a fallback, never a paraphrase of the report.
+        if (f.holder && (f.kind === 'knows' || f.kind === 'unaware') && !f.replaces && c.evidence.length <= 280
+          && c.evidence.includes(f.evidence.trim()) && c.evidence.trim() !== f.evidence.trim()) {
+          const sentences = c.evidence.match(/[^。！？.!?；;\n]+[。.!]?/gu) ?? [];
+          const explicit = sentences.map(s => s.trim().replace(/^[”」』"]\s*/u, '')).filter(s => s.startsWith(f.holder!)
+            && normalize(s) === answer && /[。.!]$/u.test(s) && s.length <= 100 && scene.includes(s));
+          if (explicit.length === 1) (admission.knowledgeSentences ??= new Map()).set(i, explicit[0]!);
+        }
         // 第二次核对可能给出了含人物姓名的完整原句。只接受确实在原文中的连续引文。
         if (f.kind === 'world' && !f.holder) {
           const anchored = deniedAction(state, scene, f.text, f.evidence, c.evidence);
@@ -306,6 +372,12 @@ export async function reviewStory(book: Book, llm: Llm, state: State, ex: Extrac
         if (agreesOnCause(prior?.evidence ?? change.cause, c.answer)
           || (!prior && en && verifiedConsequence(change.cause, change.effect, c.answer, c.evidence))) admission.changes.add(i);
       }
+    }
+    for (const [i, h] of ex.newHooks.slice(0, 5).entries()) {
+      const c = checks.get('N' + i);
+      if (!c || admission.proposalQuotes?.has(i) || (c.verdict !== 'confirmed' && c.verdict !== 'partial')) continue;
+      const quote = priorObject(scene, h, c.evidence, ex, admission);
+      if (quote) (admission.proposalQuotes ??= new Map()).set(i, quote);
     }
     for (const [index, first] of repeated) {
       if (admission.hooks.has(first)) admission.hooks.add(index);

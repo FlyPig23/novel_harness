@@ -10,7 +10,7 @@ import {
   english, englishBelief, englishClauses, englishNegation, englishNoKnow, englishOmittedDenial,
   englishPending, englishPronoun, englishRelative, hasName, quoteMarks, shareTopic,
 } from './english-evidence.js';
-import { directKnowledgeTopic, englishBeliever, englishKnower, englishMismatch, englishReaction, englishRelation, englishScope, englishSubject, explicitKnowledge, limitedKnowledge, plainPhysicalAction, topics } from './english-memory.js';
+import { directKnowledgeTopic, englishBeliever, englishKnower, englishMismatch, englishReaction, englishRelation, englishScope, englishSubject, explicitKnowledge, namedRelativeClause, limitedKnowledge, plainPhysicalAction, topics } from './english-memory.js';
 
 export const FactKindSchema = z.enum(['world', 'claim', 'belief', 'dream', 'knows', 'unaware', 'uncertain']);
 export type FactKind = z.infer<typeof FactKindSchema>;
@@ -171,7 +171,11 @@ export const prospective = new RegExp(future.source + '|(?<!never |not |n[’\x2
 
 /** 这些词在行动前面表示意向。它们也可能是原句的重点，如“想要报警”，此时须原样保留。 */
 function pending(line: string) {
-  return prospective.test(line) || /(?:想要|希望|准备)(?:能|可以|尽快|再)?(?:去|来|回|离|搬|找|拿|见|看|听|知|弄清|告|问|让|把|成为|得到|进入|带|交|送|结婚|报警)/u.test(line);
+  // Preserve a stated concern, but don't promote its object to a fact. These
+  // markers are local to a clause. A later action can still be established.
+  return prospective.test(line)
+    || /担心|生怕|唯恐|惟恐|(?<!哪|可|后)怕|\b(?:afraid|fears?|feared|fearing|worries|worried|worrying|worry)\b/iu.test(line)
+    || /(?:想要|希望|准备)(?:能|可以|尽快|再)?(?:去|来|回|离|搬|找|拿|见|看|听|知|弄清|告|问|让|把|成为|得到|进入|带|交|送|结婚|报警)/u.test(line);
 }
 /** 摘录从动作中间开始时，否定词和修饰语可能全部落到了引文外。 */
 const omittedZh = /(?:没有|从未|不曾|不是|并非|没|未|(?<!不得|不能|无)不|未能|没能|未曾)(?:再|真的|真正|亲自|亲手|当场|立即|立刻|悄悄|独自|直接|顺利|如期|按时|成功|地){0,3}\s*$/u;
@@ -265,6 +269,20 @@ export function relatedActor(tail: string) {
   return noun.match(/^(?:亲属|家属|父母|孩子|兄弟|姐妹|亲人|邻居|同伴|同事|同学|朋友|助手|助理|秘书|司机|保镖|老师|学生|下属|领导|上司|老板|记者|律师|医生|病人|徒弟|师父|男友|女友|伴侣|人(?!生|物|格|品|缘|情|名))/u)?.[0];
 }
 
+// “她替丢了钥匙的林晚开门”中，丢钥匙的人有名字。只认紧跟在
+// “替/帮/给”后的完整动作和姓名，不从句首的代词推断开门的人。
+function namedModifier(line: string, actor: string, text: string) {
+  if (actor.length < 2 || !text.startsWith(actor)) return false;
+  const detail = text.slice(actor.length).replace(/[。！]$/u, '');
+  if (!/^[\p{Script=Han}]{1,4}了[\p{Script=Han}\d]{1,12}$/u.test(detail)
+    || /[被让把的没未不说称想]|听说|可能|差点|似乎|好像|据传|几乎|以为|怀疑/u.test(detail)) return false;
+  const rest = line.replace(/^[他她](?:正|正在)?(?:替|帮|给|为)/u, '');
+  const phrase = detail + '的' + actor;
+  if (rest === line || !rest.startsWith(phrase) || line.indexOf(actor) !== line.lastIndexOf(actor)) return false;
+  const tail = rest.slice(phrase.length);
+  return !tail.startsWith('的') && !relatedActor(tail);
+}
+
 function actionOfAnother(who: string, detail: string, evidence: string) {
   const compact = (s: string) => normalize(s).replace(/[了的着]/gu, '');
   if (detail.startsWith('的') || compact(detail).length < 2) return false;
@@ -302,6 +320,10 @@ function entityMismatch(state: State, text: string, evidence: string, verified: 
   for (const match of evidence.matchAll(/[^，,。！？；;\r\n]+/gu)) {
     const line = match[0].trim();
     const pronoun = line.match(subjectPronoun)?.[1];
+    if (verified && who && pronoun && namedModifier(line, who, text)) {
+      clauses.push(line);
+      continue;
+    }
     if (verified && who && pronoun && witnessedSubject(line, who)) {
       clauses.push(line.slice(line.indexOf(who)));
       continue;
@@ -399,15 +421,20 @@ function priorSubjects(cast: Cast, prefix: string) {
   }));
 }
 
+// In “小林收好了包，直到出站才知道…” the second clause keeps the
+// subject. Do not swallow a new person, an arbitrary verb or quoted speech.
+const timeBridge = /^(?:直到|等到|临到)(?:进场|入场|散场|开场|出站|进站|到站|下车|上车|下船|上船|到家|回家|天亮|天黑|天明|清晨|傍晚|深夜|半夜|夜里|早上|中午|晚上|次日|第二天|后来|最后)(?:时|为止)?(?:也|才|还|仍然?|都)/u;
+
 /** 只有代词有唯一指代时才扩展引文，最终保存原文的连续区间。 */
 export function quoteWithSubject(cast: Cast, scene: string, quote: string, subject: string) {
   if (english(quote)) return englishSubject(cast, scene, quote, subject);
-  if (!subjectPronoun.test(quote) && !/^[也才又还]/.test(quote)) return;
+  if (!subjectPronoun.test(quote) && !/^[也才又还]/.test(quote) && !timeBridge.test(quote)) return;
   const pos = scene.indexOf(quote);
   if (pos < 1 || pos !== scene.lastIndexOf(quote)) return;
   const before = scene.slice(Math.max(0, pos - 95), pos);
   const prefix = subjectPrefix(before, quote);
   if (!prefix || (prefix.length === 95 && pos > 95)) return;
+  if (timeBridge.test(quote) && (!/[，,]$/u.test(prefix) || !prefix.startsWith(subject))) return;
   const candidates = priorSubjects(cast, prefix);
   if (candidates.length !== 1) return;
   const person = candidates[0]!;
@@ -526,7 +553,10 @@ function heldKnowledge(state: State, text: string, evidence: string, owner: stri
         const earlier = evidence.slice(0, match.index);
         const previous = subjectPrefix(earlier, line);
         const omitted = /[，,]$/.test(earlier) && /^(?:但|却|才|终于|仍然?|也|还|始终|并|没有|从未|完全){0,4}(?:对[^，。]{1,30})?$/.test(before);
-        if (verified && (omitted || subjectPronoun.test(before)) && owner.some((name) => previous.includes(name))
+        const joined = before.match(timeBridge)?.[0] === before && /[，,]$/u.test(earlier)
+          && owner.some(n => n && previous.startsWith(n) && !relatedActor(previous.slice(n.length)))
+          && !/[他她它“”「」：]|告诉|说|问|以为/u.test(previous);
+        if (verified && (omitted || joined || subjectPronoun.test(before)) && owner.some((name) => previous.includes(name))
           && !cast.some((n) => !owner.includes(n) && previous.includes(n))) return true;
         continue;
       }
@@ -573,6 +603,19 @@ function reactionProof(state: State, source: Source, proof: Proof, names: string
   }
 }
 
+export function narratedKnowledge(state: State, src: Source, f: FactClaim, sentence: string) {
+  if (!f.holder || !sentence.startsWith(f.holder) || f.replaces || (f.kind !== 'knows' && f.kind !== 'unaware')) return;
+  const proof = locate(src, sentence);
+  if (!proof) return;
+  const prefix = src.text.slice(0, proof.origin.start - src.offset).trimEnd();
+  if (prefix && !/[。！？.!?][”」』"]?$/u.test(prefix)) return;
+  const action = sentence.slice(f.holder.length).match(/^(?:(?:这才|终于|已经|才|仍然?|还|并|也|刚刚|总算)){0,2}(?:尚未|不|没|没有|未)?(?:知道|获悉|得知|知晓)了?|\s+(?:(?:now|only then|finally|still|already|had|did not) )?(?:knew|knows?|learned|learnt|discovered) (?:that )?/iu);
+  if (!action) return;
+  const topic = sentence.slice(f.holder.length + action[0].length);
+  if (!commonPhrase(topic, f.text.replaceAll(f.holder, '')) || !commonPhrase(topic, f.evidence.replaceAll(f.holder, ''))) return;
+  return checkFact(state, src, { text: sentence, evidence: sentence, holder: f.holder, kind: f.kind }, [], true);
+}
+
 export function checkFact(state: State, source: Source, candidate: FactClaim, rejected: Rejection[], verified = false): Fact | undefined {
   const initial = candidate.evidence.trim();
   if (verified) {
@@ -606,7 +649,8 @@ export function checkFact(state: State, source: Source, candidate: FactClaim, re
   if ((!candidate.kind || candidate.kind === 'world') && pronoun.test(initial) && evidence === initial) {
     const actor = state.characters.flatMap(formsOf).find((n) => text.startsWith(n));
     const witnessed = actor && en && hasName(initial, actor) && /\b(?:saw|heard|watched|noticed|witnessed)\s+$/i.test(initial.slice(0, initial.indexOf(actor)));
-    if (actor && !(verified && (witnessed || witnessedSubject(initial, actor)))) {
+    const named = actor && !candidate.replaces && (en ? namedRelativeClause(initial, actor, text) : namedModifier(initial, actor, text));
+    if (actor && !(verified && (witnessed || named || witnessedSubject(initial, actor)))) {
       // 代词后的内容逐字一致，仍可按原句查回档案号等细节。舍弃模型补出的人名，不能用它替代任何旧事实。
       const bare = (s: string) => s.trim().replace(/[。！？!?.]$/u, '');
       const verbatim = bare(text.slice(actor.length)) === bare(initial.replace(pronoun, ''));
@@ -680,19 +724,37 @@ export function checkFact(state: State, source: Source, candidate: FactClaim, re
   return { text, ...proof, scene: source.index, kind, ...(kind !== 'world' && holderText ? { holder: holder?.name ?? holderText } : {}) };
 }
 
+/** A single named subject and the whole object of knowledge. Keep this
+ * narrow: "知道口令的长度" and "知道口令" are different perspectives. */
+export function chineseKnowledgeTopic(line: string, names: string[], people: string[], kind?: string) {
+  const text = line.trim().replace(/[。！]$/u, '');
+  const subject = names.filter(n => n && text.startsWith(n)).sort((a, b) => b.length - a.length)[0];
+  if (!subject || people.filter(n => n === subject).length > 1) return;
+  const match = /^(?:(?:现在|已经|终于|刚刚|刚|才|已|仍然|仍|还|也|并|早就|早已)){0,2}(不|尚未|未|没有|没)?(?:知道|知晓|得知|获悉)了?([\p{Script=Han}]{2,32})$/u.exec(text.slice(subject.length));
+  if (!match || (kind && (match[1] ? 'unaware' : 'knows') !== kind)) return;
+  const topic = match[2]!;
+  if (/不|没|假如|如果|是否|但|或者|和|以及|并且|恐怕|也许|可能|一部分|其中|只有|还有|能否|据说|怎么|什么|何时|谁|真相$|[吗呢吧]$/u.test(topic)
+    || /^(?:一点|一半|一切|这|那|此|它|他|她|其|任何|关于|所有|原来|其实)/u.test(topic)
+    || people.some(n => n && topic.includes(n))) return;
+  return topic;
+}
+
 /** Retire an earlier, opposite perspective only when both source sentences
  * explicitly name the same knower and the entire same object of knowledge. */
 export function retirePriorKnowledge(state: State, fact: Fact) {
-  if (!fact.holder || !fact.evidence || !fact.origin || !english(fact.evidence)
-    || (fact.kind !== 'knows' && fact.kind !== 'unaware') || !explicitKnowledge(fact.evidence)) return;
+  if (!fact.holder || !fact.evidence || !fact.origin
+    || (fact.kind !== 'knows' && fact.kind !== 'unaware')) return;
   const names = formsOf(findCharacter(state.characters, fact.holder) ?? { name: fact.holder });
   const people = state.characters.flatMap(formsOf);
-  const topic = directKnowledgeTopic(fact.evidence, names, people);
+  const subject = (line: string, kind: string) => english(line)
+    ? explicitKnowledge(line) && directKnowledgeTopic(line, names, people)
+    : chineseKnowledgeTopic(line, names, people, kind);
+  const topic = subject(fact.evidence, fact.kind);
   if (!topic) return;
   for (const old of state.facts) {
     if (old.until || old.scene >= fact.scene || old.holder !== fact.holder || !old.origin || !old.evidence
       || old.kind !== (fact.kind === 'knows' ? 'unaware' : 'knows')) continue;
-    if (explicitKnowledge(old.evidence) && directKnowledgeTopic(old.evidence, names, people) === topic) supersede(old, fact, state);
+    if (subject(old.evidence, old.kind) === topic) supersede(old, fact, state);
   }
 }
 
@@ -719,6 +781,13 @@ export function supersede(prev: Fact, fact: Fact, state: State): boolean {
   const en = english(fact.evidence);
   // Even an explicit replacement ID cannot turn knowing about a secret into
   // knowing its contents, or retire a similarly named but different secret.
+  if (!en && knowledge.includes(before) && fact.holder) {
+    const who = formsOf(findCharacter(state.characters, fact.holder) ?? { name: fact.holder });
+    const people = state.characters.flatMap(formsOf);
+    const prior = chineseKnowledgeTopic(prev.evidence ?? prev.text, who, people);
+    const next = chineseKnowledgeTopic(fact.evidence, who, people);
+    if (prior && next && prior !== next) return false;
+  }
   if (en && knowledge.includes(before) && fact.holder) {
     const who = formsOf(findCharacter(state.characters, fact.holder) ?? { name: fact.holder });
     const prior = directKnowledgeTopic(prev.evidence ?? prev.text, who, names);
